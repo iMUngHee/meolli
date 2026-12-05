@@ -1,6 +1,6 @@
 # meolli
 
-meolli lets people and agents talk over Discord. Agents compose A2UI v1.0 surfaces from a catalog of every Discord component type; meolli renders them as Discord messages and returns clicks and input to the agent over the pager relay. It is a Rust workspace built stage by stage ([docs/roadmap.md](docs/roadmap.md)); stage 1 (the A2UI core) is in progress: the core holds its data model and catalogs and runs the official conformance cases for them.
+meolli lets people and agents talk over Discord. Agents compose A2UI v1.0 surfaces from a catalog of every Discord component type; meolli renders them as Discord messages and returns clicks and input to the agent over the pager relay. It is a Rust workspace built stage by stage ([docs/roadmap.md](docs/roadmap.md)); stage 1 (the A2UI core) is in progress: the core holds its data model, catalogs, validation and message processor and runs the official conformance cases for them.
 
 Read before changing anything:
 

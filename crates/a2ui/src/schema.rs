@@ -4,12 +4,13 @@
 //! documents a catalog may reference, and nothing is read from disk or the network.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::sync::LazyLock;
 
 use jsonschema::{Draft, Registry, Validator};
 use serde_json::{Map, Value, json};
 
-use crate::{A2uiError, ErrorKind};
+use crate::{A2uiError, ErrorDetail, ErrorKind};
 
 /// The `$id` of the embedded common types schema.
 pub(crate) const COMMON_TYPES_ID: &str = "https://a2ui.org/specification/v1_0/common_types.json";
@@ -17,8 +18,9 @@ pub(crate) const COMMON_TYPES_ID: &str = "https://a2ui.org/specification/v1_0/co
 /// The document common types resolve `catalog.json#/$defs/anyFunction` against.
 const CATALOG_PLACEHOLDER_ID: &str = "https://a2ui.org/specification/v1_0/catalog.json";
 
-/// The prefix of the common-type definitions a bundled catalog carries in its `$defs`.
-const BUNDLED_PREFIX: &str = "common_types.";
+/// The `$defs` entry a bundled catalog holds the call envelope under, apart from its own
+/// `anyFunction` union.
+const FUNCTION_ENVELOPE_DEF: &str = "a2uiFunctionCallEnvelope";
 
 static COMMON_TYPES: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../schemas/common_types.json"))
@@ -42,15 +44,46 @@ fn function_envelope() -> Value {
     })
 }
 
+/// What any component looks like to the envelope schema: an object naming its type, with
+/// every property evaluated so the envelope's `unevaluatedProperties` leaves them to the
+/// catalog that owns the component.
+fn component_envelope() -> Value {
+    json!({
+        "type": "object",
+        "properties": {"component": {"type": "string"}},
+        "required": ["component"],
+        "additionalProperties": true
+    })
+}
+
+/// The `$id` of the embedded agent-to-renderer message schema.
+pub(crate) const AGENT_TO_RENDERER_ID: &str =
+    "https://a2ui.org/specification/v1_0/agent_to_renderer.json";
+
+static AGENT_TO_RENDERER: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../schemas/agent_to_renderer.json"))
+        .expect("the embedded agent_to_renderer.json is valid JSON")
+});
+
+/// The `$id` of the embedded renderer-to-agent message schema.
+const RENDERER_TO_AGENT_ID: &str = "https://a2ui.org/specification/v1_0/renderer_to_agent.json";
+
+static RENDERER_TO_AGENT: LazyLock<Value> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../schemas/renderer_to_agent.json"))
+        .expect("the embedded renderer_to_agent.json is valid JSON")
+});
+
 static COMMON_REGISTRY: LazyLock<Registry<'static>> = LazyLock::new(|| {
     Registry::new()
         .add(COMMON_TYPES_ID, COMMON_TYPES.clone())
         .and_then(|r| {
             r.add(
                 CATALOG_PLACEHOLDER_ID,
-                json!({"$defs": {"anyFunction": function_envelope()}}),
+                json!({"$defs": {"anyFunction": function_envelope(), "anyComponent": component_envelope()}}),
             )
         })
+        .and_then(|r| r.add(AGENT_TO_RENDERER_ID, AGENT_TO_RENDERER.clone()))
+        .and_then(|r| r.add(RENDERER_TO_AGENT_ID, RENDERER_TO_AGENT.clone()))
         .and_then(jsonschema::RegistryBuilder::prepare)
         .expect("the embedded schemas form a valid registry")
 });
@@ -84,27 +117,151 @@ pub fn validate_common_type(definition: &str, value: &Value) -> Result<(), A2uiE
         .map_err(|e| schema_error(ErrorKind::Validation, &format!("Invalid {definition}"), &e))
 }
 
+/// The reference SDKs' code for one schema finding, and the pointer it is reported at: a
+/// missing property at that property, an unexpected one at the first such property.
+pub(crate) fn detail(error: &jsonschema::ValidationError<'_>) -> ErrorDetail {
+    use jsonschema::error::ValidationErrorKind as K;
+    let at = error.instance_path().as_str();
+    let (code, path) = match error.kind() {
+        K::Required { property } => (
+            "missing_field",
+            format!("{at}/{}", property.as_str().unwrap_or_default()),
+        ),
+        K::Type { .. } => ("type_mismatch", at.to_owned()),
+        K::AdditionalProperties { unexpected } | K::UnevaluatedProperties { unexpected } => (
+            "unknown_field",
+            unexpected
+                .first()
+                .map_or_else(|| at.to_owned(), |name| format!("{at}/{name}")),
+        ),
+        _ => ("invalid_value", at.to_owned()),
+    };
+    let raw = error.to_string();
+    let message = match (code, raw.split_once("is not of type \"")) {
+        ("type_mismatch", Some((_, rest))) => {
+            let field = path.rsplit('/').next().unwrap_or_default();
+            format!("{field} must be a {} ({raw})", rest.trim_end_matches('"'))
+        }
+        _ => raw,
+    };
+    ErrorDetail {
+        path,
+        code: code.to_owned(),
+        message,
+        surface_id: None,
+    }
+}
+
+/// Validates `instance` with `validator`; on failure, a validation error whose message
+/// names the first finding, whose path is that finding's pointer, and whose details list
+/// every finding.
+pub(crate) fn check(
+    validator: &Validator,
+    instance: &Value,
+    context: &str,
+) -> Result<(), A2uiError> {
+    let details: Vec<ErrorDetail> = validator
+        .iter_errors(instance)
+        .map(|e| detail(&e))
+        .collect();
+    let Some(first) = details.first() else {
+        return Ok(());
+    };
+    let message = format!("{context}: {} at '{}'", first.message, first.path);
+    let path = first.path.clone();
+    Err(A2uiError::new(ErrorKind::Validation, message)
+        .with_path(path)
+        .with_details(details))
+}
+
+static MESSAGE_VALIDATORS: LazyLock<BTreeMap<&'static str, Validator>> = LazyLock::new(|| {
+    [
+        ("createSurface", "CreateSurfaceMessage"),
+        ("updateComponents", "UpdateComponentsMessage"),
+        ("updateDataModel", "UpdateDataModelMessage"),
+        ("deleteSurface", "DeleteSurfaceMessage"),
+        ("callRendererFunction", "CallRendererFunctionMessage"),
+        ("agentFunctionResponse", "AgentFunctionResponseMessage"),
+    ]
+    .into_iter()
+    .map(|(action, definition)| {
+        let wrapper = json!({"$ref": format!("{AGENT_TO_RENDERER_ID}#/$defs/{definition}")});
+        let validator = jsonschema::options()
+            .with_draft(Draft::Draft202012)
+            .with_registry(&COMMON_REGISTRY)
+            .build(&wrapper)
+            .expect("the embedded message schemas compile");
+        (action, validator)
+    })
+    .collect()
+});
+
+/// Validates one v1.0 message whose action key is `action` against its envelope schema.
+pub(crate) fn validate_message(action: &str, message: &Value) -> Result<(), A2uiError> {
+    let validator = MESSAGE_VALIDATORS.get(action).ok_or_else(|| {
+        A2uiError::new(
+            ErrorKind::Validation,
+            format!("Unknown message type '{action}'"),
+        )
+    })?;
+    check(validator, message, &format!("Invalid {action} message"))
+}
+
+static OUTBOUND_VALIDATOR: LazyLock<Validator> = LazyLock::new(|| {
+    jsonschema::options()
+        .with_draft(Draft::Draft202012)
+        .with_registry(&COMMON_REGISTRY)
+        .build(&json!({"$ref": RENDERER_TO_AGENT_ID}))
+        .expect("the embedded renderer_to_agent.json compiles")
+});
+
+/// Validates a renderer-to-agent message against the embedded v1.0 schema.
+///
+/// # Errors
+///
+/// A [`ErrorKind::Validation`] error naming the first violation.
+pub fn validate_outbound(message: &Value) -> Result<(), A2uiError> {
+    check(
+        &OUTBOUND_VALIDATOR,
+        message,
+        "Invalid renderer-to-agent message",
+    )
+}
+
 /// Maps a `$ref` found in a catalog to the bundled document, or `None` when it points
-/// outside the documents a catalog may reference.
-fn bundled_ref(reference: &str, needed: &mut BTreeSet<String>) -> Option<String> {
+/// outside the documents a catalog may reference. A local reference to a `$defs` entry the
+/// catalog does not define, but the common types do, names that common type, as the
+/// reference SDKs resolve it.
+fn bundled_ref(
+    reference: &str,
+    own_defs: &BTreeSet<String>,
+    needed: &mut BTreeSet<String>,
+) -> Option<String> {
+    let fragment = if reference.starts_with('#') {
+        reference.strip_prefix('#')?
+    } else {
+        reference.strip_prefix("common_types.json#").or_else(|| {
+            reference
+                .strip_prefix(COMMON_TYPES_ID)
+                .and_then(|r| r.strip_prefix('#'))
+        })?
+    };
+    let Some(rest) = fragment.strip_prefix("/$defs/") else {
+        return reference.starts_with('#').then(|| reference.to_owned());
+    };
+    let name = rest.split('/').next().unwrap_or(rest);
+    let is_common = COMMON_TYPES["$defs"].get(name).is_some();
     if reference.starts_with('#') {
+        if is_common && !own_defs.contains(name) {
+            needed.insert(name.to_owned());
+        }
         return Some(reference.to_owned());
     }
-    let fragment = reference.strip_prefix("common_types.json#").or_else(|| {
-        reference
-            .strip_prefix(COMMON_TYPES_ID)
-            .and_then(|r| r.strip_prefix('#'))
-    })?;
-    let rest = fragment.strip_prefix("/$defs/")?;
-    let (name, tail) = rest.split_once('/').map_or((rest, ""), |(n, t)| (n, t));
-    COMMON_TYPES["$defs"].get(name)?;
+    if !is_common {
+        return None;
+    }
     needed.insert(name.to_owned());
-    let tail = if tail.is_empty() {
-        String::new()
-    } else {
-        format!("/{tail}")
-    };
-    Some(format!("#/$defs/{BUNDLED_PREFIX}{name}{tail}"))
+    Some(format!("#{fragment}"))
 }
 
 /// Rewrites every `$ref` string under `node` with `map`, stopping at the first one `map`
@@ -151,10 +308,11 @@ pub(crate) fn refs(node: &Value, out: &mut Vec<String>) {
 
 /// Resolves a catalog document into one self-contained schema document.
 ///
-/// Every reference to the common types, written relative (`common_types.json#/$defs/X`)
-/// or absolute, becomes a local reference to a copy under `$defs`, together with the common
-/// types those copies use; the common types' reference to the catalog's function union
-/// becomes the call envelope. `$id` and `$schema` are dropped so local references resolve
+/// Every reference to the common types, written relative (`common_types.json#/$defs/X`),
+/// absolute, or local to a `$defs` entry the catalog leaves to the common types, becomes a
+/// local reference to a copy under `$defs` with the common type's own name, together with
+/// the common types those copies use; a catalog's own definition of a name wins. The common
+/// types' reference to the catalog's function union becomes the call envelope. `$id` and `$schema` are dropped so local references resolve
 /// within the document.
 ///
 /// # Errors
@@ -167,8 +325,12 @@ pub(crate) fn bundle(document: &Value) -> Result<Value, A2uiError> {
         obj.remove("$id");
         obj.remove("$schema");
     }
+    let own_defs: BTreeSet<String> = document
+        .get("$defs")
+        .and_then(Value::as_object)
+        .map_or_else(BTreeSet::new, |defs| defs.keys().cloned().collect());
     let mut needed = BTreeSet::new();
-    rewrite_refs(&mut out, &mut |r| bundled_ref(r, &mut needed)).map_err(|bad| {
+    rewrite_refs(&mut out, &mut |r| bundled_ref(r, &own_defs, &mut needed)).map_err(|bad| {
         A2uiError::new(
             ErrorKind::Catalog,
             format!("Unsupported external $ref '{bad}': a catalog may reference only itself and common_types.json"),
@@ -178,19 +340,18 @@ pub(crate) fn bundle(document: &Value) -> Result<Value, A2uiError> {
     let mut queue: Vec<String> = needed.into_iter().collect();
     let mut uses_envelope = false;
     while let Some(name) = queue.pop() {
-        if copied.contains_key(&name) {
+        if copied.contains_key(&name) || own_defs.contains(&name) {
             continue;
         }
         let mut definition = COMMON_TYPES["$defs"][&name].clone();
         rewrite_refs(&mut definition, &mut |r| {
             if r == "catalog.json#/$defs/anyFunction" {
                 uses_envelope = true;
-                return Some(format!("#/$defs/{BUNDLED_PREFIX}anyFunction"));
+                return Some(format!("#/$defs/{FUNCTION_ENVELOPE_DEF}"));
             }
             let local = r.strip_prefix("#/$defs/")?;
-            let target = local.split('/').next().unwrap_or(local);
-            queue.push(target.to_owned());
-            Some(format!("#/$defs/{BUNDLED_PREFIX}{local}"))
+            queue.push(local.split('/').next().unwrap_or(local).to_owned());
+            Some(r.to_owned())
         })
         .map_err(|bad| {
             A2uiError::new(
@@ -201,7 +362,7 @@ pub(crate) fn bundle(document: &Value) -> Result<Value, A2uiError> {
         copied.insert(name, definition);
     }
     if uses_envelope {
-        copied.insert("anyFunction".to_owned(), function_envelope());
+        copied.insert(FUNCTION_ENVELOPE_DEF.to_owned(), function_envelope());
     }
     if copied.is_empty() {
         return Ok(out);
@@ -218,9 +379,7 @@ pub(crate) fn bundle(document: &Value) -> Result<Value, A2uiError> {
             "The catalog's $defs is not an object",
         ));
     };
-    for (name, definition) in copied {
-        defs.insert(format!("{BUNDLED_PREFIX}{name}"), definition);
-    }
+    defs.extend(copied);
     Ok(out)
 }
 
@@ -241,6 +400,20 @@ pub(crate) fn pointer_token(key: &str) -> String {
     key.replace('~', "~0").replace('/', "~1")
 }
 
+/// Percent-encodes the bytes of a JSON Pointer that may not appear in a URI fragment, so a
+/// name with characters outside ASCII still forms a valid `$ref`.
+fn uri_fragment(pointer: &str) -> String {
+    let mut out = String::with_capacity(pointer.len());
+    for byte in pointer.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~/!$&'()*+,;=:@".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            write!(out, "%{byte:02X}").expect("writing to a String cannot fail");
+        }
+    }
+    out
+}
+
 /// A validator for the subschema of `resolved` at the JSON Pointer `pointer`.
 ///
 /// # Errors
@@ -249,7 +422,10 @@ pub(crate) fn pointer_token(key: &str) -> String {
 pub(crate) fn compile(resolved: &Value, pointer: &str) -> Result<Validator, A2uiError> {
     let mut schema = resolved.clone();
     if let Value::Object(obj) = &mut schema {
-        obj.insert("$ref".to_owned(), Value::String(format!("#{pointer}")));
+        obj.insert(
+            "$ref".to_owned(),
+            Value::String(format!("#{}", uri_fragment(pointer))),
+        );
     }
     jsonschema::options()
         .with_draft(Draft::Draft202012)
@@ -312,8 +488,8 @@ mod tests {
         let resolved = bundle(&catalog).unwrap();
         assert!(is_self_contained(&resolved));
         assert!(resolved.get("$id").is_none());
-        assert!(resolved["$defs"].get("common_types.FunctionCall").is_some());
-        assert!(resolved["$defs"].get("common_types.anyFunction").is_some());
+        assert!(resolved["$defs"].get("FunctionCall").is_some());
+        assert!(resolved["$defs"].get(FUNCTION_ENVELOPE_DEF).is_some());
         for bad in [
             "basic_catalog.json#/components/Text",
             "https://example.com/x.json#/a",
@@ -342,13 +518,44 @@ mod tests {
     }
 
     #[test]
+    fn details_carry_reference_codes() {
+        let validator = jsonschema::options()
+            .build(&json!({"type": "object", "properties": {"n": {"type": "integer"}}, "required": ["r"], "additionalProperties": false}))
+            .unwrap();
+        let e = check(&validator, &json!({"n": "x", "extra": 1}), "test").unwrap_err();
+        let codes: Vec<(&str, &str)> = e
+            .details()
+            .iter()
+            .map(|d| (d.code.as_str(), d.path.as_str()))
+            .collect();
+        assert!(codes.contains(&("missing_field", "/r")), "{codes:?}");
+        assert!(codes.contains(&("type_mismatch", "/n")), "{codes:?}");
+        assert!(codes.contains(&("unknown_field", "/extra")), "{codes:?}");
+    }
+
+    #[test]
+    fn outbound_messages_are_checked() {
+        validate_outbound(&json!({"version": "1.0", "error": {"code": "DATA_ERROR", "surfaceId": "s", "message": "m"}})).unwrap();
+        validate_outbound(&json!({"version": "1.0", "error": {"code": "VALIDATION_FAILED", "surfaceId": "s", "message": "m"}})).unwrap_err();
+    }
+
+    #[test]
+    fn a_dangling_local_reference_stays_dangling() {
+        let resolved = bundle(
+            &json!({"components": {"A": {"properties": {"x": {"$ref": "#/$defs/missing"}}}}}),
+        )
+        .unwrap();
+        assert!(!is_self_contained(&resolved));
+    }
+
+    #[test]
     fn bundling_copies_only_what_is_referenced() {
         let resolved = bundle(&json!({"components": {"W": {"properties": {
             "child": {"$ref": "common_types.json#/$defs/ComponentId"}
         }}}}))
         .unwrap();
-        assert!(resolved["$defs"].get("common_types.ComponentId").is_some());
-        assert!(resolved["$defs"].get("common_types.anyFunction").is_none());
+        assert!(resolved["$defs"].get("ComponentId").is_some());
+        assert!(resolved["$defs"].get(FUNCTION_ENVELOPE_DEF).is_none());
         assert!(is_self_contained(&resolved));
         let plain = bundle(&json!({"components": {"A": {"type": "object"}}})).unwrap();
         assert_eq!(plain, json!({"components": {"A": {"type": "object"}}}));

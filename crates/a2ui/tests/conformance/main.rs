@@ -12,6 +12,7 @@
 
 mod catalog_cases;
 mod data_cases;
+mod processor_cases;
 mod support;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -28,22 +29,8 @@ const SELECTION: &str = include_str!("selection.json");
 
 /// Actions the core does not implement yet, with the reason. An entry no selected case
 /// uses fails `conformance::coverage`, so the table shrinks as the actions arrive.
-const UNSUPPORTED: &[(&str, &str)] = &[
-    (
-        "validate",
-        "the core does not validate candidate graphs or process messages yet",
-    ),
-    ("process_messages", "the core has no message processor yet"),
-    (
-        "select_catalog",
-        "the core does not resolve a component's catalog on a surface yet",
-    ),
-    (
-        "get_renderer_data_model",
-        "the core does not build the renderer data model envelope yet",
-    ),
-    ("dispatch_action", "the core does not dispatch actions yet"),
-];
+const UNSUPPORTED: &[(&str, &str)] =
+    &[("dispatch_action", "the core does not dispatch actions yet")];
 
 #[derive(Debug, Deserialize)]
 struct Selected {
@@ -59,6 +46,10 @@ fn handler(action: &str) -> Option<fn(&Value, &Repo, &str) -> Outcome> {
         "from_json" => catalog_cases::from_json,
         "round_trip" => catalog_cases::round_trip,
         "validate_common_type" => |case, _, name| catalog_cases::common_type(case, name),
+        "validate" => processor_cases::validate,
+        "process_messages" => processor_cases::process_messages,
+        "select_catalog" => processor_cases::select,
+        "get_renderer_data_model" => processor_cases::renderer_data_model,
         _ => return None,
     })
 }

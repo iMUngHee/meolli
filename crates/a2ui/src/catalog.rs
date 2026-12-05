@@ -87,6 +87,18 @@ impl Component {
         &self.definition
     }
 
+    /// The parent types this component may appear under, when the catalog restricts them.
+    #[must_use]
+    pub fn allowed_parents(&self) -> Option<Vec<String>> {
+        string_list(self.definition.get("allowedParents"))
+    }
+
+    /// The child types this component may hold, when the catalog restricts them.
+    #[must_use]
+    pub fn allowed_children(&self) -> Option<Vec<String>> {
+        string_list(self.definition.get("allowedChildren"))
+    }
+
     /// The component's static metadata envelope (`{extensions}`), if it declares one.
     #[must_use]
     pub fn metadata(&self) -> Option<&Value> {
@@ -139,6 +151,42 @@ fn catalog_error(message: String) -> A2uiError {
 
 fn validation_error(message: String) -> A2uiError {
     A2uiError::new(ErrorKind::Validation, message)
+}
+
+/// The error for a component type its catalog does not define, with the reference SDKs'
+/// detail at `/component`.
+pub(crate) fn unknown_component(type_name: &str, catalog_id: &str) -> A2uiError {
+    let message = format!("Unknown component '{type_name}' in catalog '{catalog_id}'");
+    let detail = crate::ErrorDetail {
+        path: "/component".to_owned(),
+        code: "unrecognized_component".to_owned(),
+        message: message.clone(),
+        surface_id: None,
+    };
+    validation_error(message)
+        .with_path("/component")
+        .with_details([detail])
+}
+
+fn find_property<'a>(schema: &'a Value, property: &str) -> Option<&'a Value> {
+    if let Some(found) = schema.get("properties").and_then(|p| p.get(property)) {
+        return Some(found);
+    }
+    ["allOf", "anyOf", "oneOf"]
+        .iter()
+        .filter_map(|k| schema.get(*k).and_then(Value::as_array))
+        .flatten()
+        .find_map(|branch| find_property(branch, property))
+}
+
+fn string_list(value: Option<&Value>) -> Option<Vec<String>> {
+    value?.as_array().map(|items| {
+        items
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect()
+    })
 }
 
 /// The definition objects a component or function schema is made of: itself and the
@@ -244,7 +292,7 @@ fn check_function(name: &str, definition: &Value) -> Result<Function, A2uiError>
     }
     if !is_identifier(name) {
         return Err(catalog_error(format!(
-            "Invalid UAX #31 function identifier '{name}'"
+            "Function name '{name}' is not a valid UAX #31 identifier"
         )));
     }
     if !definition.is_object() {
@@ -420,6 +468,136 @@ impl Catalog {
         out
     }
 
+    /// Whether the catalog defines the component type `name`.
+    #[must_use]
+    pub fn has_component(&self, name: &str) -> bool {
+        self.components.contains_key(name)
+    }
+
+    /// The schema the component type `name` declares for `property`, at its top level or
+    /// in any `allOf`, `anyOf` or `oneOf` branch.
+    #[must_use]
+    pub fn property_schema(&self, name: &str, property: &str) -> Option<&Value> {
+        self.components
+            .get(name)
+            .and_then(|c| find_property(&c.definition, property))
+    }
+
+    /// Whether the component type `name` declares `property` itself.
+    #[must_use]
+    pub fn declares_property(&self, name: &str, property: &str) -> bool {
+        self.property_schema(name, property).is_some()
+    }
+
+    /// Whether the component type `name` composes the common `Checkable` mixin.
+    #[must_use]
+    pub fn is_checkable(&self, name: &str) -> bool {
+        self.components.get(name).is_some_and(|c| {
+            schema_parts(&c.definition).any(|part| {
+                part.get("$ref")
+                    .and_then(Value::as_str)
+                    .is_some_and(|r| r.ends_with("common_types.json#/$defs/Checkable"))
+            })
+        })
+    }
+
+    /// Validates one component instance against the schema of the type `type_name`.
+    ///
+    /// # Errors
+    ///
+    /// A [`ErrorKind::Validation`] error for an unknown type or a schema violation, with the
+    /// findings as details at pointers relative to the component, or a
+    /// [`ErrorKind::Catalog`] error when the type's schema does not compile.
+    pub fn check_component_schema(
+        &self,
+        type_name: &str,
+        instance: &Value,
+    ) -> Result<(), A2uiError> {
+        let Some(component) = self.components.get(type_name) else {
+            return Err(unknown_component(type_name, &self.id));
+        };
+        let pointer = format!("/components/{}", pointer_token(type_name));
+        let validator = component
+            .validator
+            .get_or_init(|| schema::compile(&self.resolved, &pointer))
+            .as_ref()
+            .map_err(Clone::clone)?;
+        schema::check(
+            validator,
+            instance,
+            &format!("Invalid component '{type_name}'"),
+        )
+    }
+
+    /// Checks a call that runs in this catalog: it names a declared function (unless
+    /// `allow_unknown`) that a renderer may call, and matches that function's schema.
+    ///
+    /// # Errors
+    ///
+    /// A [`ErrorKind::Validation`] error naming the problem.
+    pub fn check_call(
+        &self,
+        call: &Map<String, Value>,
+        allow_unknown: bool,
+    ) -> Result<(), A2uiError> {
+        let name = call
+            .get("@call")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let Some(function) = self.functions.get(name) else {
+            if allow_unknown {
+                return Ok(());
+            }
+            return Err(validation_error(format!(
+                "Unrecognized function '{name}' in catalog '{}'",
+                self.id
+            )));
+        };
+        if function.allowed_callers == AllowedCallers::AgentOnly {
+            return Err(validation_error(format!(
+                "Function '{name}' is agentOnly; a renderer cannot call it"
+            )));
+        }
+        let pointer = format!("/functions/{}", pointer_token(name));
+        let validator = function
+            .validator
+            .get_or_init(|| schema::compile(&self.resolved, &pointer))
+            .as_ref()
+            .map_err(Clone::clone)?;
+        let mut envelope = call.clone();
+        envelope.remove("catalogId");
+        schema::check(
+            validator,
+            &Value::Object(envelope),
+            &format!("Invalid call to '{name}'"),
+        )
+    }
+
+    /// The child references in a component instance, found through the `ComponentId`,
+    /// `Child` and `ChildList` references in its type's schema, never from property names.
+    #[must_use]
+    pub fn child_refs(&self, instance: &Value) -> Vec<ChildRef> {
+        let mut out = Vec::new();
+        let Some(component) = instance
+            .get("component")
+            .and_then(Value::as_str)
+            .and_then(|t| self.components.get(t))
+        else {
+            return out;
+        };
+        let schema = self
+            .resolved
+            .pointer(&format!(
+                "/components/{}",
+                pointer_token(component_name(instance))
+            ))
+            .unwrap_or(&component.definition);
+        collect_children(&self.resolved, schema, instance, "", &mut out, 0);
+        let mut seen = BTreeSet::new();
+        out.retain(|c| seen.insert((c.path.clone(), c.id.clone())));
+        out
+    }
+
     /// Validates one component instance against this catalog, taking it to be in this
     /// catalog and on a surface whose default catalog this is.
     ///
@@ -439,112 +617,208 @@ impl Catalog {
                 "A component must name its type in 'component'".to_owned(),
             ));
         };
-        let Some(component) = self.components.get(type_name) else {
-            return Err(validation_error(format!(
-                "Unknown component '{type_name}' in catalog '{}'",
-                self.id
-            )));
-        };
-        let pointer = format!("/components/{}", pointer_token(type_name));
-        let validator = component
-            .validator
-            .get_or_init(|| schema::compile(&self.resolved, &pointer))
-            .as_ref()
-            .map_err(Clone::clone)?;
-        validator.validate(instance).map_err(|e| {
-            validation_error(format!(
-                "Component '{type_name}' at {}: {e}",
-                e.instance_path()
-            ))
-        })?;
-        self.check_calls(instance)
+        self.check_component_schema(type_name, instance)?;
+        for (path, call) in function_calls(instance) {
+            let in_this_catalog = check_call_shape(call)
+                .map_err(|e| e.within(&path))?
+                .is_none_or(|id| id == self.id);
+            if in_this_catalog && !is_system_call(call) {
+                self.check_call(call, false).map_err(|e| e.within(&path))?;
+            }
+        }
+        Ok(())
     }
+}
 
-    fn check_calls(&self, node: &Value) -> Result<(), A2uiError> {
-        match node {
+fn component_name(instance: &Value) -> &str {
+    instance
+        .get("component")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+}
+
+/// A child reference inside a component instance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChildRef {
+    /// The JSON Pointer of the reference within the component, such as `/children/0`.
+    pub path: String,
+    /// The referenced component ID.
+    pub id: String,
+    /// Whether the reference is a `ChildList` template, instantiated once per data item.
+    pub template: bool,
+}
+
+const COMPONENT_ID_REFS: [&str; 2] = ["#/$defs/ComponentId", "#/$defs/Child"];
+const CHILD_LIST_REF: &str = "#/$defs/ChildList";
+
+/// Walks a schema and an instance together, collecting child references.
+fn collect_children(
+    root: &Value,
+    schema: &Value,
+    instance: &Value,
+    path: &str,
+    out: &mut Vec<ChildRef>,
+    depth: usize,
+) {
+    // Only following a `$ref` can loop, so only those hops count toward the bound.
+    if depth > 64 {
+        return;
+    }
+    if let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
+        if COMPONENT_ID_REFS.contains(&reference) {
+            if let Value::String(id) = instance {
+                out.push(ChildRef {
+                    path: path.to_owned(),
+                    id: id.clone(),
+                    template: false,
+                });
+            }
+        } else if reference == CHILD_LIST_REF {
+            match instance {
+                Value::Array(items) => {
+                    for (i, item) in items.iter().enumerate() {
+                        if let Value::String(id) = item {
+                            out.push(ChildRef {
+                                path: format!("{path}/{i}"),
+                                id: id.clone(),
+                                template: false,
+                            });
+                        }
+                    }
+                }
+                Value::Object(template) => {
+                    if let Some(Value::String(id)) = template.get("componentId") {
+                        out.push(ChildRef {
+                            path: format!("{path}/componentId"),
+                            id: id.clone(),
+                            template: true,
+                        });
+                    }
+                }
+                _ => {}
+            }
+        } else if let Some(target) = reference.strip_prefix('#').and_then(|p| root.pointer(p)) {
+            collect_children(root, target, instance, path, out, depth + 1);
+        }
+    }
+    if let (Some(properties), Value::Object(fields)) = (
+        schema.get("properties").and_then(Value::as_object),
+        instance,
+    ) {
+        for (key, property) in properties {
+            if let Some(value) = fields.get(key) {
+                collect_children(
+                    root,
+                    property,
+                    value,
+                    &format!("{path}/{}", pointer_token(key)),
+                    out,
+                    depth,
+                );
+            }
+        }
+    }
+    if let (Some(items), Value::Array(values)) =
+        (schema.get("items").filter(|i| i.is_object()), instance)
+    {
+        for (i, value) in values.iter().enumerate() {
+            collect_children(root, items, value, &format!("{path}/{i}"), out, depth);
+        }
+    }
+    for combinator in ["allOf", "anyOf", "oneOf"] {
+        for branch in schema
+            .get(combinator)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            collect_children(root, branch, instance, path, out, depth);
+        }
+    }
+}
+
+/// Every function call object inside `value`, with its JSON Pointer.
+#[must_use]
+pub fn function_calls(value: &Value) -> Vec<(String, &Map<String, Value>)> {
+    fn walk<'a>(value: &'a Value, path: &str, out: &mut Vec<(String, &'a Map<String, Value>)>) {
+        match value {
             Value::Object(fields) => {
                 if fields.contains_key("@call") {
-                    self.check_call(fields)?;
+                    out.push((path.to_owned(), fields));
                 }
-                fields
-                    .values()
-                    .try_for_each(|child| self.check_calls(child))
+                for (key, child) in fields {
+                    walk(child, &format!("{path}/{}", pointer_token(key)), out);
+                }
             }
-            Value::Array(items) => items.iter().try_for_each(|item| self.check_calls(item)),
-            _ => Ok(()),
+            Value::Array(items) => {
+                for (i, item) in items.iter().enumerate() {
+                    walk(item, &format!("{path}/{i}"), out);
+                }
+            }
+            _ => {}
         }
     }
+    let mut out = Vec::new();
+    walk(value, "", &mut out);
+    out
+}
 
-    fn check_call(&self, call: &Map<String, Value>) -> Result<(), A2uiError> {
-        let Some(name) = call.get("@call").and_then(Value::as_str) else {
-            return Err(validation_error(
-                "A function call must name its function in '@call'".to_owned(),
-            ));
-        };
-        if name.starts_with('@') {
-            if name != INDEX_FUNCTION {
-                return Err(validation_error(format!(
-                    "Unknown system function '{name}'"
-                )));
-            }
-            if call.contains_key("catalogId") {
-                return Err(validation_error(format!(
-                    "The system function '{name}' takes no catalogId"
-                )));
-            }
-            return schema::validate_common_type(
-                "IndexSystemFunction",
-                &Value::Object(call.clone()),
-            );
-        }
-        if !is_identifier(name) {
+/// Whether a call names a reserved `@` system function.
+#[must_use]
+pub fn is_system_call(call: &Map<String, Value>) -> bool {
+    call.get("@call")
+        .and_then(Value::as_str)
+        .is_some_and(|n| n.starts_with('@'))
+}
+
+/// Checks what a call must satisfy in any catalog, and returns the catalog it names.
+///
+/// A system function is `@index`, names no catalog and matches its common type; any other
+/// call names its function and arguments with identifiers and gives `catalogId` as a string.
+///
+/// # Errors
+///
+/// A [`ErrorKind::Validation`] error naming the problem.
+pub fn check_call_shape(call: &Map<String, Value>) -> Result<Option<&str>, A2uiError> {
+    let Some(name) = call.get("@call").and_then(Value::as_str) else {
+        return Err(validation_error(
+            "A function call must name its function in '@call'".to_owned(),
+        ));
+    };
+    if name.starts_with('@') {
+        if name != INDEX_FUNCTION {
             return Err(validation_error(format!(
-                "Invalid UAX #31 function identifier '{name}'"
+                "Unknown system function '{name}'"
             )));
         }
-        let catalog_id = match call.get("catalogId") {
-            None => None,
-            Some(Value::String(id)) => Some(id.as_str()),
-            Some(other) => {
-                return Err(validation_error(format!(
-                    "catalogId must be a string, not {other}"
-                )));
-            }
-        };
-        if catalog_id.is_some_and(|id| id != self.id) {
-            if let Some(bad) = call
-                .get("args")
-                .and_then(Value::as_object)
-                .and_then(|args| args.keys().find(|a| !is_identifier(a)))
-            {
-                return Err(validation_error(format!(
-                    "Invalid UAX #31 argument identifier '{bad}' in a call to '{name}'"
-                )));
-            }
-            return Ok(());
-        }
-        let Some(function) = self.functions.get(name) else {
+        if call.contains_key("catalogId") {
             return Err(validation_error(format!(
-                "Unknown function '{name}' in catalog '{}'",
-                self.id
-            )));
-        };
-        if function.allowed_callers == AllowedCallers::AgentOnly {
-            return Err(validation_error(format!(
-                "Function '{name}' is agentOnly; a renderer cannot call it"
+                "The system function '{name}' takes no catalogId"
             )));
         }
-        let pointer = format!("/functions/{}", pointer_token(name));
-        let validator = function
-            .validator
-            .get_or_init(|| schema::compile(&self.resolved, &pointer))
-            .as_ref()
-            .map_err(Clone::clone)?;
-        let mut envelope = call.clone();
-        envelope.remove("catalogId");
-        validator.validate(&Value::Object(envelope)).map_err(|e| {
-            validation_error(format!("Call to '{name}' at {}: {e}", e.instance_path()))
-        })
+        schema::validate_common_type("IndexSystemFunction", &Value::Object(call.clone()))?;
+        return Ok(None);
+    }
+    if !is_identifier(name) {
+        return Err(validation_error(format!(
+            "Function name '{name}' is not a valid UAX #31 identifier"
+        )));
+    }
+    if let Some(bad) = call
+        .get("args")
+        .and_then(Value::as_object)
+        .and_then(|args| args.keys().find(|a| !is_identifier(a)))
+    {
+        return Err(validation_error(format!(
+            "Invalid UAX #31 argument identifier '{bad}' in a call to '{name}'"
+        )));
+    }
+    match call.get("catalogId") {
+        None => Ok(None),
+        Some(Value::String(id)) => Ok(Some(id.as_str())),
+        Some(other) => Err(validation_error(format!(
+            "catalogId must be a string, not {other}"
+        ))),
     }
 }
 
@@ -689,6 +963,39 @@ mod tests {
         let plain =
             load(&json!({"catalogId": "c", "components": {"A": {"type": "object"}}})).unwrap();
         assert!(!plain.is_self_contained());
+    }
+
+    #[test]
+    fn child_refs_follow_the_schema_and_mark_templates() {
+        let c = load(&json!({
+            "catalogId": "c",
+            "components": {
+                "Box": {"properties": {
+                    "children": {"$ref": "common_types.json#/$defs/ChildList"},
+                    "loop": {"$ref": "#/$defs/Loop"},
+                    "label": {"type": "string"}
+                }}
+            },
+            "$defs": {"Loop": {"$ref": "#/$defs/Loop"}}
+        }))
+        .unwrap();
+        let listed = c.child_refs(
+            &json!({"component": "Box", "children": ["a", "b"], "label": "x", "loop": "y"}),
+        );
+        let ids: Vec<(&str, &str, bool)> = listed
+            .iter()
+            .map(|r| (r.path.as_str(), r.id.as_str(), r.template))
+            .collect();
+        assert_eq!(
+            ids,
+            [("/children/0", "a", false), ("/children/1", "b", false)]
+        );
+        let templated = c.child_refs(
+            &json!({"component": "Box", "children": {"componentId": "row", "path": "/items"}}),
+        );
+        assert_eq!(templated.len(), 1);
+        assert!(templated[0].template);
+        assert_eq!(templated[0].path, "/children/componentId");
     }
 
     #[test]
