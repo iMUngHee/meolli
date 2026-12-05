@@ -1,3 +1,5 @@
+![meolli: talking with agents from afar](docs/assets/banner.png)
+
 # meolli
 
 meolli (멀리) lets people and agents talk over Discord. Agents compose A2UI v1.0 surfaces from a catalog of every Discord component type, meolli renders them as Discord messages, and clicks and input go back to the agent over the pager relay.
