@@ -3,10 +3,11 @@
 Usage:
   python3 docs/checks/upstream.py [--no-fetch] [--target NAME=REV] [--pin NAME=REV] NAME=CHECKOUT ...
 Example:
-  python3 docs/checks/upstream.py a2ui=../a2ui discord=../discord-api-docs pager=../pager
+  python3 docs/checks/upstream.py a2ui=$(python3 scripts/sources.py path a2ui) ...
 
 For each named source it compares the pinned commit with the target (by default
-the remote's default branch after a fetch) and reports the commits between
+the remote's default branch after a fetch, re-read with `git remote set-head origin --auto`;
+a checkout without origin/HEAD is an error rather than a comparison against its own HEAD) and reports the commits between
 them, changed files under the watched paths with the scope documents they
 affect, and source-specific changes:
 
@@ -17,6 +18,8 @@ affect, and source-specific changes:
 - pager: the relay protocol version, the relay record and result fields, the
   "Relaying between stores" section of docs/reference.md, and new CHANGELOG
   releases.
+
+A source without a specific extractor gets the commit count and the watched-path diff only.
 
 Exits 1 when any source's target differs from its pinned commit, even when no
 watched path changed, and 0 when every target equals its pin. With --no-fetch a
@@ -187,14 +190,17 @@ def main(argv):
         pin = pins.get(name, meta['commit'])
         if fetch:
             git(repo, 'fetch', '--quiet', '--tags', 'origin')
+            git(repo, 'remote', 'set-head', 'origin', '--auto')
         if subprocess.run(['git', '-C', repo, 'cat-file', '-e', f'{pin}^{{commit}}'], capture_output=True).returncode:
             if not fetch:
                 raise SystemExit(f'{name}: pinned commit {pin} is not in {repo}; run without --no-fetch or fetch it first')
             git(repo, 'fetch', '--quiet', '--depth', '1', 'origin', pin)
         tgt = targets.get(name)
         if not tgt:
-            head = git(repo, 'symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD', check=False).strip()
-            tgt = head or 'HEAD'
+            tgt = git(repo, 'symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD', check=False).strip()
+            if not tgt:
+                raise SystemExit(f'{name}: {repo} has no origin/HEAD; fetch it (python3 scripts/sources.py fetch {name}) '
+                                 f'or pass --target {name}=REV')
         tgt_sha = git(repo, 'rev-parse', tgt).strip()
         print(f'## {name}: pinned {pin[:12]} ({meta["date"]}) -> {tgt} {tgt_sha[:12]}')
         if tgt_sha == git(repo, 'rev-parse', pin).strip():
@@ -207,7 +213,7 @@ def main(argv):
             if changed:
                 affected.update(docs)
                 print(f'   {path}: {len(changed)} files changed: {changed[:8]}{" ..." if len(changed) > 8 else ""}')
-        notes = EXTRACT[name](repo, pin, tgt_sha, meta)
+        notes = EXTRACT[name](repo, pin, tgt_sha, meta) if name in EXTRACT else []
         for n in notes:
             print(f'   {n}')
         print(f'   affected scope documents: {sorted(affected) or "none (commits moved outside the watched paths)"}')

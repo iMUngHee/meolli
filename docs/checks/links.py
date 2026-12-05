@@ -1,28 +1,34 @@
-"""Check relative Markdown links and their anchors under a directory.
+"""Check relative Markdown links and their anchors.
 
-Usage: python3 docs/checks/links.py docs
+Usage: python3 docs/checks/links.py <file or directory>...
+Example: python3 docs/checks/links.py *.md docs
 
-Anchors follow GitHub's heading slugs. Links inside fenced code blocks and
-absolute http(s) links are not checked.
+Each argument is a Markdown file or a directory searched for them; links may point between
+any of the files given. Anchors follow GitHub's heading slugs. Links inside fenced code
+blocks and absolute http(s) links are not checked. Exits 1 when a link is broken.
 """
 import os, re, sys, collections
-root = sys.argv[1]
+roots = sys.argv[1:] or sys.exit(__doc__)
 def slug(h):
     h = re.sub(r'`', '', h.strip().lower())
     h = re.sub(r'[^\w\- ]', '', h, flags=re.U)
     return h.replace(' ', '-')
+def markdown_files():
+    for root in roots:
+        if os.path.isfile(root):
+            yield root
+        for dp, _, fs in os.walk(root):
+            yield from (os.path.join(dp, f) for f in fs if f.endswith('.md'))
 anchors = {}
-for dp, _, fs in os.walk(root):
-    for f in fs:
-        if f.endswith('.md'):
-            p = os.path.join(dp, f); seen = collections.Counter(); a = set()
-            in_code = False
-            for l in open(p):
-                if l.startswith('```'): in_code = not in_code
-                m = None if in_code else re.match(r'^#{1,6} (.+)$', l)
-                if m:
-                    s = slug(m.group(1)); a.add(s if not seen[s] else f'{s}-{seen[s]}'); seen[s] += 1
-            anchors[os.path.normpath(p)] = a
+for p in markdown_files():
+    seen = collections.Counter(); a = set()
+    in_code = False
+    for l in open(p):
+        if l.startswith('```'): in_code = not in_code
+        m = None if in_code else re.match(r'^#{1,6} (.+)$', l)
+        if m:
+            s = slug(m.group(1)); a.add(s if not seen[s] else f'{s}-{seen[s]}'); seen[s] += 1
+    anchors[os.path.normpath(p)] = a
 bad = []; n = 0
 for p in anchors:
     in_code = False
@@ -39,3 +45,4 @@ for p in anchors:
                 bad.append(f'{p}:{i} missing file {href}'); continue
             if frag and frag not in anchors[tgt]: bad.append(f'{p}:{i} missing anchor {href}')
 print(f'links={n} broken={len(bad)}'); [print('  ', b) for b in bad]
+sys.exit(1 if bad else 0)

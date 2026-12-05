@@ -1,0 +1,3 @@
+# id	ere	allow	mode	deadline	reason	fix
+path-attribute	#\[path[[:space:]]*=	*.md	ban	-	a #[path] attribute compiles a file from wherever it points, so a crate can absorb another crate's source without a Cargo dependency or a gosanja.toml entry (ARCHITECTURE.md, "Layers and dependencies")	declare the module in its own crate's tree, or depend on the crate that owns the file
+include-macro	(^|[^_[:alnum:]])include!\(	*.md	ban	-	include!() splices another file's Rust source into the including crate, which hides cross-crate code from both dependency checks	use a module, or include_str!/include_bytes! for data

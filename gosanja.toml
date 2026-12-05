@@ -1,0 +1,32 @@
+# The dependency policy between meolli's crates, read by two checks:
+# scripts/check-packages.py compares it with the dependencies the manifests declare, and
+# scripts/check-structure.py with the references gosanja (v0.6.0) finds in the source.
+# Declare a crate here in the change that adds it; ARCHITECTURE.md lists the target
+# directions for the crates later stages add.
+format-version = 1
+
+[scope]
+include = ["crates/"]
+
+[[module]]
+name = "meolli"
+paths = ["crates/meolli/"]
+package = { manager = "cargo", name = "meolli" }
+description = "The command line: wires the components together and owns process lifetime."
+
+[[module]]
+name = "meolli-a2ui"
+paths = ["crates/a2ui/"]
+package = { manager = "cargo", name = "meolli-a2ui" }
+description = "A2UI v1.0 core: messages, surfaces, data models and resolution, with no I/O."
+
+[[rule]]
+name = "crate-layering"
+kind = "allowed-dependencies"
+group-by = "workspace-package"
+relations = ["ref", "implements"]
+reference-site = "first"
+test-site-pattern = '(^|/)tests/|/tests\.rs$'
+allowed = [
+  { from = "meolli", to = "meolli-a2ui" },
+]

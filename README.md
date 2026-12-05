@@ -1,0 +1,7 @@
+# meolli
+
+meolli (멀리) lets people and agents talk over Discord. Agents compose A2UI v1.0 surfaces from a catalog of every Discord component type, meolli renders them as Discord messages, and clicks and input go back to the agent over the pager relay.
+
+Status: setup done, no behaviour yet. The scope, build order and design are in [docs/README.md](docs/README.md), [docs/roadmap.md](docs/roadmap.md) and [ARCHITECTURE.md](ARCHITECTURE.md); contributors start at [AGENTS.md](AGENTS.md).
+
+Licensed under either of [Apache License 2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at your option.

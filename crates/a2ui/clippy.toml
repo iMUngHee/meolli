@@ -1,0 +1,19 @@
+# The A2UI core takes and returns values and does no I/O (ARCHITECTURE.md, "Boundaries";
+# Microsoft Pragmatic Rust Guidelines M-IMPL-IO). These bans make a file, socket, process or
+# environment read in this crate a lint error; the crate that owns that I/O passes the data in.
+disallowed-types = [
+    { path = "std::fs::File", reason = "the core does no file I/O; take the bytes or a reader from the caller" },
+    { path = "std::fs::OpenOptions", reason = "the core does no file I/O; take the bytes or a reader from the caller" },
+    { path = "std::net::TcpStream", reason = "the core does no network I/O; the discord and relay crates own it" },
+    { path = "std::net::TcpListener", reason = "the core does no network I/O; the discord and relay crates own it" },
+    { path = "std::net::UdpSocket", reason = "the core does no network I/O; the discord and relay crates own it" },
+    { path = "std::process::Command", reason = "the core starts no processes" },
+]
+disallowed-methods = [
+    { path = "std::fs::read", reason = "the core does no file I/O; take the bytes from the caller" },
+    { path = "std::fs::read_to_string", reason = "the core does no file I/O; take the text from the caller" },
+    { path = "std::fs::write", reason = "the core does no file I/O; return the bytes to the caller" },
+    { path = "std::fs::read_dir", reason = "the core does no file I/O" },
+    { path = "std::env::var", reason = "the core reads no environment; take settings as arguments" },
+    { path = "std::env::var_os", reason = "the core reads no environment; take settings as arguments" },
+]

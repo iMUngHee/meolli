@@ -1,0 +1,4 @@
+# Tools the gate runs that are not part of the Rust toolchain. Activate with
+# `mise trust && mise install` (AGENTS.md, "Setup").
+[tools]
+shellcheck = "0.11.0"

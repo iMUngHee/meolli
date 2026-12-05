@@ -10,7 +10,8 @@ Reports unmatched cases, duplicate case keys, unused rules, listed case IDs that
 do not exist, run cases that tag a feature decided Later or Exclude in the
 feature documents, skipped cases that tag an included feature without a
 follow-up, the fixture status of run cases, and the harness actions they need.
-Needs PyYAML.
+Exits 1 on any of those problems, on a case row without an identifier, and on a rule
+whose decision is neither `run` nor `skip`. Needs PyYAML.
 """
 import sys, os, re, glob, json, fnmatch, collections, yaml
 root, docs = sys.argv[1], sys.argv[2]
@@ -76,15 +77,19 @@ def files(n):
     elif isinstance(n, list):
         for x in n: yield from files(x)
 calls_run = 0
+malformed = []
+bad_decisions = [f'R{i}: {r.get("decision")!r}' for i, r in enumerate(rules, 1) if r.get('decision') not in ('run', 'skip')]
 used = collections.Counter(); out = collections.Counter(); unmatched = []; conflicts = []; nofollow = []; seen = collections.Counter(); actions = collections.Counter()
 for s in suites:
     doc = yaml.safe_load(open(os.path.join(conf, s)))
     tests_form = isinstance(doc, dict)
     items = doc.get('tests') if tests_form else doc
     for it in items or []:
-        if not isinstance(it, dict): continue
+        if not isinstance(it, dict):
+            malformed.append(f'{s}: case entry is not a mapping: {str(it)[:60]}'); continue
         cid = (it.get('id') or it.get('name')) if tests_form else it.get('name')
-        if not cid: continue
+        if not cid:
+            malformed.append(f'{s}: case without an identifier: {json.dumps(it)[:60]}'); continue
         key = f'{s}::{cid}'; seen[key] += 1
         v = version(it, doc)
         r = next((i for i, r in enumerate(rules) if match(r, s, cid, it, v)), None)
@@ -95,7 +100,7 @@ for s in suites:
             actions[f"{s.split('/')[0]}:{it.get('action')}"] += 1
             fs = [f for f in files(it) if not f.startswith('/')]
             if not fs: fx['none'] += 1
-            elif all(any(os.path.exists(c) for c in (os.path.join(root, f), os.path.join(conf, f), os.path.join(conf, os.path.dirname(s), f))) for f in fs): fx['file'] += 1
+            elif all(any(os.path.isfile(c) for c in (os.path.join(root, f), os.path.join(conf, f), os.path.join(conf, os.path.dirname(s), f))) for f in fs): fx['file'] += 1
             else:
                 fx['intended_absence'] += 1; absent.append(key)
                 if cid not in rules[r].get('intended_absence', []):
@@ -118,3 +123,11 @@ print(f'run_case_conflicts={len(conflicts)} skipped_include_without_followup={le
 for x in (unmatched + conflicts + nofollow)[:25]: print('  ', x)
 print(f'run_case_fixtures={dict(fx)} intended_absence={absent}')
 print('harness_actions_for_run_cases=' + json.dumps(dict(sorted(actions.items()))))
+print(f'malformed_cases={len(malformed)} bad_decisions={bad_decisions}')
+for x in malformed[:25]: print('  ', x)
+unused = [i for i in range(len(rules)) if not used[i]]
+unknown = [c for s, c in listed if f'{s}::{c}' not in seen]
+counted = out['run'] + out['skip'] == sum(seen.values()) - len(unmatched)
+failed = (unmatched or any(v > 1 for v in seen.values()) or table_mismatch or unused or unknown or conflicts
+          or nofollow or malformed or bad_decisions or not counted)
+sys.exit(1 if failed else 0)

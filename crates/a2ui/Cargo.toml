@@ -1,0 +1,11 @@
+[package]
+name = "meolli-a2ui"
+description = "A2UI v1.0 core for meolli: parses and validates messages, holds surfaces and data models, resolves surfaces into trees. No Discord or transport knowledge."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

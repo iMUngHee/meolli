@@ -1,0 +1,20 @@
+# Dependency policy checked by `cargo deny check` in the full tier of scripts/check.sh.
+
+[licenses]
+# Every dependency licence must be listed here. A licence that is not listed fails the gate
+# until someone reads it and adds it with a reason.
+allow = [
+    "MIT",
+    "Apache-2.0",
+]
+
+[bans]
+# A `*` version requirement lets an upgrade in through the lockfile unreviewed.
+wildcards = "deny"
+# Workspace crates depend on each other by path; cargo-deny treats those as wildcards.
+allow-wildcard-paths = true
+
+[sources]
+# Crates come from crates.io only; a git or other registry source needs a decision first.
+unknown-registry = "deny"
+unknown-git = "deny"

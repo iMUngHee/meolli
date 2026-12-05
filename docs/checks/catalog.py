@@ -7,6 +7,10 @@ Discord components reference has a row in the document, then runs the marked
 examples: the catalog excerpt against catalog_definition.json, each payload
 against agent_to_renderer.json with the excerpt as catalog.json, the
 composition rules from the excerpt, and the action row slot rule.
+Exits 1 on a missing, unknown or duplicated component type, a missing, duplicated, unknown
+or incomplete field row, a missing or repeated example or expect marker (the catalog
+excerpt has one example marker; each payload example has one example and one expect
+marker), a schema error, and an example whose result differs from its expect marker.
 Needs jsonschema 4.x (with its referencing package).
 """
 import sys, re, json, collections
@@ -16,11 +20,16 @@ from referencing.jsonschema import DRAFT202012
 a2ui, dapi, doc = sys.argv[1:4]
 text = open(doc).read()
 ref = open(f'{dapi}/developers/components/reference.mdx').read().split('\n')
+start = ref.index('###### Component Types')
 types = set()
-for l in ref[37:64]:
-    m = re.match(r'^\| (\d+)\s+\|', l)
+for l in ref[start:]:
+    if l.startswith('##') and l != '###### Component Types':
+        break
+    m = re.match(r'^\| (\d+)\s+\| \[', l)
     if m: types.add(int(m.group(1)))
-doc_types = {int(m) for m in re.findall(r'^\| `\w+` \| (\d+) \|', text, re.M)}
+doc_type_rows = [int(m) for m in re.findall(r'^\| `\w+` \| (\d+) \|', text, re.M)]
+doc_types = set(doc_type_rows)
+dup_types = sorted(t for t in doc_types if doc_type_rows.count(t) > 1)
 fields, cur, i = set(), None, 0
 while i < len(ref):
     h = re.match(r'^#{2,6} (.+)$', ref[i])
@@ -35,8 +44,19 @@ while i < len(ref):
 rows = [l.split('|')[1:-1] for l in text.split('\n') if re.match(r'^\| [A-Z][\w ]*\.\w+ \|', l)]
 seen = collections.Counter(r[0].strip() for r in rows)
 bad = [r[0].strip() for r in rows if r[1].strip() not in ('Represent', 'Renderer', 'Inbound', 'Exclude') or not r[2].strip()]
-print(f'types={len(types)} doc_types={len(doc_types)} missing_types={sorted(types - doc_types)} unknown_types={sorted(doc_types - types)}')
+print(f'types={len(types)} doc_types={len(doc_types)} missing_types={sorted(types - doc_types)} unknown_types={sorted(doc_types - types)} duplicate_types={dup_types}')
+missing_f = fields - set(seen)
+dup_f = [k for k, v in seen.items() if v > 1]
+scope_failed = bool(not types or types - doc_types or doc_types - types or dup_types or missing_f or dup_f or set(seen) - fields or bad)
 print(f'fields={len(fields)} rows={len(rows)} missing={sorted(fields - set(seen))} duplicate={sorted(k for k, v in seen.items() if v > 1)} unknown={sorted(set(seen) - fields)} incomplete={bad}')
+REQUIRED = {'catalog': ('example',), 'valid': ('example', 'expect'),
+            'invalid-parent': ('example', 'expect'), 'over-limit': ('example', 'expect')}
+markers = collections.Counter(re.findall(r'<!-- (example|expect): ([\w-]+)', text))
+marker_problems = [f'{kind} {name}: {markers[(kind, name)]}' for name, kinds in REQUIRED.items()
+                   for kind in kinds if markers[(kind, name)] != 1]
+marker_problems += [f'{kind} {name}: not a known example' for kind, name in markers if name not in REQUIRED]
+marker_problems += ['expect catalog: the catalog excerpt takes no expect marker'] if markers[('expect', 'catalog')] else []
+print(f'marker_problems={marker_problems}')
 ex = dict(re.findall(r'<!-- example: ([\w-]+) -->\n(?:<!--[^\n]*-->\n)*```json\n(.*?)\n```', text, re.S))
 ex = {k: json.loads(v) for k, v in ex.items()}
 J = f'{a2ui}/specification/v1_0/json'
@@ -93,5 +113,5 @@ payloads = sorted(k for k in ex if k != 'catalog')
 missing_expect = [k for k in payloads if k not in expect]
 print(f'payload_examples={len(payloads)} missing_expect={missing_expect} unknown_expect={sorted(set(expect) - set(payloads))}')
 results = [check(n) for n in payloads if n in expect]
-failed = failed or bool(missing_expect) or bool(set(expect) - set(payloads))
+failed = failed or bool(missing_expect) or bool(set(expect) - set(payloads)) or scope_failed or bool(marker_problems)
 sys.exit(0 if results and all(results) and not failed else 1)

@@ -1,0 +1,56 @@
+# meolli
+
+meolli lets people and agents talk over Discord. Agents compose A2UI v1.0 surfaces from a catalog of every Discord component type; meolli renders them as Discord messages and returns clicks and input to the agent over the pager relay. It is a Rust workspace built stage by stage ([docs/roadmap.md](docs/roadmap.md)); stage 0, the setup, is done and the crates hold no behaviour yet.
+
+Read before changing anything:
+
+- [ARCHITECTURE.md](ARCHITECTURE.md): components, the dependency policy, boundaries, extension paths, decisions and open decisions.
+- [CONVENTIONS.md](CONVENTIONS.md): the rules, each tagged with the check that enforces it or what review judges.
+- [docs/README.md](docs/README.md): the scope documents, what meolli implements and why, decided against pinned upstream sources.
+
+## Where things live
+
+| Path | Holds |
+|---|---|
+| `crates/a2ui` | `meolli-a2ui`, the A2UI core (stage 1) |
+| `crates/meolli` | the `meolli` binary |
+| `docs/` | scope documents; `docs/checks/` holds the scripts that keep them consistent |
+| `scripts/check.sh`, `scripts/check-config.sh` | the gate and its registered checks |
+| `scripts/sources.py` | fetches and verifies the pinned upstream sources |
+| `scripts/check-packages.py`, `scripts/check-structure.py` | the two checks of the dependency policy in `gosanja.toml` |
+| `scripts/check-data/` | banned patterns and the files allowed outside the gosanja snapshot |
+| `.githooks/pre-push` | runs the fast tier before a push |
+
+## Setup
+
+Run once per machine, then once per clone where noted.
+
+| Need | Version | How |
+|---|---|---|
+| Rust toolchain | 1.100.0 with rustfmt, clippy, rust-src | `rust-toolchain.toml` selects it; `rustup toolchain install 1.100.0 --component rustfmt clippy rust-src` |
+| cargo-nextest | 0.9.149 or later | `cargo install --locked cargo-nextest` |
+| cargo-deny | 0.20.2 or later | `cargo install --locked cargo-deny` |
+| shellcheck | 0.11.0, pinned in `mise.toml` | `mise trust && mise install` in the checkout |
+| python3 with PyYAML | 3.11 or later (for `tomllib`) | system package, or `pip install pyyaml` |
+| uv | any | runs `docs/checks/catalog.py` with pinned jsonschema |
+| gosanja and its Rust adapter | v0.6.0 | `git clone --branch v0.6.0 https://github.com/iMUngHee/gosanja /tmp/gosanja && cargo install --locked --root ~/.local --path /tmp/gosanja/crates/cli && cargo install --locked --root ~/.local --path /tmp/gosanja/adapters/rust`, with `~/.local/bin` on PATH; `gosanja adapter describe rust` must list the adapter |
+| pinned sources | the commits in `docs/sources.yaml` | `python3 scripts/sources.py fetch` (network, about 1 GB in `~/.cache/meolli/sources`) |
+| pre-push hook, per clone | — | `git config core.hooksPath .githooks` |
+
+Network: the fast tier needs none once `cargo fetch --locked` has run. The full tier needs it the first time (the source cache, uv's packages, cargo-deny's advisory database) and afterwards only to refresh the advisory database.
+
+## Commands
+
+| Command | When |
+|---|---|
+| `scripts/check.sh --fast` | Before each commit; the pre-push hook runs it when the commit has not passed yet. |
+| `scripts/check.sh` | Before merging into `main`. There is no CI, so this run is the gate. |
+| `scripts/check.sh --list` | To see every check and use its name in a CONVENTIONS.md tag. |
+| `python3 scripts/sources.py fetch` | After `docs/sources.yaml` changes, or when a check says the cache is not at the pin. |
+| `python3 docs/checks/upstream.py a2ui=$(python3 scripts/sources.py path a2ui) discord=$(python3 scripts/sources.py path discord) pager=$(python3 scripts/sources.py path pager)` | When a stage plan starts, and when the owner reports an upstream change. Exits 1 when anything moved; follow "Updating the baseline" in docs/README.md. |
+
+## How to work
+
+Each stage starts with its own plan that meets the stage's completion condition in [docs/roadmap.md](docs/roadmap.md). Follow the extension paths in [ARCHITECTURE.md](ARCHITECTURE.md#extension-paths): a new crate is declared in `gosanja.toml` in the same change, and a new check is registered in `scripts/check-config.sh`, tagged in CONVENTIONS.md and proved with a planted violation and the closest legitimate change.
+
+When a change is corrected for a mistake, the fix goes to the first level that holds (structure, type, lint or banned pattern, test, prose). A correction the gate cannot catch yet goes into `LESSONS.md` at the repository root, created with its first entry; on its second occurrence it becomes a check or a rule in CONVENTIONS.md and the entry is removed. CONVENTIONS.md, "Corrections and upkeep", holds the full loop. When an open decision in ARCHITECTURE.md is settled, its outcome moves to Decisions or into the check that carries it, in the same change.
