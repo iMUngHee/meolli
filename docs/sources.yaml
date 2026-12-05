@@ -1,0 +1,42 @@
+# Pinned sources the scope documents are decided against.
+# Checked for drift by: python3 docs/checks/upstream.py <source>=<checkout> ...
+# Bump procedure: docs/README.md, "Updating the baseline".
+a2ui:
+  repository: https://github.com/a2ui-project/a2ui
+  commit: 53a931343970b374ee4a213ef036282afd5f27b4
+  date: 2026-12-04
+  license: Apache-2.0
+  policy: Bump only to a commit an official SDK release tag points to (tags such as npm/web_core/vX or python/a2ui-core/vX).
+  watch:
+    specification/v1_0/: [a2ui/core.md, a2ui/agent.md, discord/catalog.md]
+    blueprints/: [a2ui/core.md, a2ui/agent.md, discord/renderer.md]
+    conformance/: [a2ui/conformance.md, a2ui/conformance-rules.yaml]
+    catalogs/basic/v1/: [a2ui/conformance.md]
+discord:
+  repository: https://github.com/discord/discord-api-docs
+  commit: 0a2391b708a3fc52440c0410ef9b884aa1d9baf8
+  date: 2026-12-02
+  license: CC BY-SA 4.0
+  policy: Bump to the newest commit after reading the change-log entries since the pinned date.
+  watch:
+    developers/components/: [discord/catalog.md, discord/renderer.md]
+    developers/interactions/receiving-and-responding.mdx: [discord/connection.md, discord/catalog.md]
+    developers/events/: [discord/connection.md]
+    developers/resources/message.mdx: [discord/connection.md, pager/relay-peer.md]
+    developers/resources/channel.mdx: [discord/connection.md]
+    developers/topics/: [discord/connection.md]
+    developers/reference.mdx: [discord/connection.md]
+pager:
+  repository: https://github.com/iMUngHee/pager
+  commit: 3babf92dc0bada9248584b51eee0d125ff6ea156
+  date: 2026-11-17
+  license: MIT
+  policy: Bump to the newest release (a "## <version>" entry in CHANGELOG.md) after checking whether it changes the relay protocol.
+  watch:
+    internal/relay/: [pager/relay-peer.md]
+    internal/deliver/address.go: [pager/relay-peer.md]
+    internal/deliver/hop.go: [pager/relay-peer.md]
+    internal/deliver/peer.go: [pager/relay-peer.md]
+    internal/deliver/display.go: [pager/relay-peer.md]
+    docs/reference.md: [pager/relay-peer.md, pager/requests.md]
+    CHANGELOG.md: [pager/relay-peer.md]

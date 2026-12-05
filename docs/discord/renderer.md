@@ -1,0 +1,158 @@
+# Discord renderer scope
+
+What meolli's Discord renderer implements: the A2UI renderer and adapter features it adopts, how a resolved surface becomes a Discord message, and the decisions [catalog.md](catalog.md) and [core.md](../a2ui/core.md) left to the renderer.
+
+The renderer sits between the core and the Discord connection. It takes the resolved tree of a surface (F-CORE-45 in [core.md](../a2ui/core.md)), builds one Components V2 message from it, and hands the message to the [connection](connection.md). In the other direction it maps a Discord interaction to a node, writes input to the data model and asks the core for the action message.
+
+The official adapter blueprint (`blueprints/modules/a2ui_framework_adapter.blueprint.md`, cited as AD) assumes a UI framework that keeps widgets alive and patches them. A Discord message is replaced as a whole on every edit and has no accessibility API, theme or custom elements, so many adapter features do not apply. The decisions below say which.
+
+## Summary
+
+- **One message per surface.** The renderer posts the message when the surface first has a root, edits that same message after every accepted change, and retires its controls when the surface is deleted.
+- **Whole-message rendering.** Every edit rebuilds the full component list from the resolved tree. There is no per-node reconciliation.
+- **Revision-bound interaction keys.** Each interactive node gets an opaque `custom_id` mapped to (surface, component, template instance, render revision) in persisted state. A click on a render older than the current one never runs an action; the person gets the current render instead (see [Stale interactions](#stale-interactions)).
+- **Validation before commit.** The Discord check from [catalog.md](catalog.md#slot-rules-and-discord-limits) runs on the candidate tree through a hook in the core; a message that breaks a Discord rule is rejected whole.
+- **Only the Discord catalog renders.** The basic catalog is loaded by the conformance harness only; the renderer has no implementations for it.
+
+## Citation keys
+
+- AD: `blueprints/modules/a2ui_framework_adapter.blueprint.md`
+- NR: `blueprints/features/node_resolution.blueprint.md`
+- UCE: `blueprints/features/universal_custom_elements.blueprint.md`
+- RR: `developers/interactions/receiving-and-responding.mdx` in the Discord documentation source
+
+## Decisions
+
+Decision values are the same as in [core.md](../a2ui/core.md#decisions): **Include**, **Later**, **Exclude**.
+
+| ID | Decision | Rationale | Related |
+|---|---|---|---|
+| F-RND-01 | Include | Surface lifecycle maps to message lifecycle: post when the root first exists, edit on every accepted `updateComponents` or `updateDataModel`, retire controls on `deleteSurface` (see [Message lifecycle](#message-lifecycle)). | F-CORE-01, F-CORE-02, F-CORE-04 |
+| F-RND-02 | Include | Components are emitted in declared child order from the resolved tree (AD:435-459). Discord shows them in array order. | F-CORE-11, F-CORE-45 |
+| F-RND-03 | Include | Template expansion comes from the core's resolver (F-CORE-13); the renderer emits one Discord component per expanded child. `@index` follows F-CORE-21 (Later). | F-CORE-13, F-CORE-21 |
+| F-RND-04 | Include | A data change re-renders the whole message (AD:103-115). The renderer reads resolved values only; it never evaluates pointers itself. | F-CORE-03, F-CORE-40 |
+| F-RND-05 | Include | Two-way binding for the Discord inputs (selects, text input, radio and checkbox groups, checkbox, file upload) instead of the basic catalog's inputs named in the title. Values are written through the node's write target ([catalog.md](catalog.md#input-values-and-actions)). | F-CORE-17 |
+| F-RND-06 | Include | A click or submit invokes the node's action; the core resolves context at that moment and builds the outbound `action` (AD:117-125). | F-CORE-23 |
+| F-RND-07 | Later | Local `functionCall` actions need catalog functions (F-CORE-22, Later). Until then an action with `functionCall` fails catalog validation. | F-CORE-22, F-CORE-28 |
+| F-RND-08 | Exclude | User-activation gating exists for functions such as `openUrl`. The Discord catalog has link buttons instead and declares no activation-gated functions. | F-CORE-39 |
+| F-RND-09 | Later | Check-driven states (disable a button until input is valid) follow F-CORE-27. | F-CORE-27 |
+| F-RND-10 | Exclude | Pending states for asynchronous function bindings follow F-CORE-29 (Exclude). | F-CORE-29 |
+| F-RND-11 | Later | Function failure recovery follows F-CORE-30. | F-CORE-30 |
+| F-RND-12 | Exclude | Basic catalog layout components. meolli renders the Discord catalog only. | F-RND-19 |
+| F-RND-13 | Exclude | Basic catalog display components. meolli renders the Discord catalog only. | F-RND-19 |
+| F-RND-14 | Exclude | Basic catalog interactive components. The Discord equivalents are covered by F-RND-05 and F-RND-06. | F-RND-05, F-RND-19 |
+| F-RND-15 | Include | Partially, in the one place Discord has an equivalent: when a `Thumbnail` or gallery item has no `description`, its resolved `@accessibility.label` becomes the alt text. `live` and `hidden` have no Discord counterpart and are ignored (AD:127-138). | F-CORE-33, F-BP-07 |
+| F-RND-16 | Include | Adapted: Text Display content is Discord markdown passed through unchanged. The safety concern behind the feature (untrusted markup) becomes mention and link control: every message create, edit and message-bearing callback (types 4 and 7) carries `allowed_mentions` with an empty `parse` list, because an edit without it re-parses mentions with the defaults (resources/message.mdx:1219 in the Discord source); modal and acknowledgment callbacks carry no message data. Link and media URLs follow the [content policy](#content-policy). | F-CORE-26 |
+| F-RND-17 | Include | Unresolved, unknown-type and cyclic nodes render nothing (AD:329-408; NR:79-80). With the renderer's validation settings (see [Validation settings](#validation-settings)) only missing-root and pending states can reach rendering, and a surface without a root posts no message. | F-CORE-45 |
+| F-RND-18 | Exclude | Multi-version basic catalogs. v1.0 only. | F-CORE-07 |
+| F-RND-19 | Include | The Discord catalog is a custom catalog registered with the renderer; its 22 components each have one builder (AD:183-202). | F-BP-03, F-BP-05 |
+| F-RND-20 | Exclude | Universal custom elements are a web interop layer (UCE). | F-BP-10 |
+| F-RND-21 | Exclude | View teardown hooks release live widgets and subscriptions (AD:460-493). meolli holds no live views; message retirement on delete is part of F-RND-01. | F-BP-08 |
+| F-BP-01 | Include | The renderer consumes the resolved tree and action builder from the core and does not reimplement parsing, catalog resolution, pointer evaluation, templates or composition checks (AD:71-84). | F-CORE-45 |
+| F-BP-02 | Include | Adapted: one render entry point per surface, reading catalogs from the surface (AD:144-181). There is no mounted view. | F-RND-01 |
+| F-BP-03 | Include | Dispatch by component type to a builder; a type with no builder is a validation error before commit rather than a rendered placeholder, because the catalog and the builders ship together (AD:435-459). | F-RND-19 |
+| F-BP-04 | Include | Node keys (component ID plus template instance ID, NR:31-33) plus the render revision identify interactive nodes in `custom_id` mappings. Because a template instance is identified by its array index, a reordered list would make an old key point at another item; the revision check in [Stale interactions](#stale-interactions) prevents that. There is no view reconciliation because the whole message is replaced. | F-RND-01 |
+| F-BP-05 | Include | Form 1, direct property access on resolved nodes, fits Rust (AD:203-244). The other forms target dynamic languages, imperative views or generics sugar. | F-RND-19 |
+| F-BP-06 | Exclude | User-activation propagation; nothing in the Discord catalog requires activation (F-RND-08). | F-RND-08 |
+| F-BP-07 | Include | The alt-text mapping of F-RND-15 lives in one place, the media builders' shared helper (AD:136-138). | F-RND-15 |
+| F-BP-08 | Exclude | Node teardown hooks; no live views (F-RND-21). | F-RND-21 |
+| F-BP-09 | Exclude | Shared v0.9 and v1.0 basic catalog implementations. | F-RND-18 |
+| F-BP-10 | Exclude | Universal custom element contract; web only (UCE). | F-RND-20 |
+| F-BP-11 | Exclude | `customElements.define` registration; web only (UCE). | F-RND-20 |
+| F-BP-12 | Exclude | Light-DOM slot projection; web only (UCE). | F-RND-20 |
+| F-BP-13 | Exclude | Shared web basic catalog elements; web only (UCE). | F-RND-20 |
+| F-BP-14 | Exclude | Theme CSS custom properties; Discord has no theming and v1.0 has no theme. | F-RND-20 |
+| F-BP-15 | Exclude | The web gallery app (AD:522-553). Its purpose, showing every component working, is served by the golden render tests in [roadmap.md](../roadmap.md) and the composition evaluation set. | F-RND-19 |
+| F-BP-16 | Exclude | The adapter suite as written asserts native view hierarchies, accessibility APIs and layout for the basic catalog (AD:501-520), none of which a Discord renderer produces. Equivalent behaviour (tree order, single-message surface, progressive arrival, two-way binding, actions, fallbacks) is covered by meolli's golden render tests; per-case status is in [conformance.md](../a2ui/conformance.md). | F-RND-01, F-RND-17 |
+
+## Message lifecycle
+
+| Surface event | Discord effect |
+|---|---|
+| `createSurface` without a root | Nothing is posted yet. |
+| First accepted state with a root | Post one message with `flags` including `IS_COMPONENTS_V2` (`1 << 15`) and `allowed_mentions.parse` empty. Store the message ID with the surface. |
+| Accepted `updateComponents` or `updateDataModel` | Re-render and edit the stored message. Consecutive changes within a short window are coalesced into one edit to stay inside rate limits ([connection.md](connection.md)). |
+| Select change or modal submit by a person | Write the values, re-render, and answer the interaction with an in-place update of the same message ([connection.md](connection.md) gives the callback type). |
+| Button with an `event` action | Acknowledge without changing the message, send the action to the agent, and let the agent's later update drive the next edit. |
+| `deleteSurface` | Edit the message once more with every interactive component disabled and keep the content, so the conversation keeps its record. The surface state and its `custom_id` mappings are dropped. |
+| Click on a retired or unknown control | Answer with a short ephemeral notice that the screen has ended; send nothing to the agent. |
+
+If an edit fails because the message no longer exists (a person deleted it), the surface is treated as deleted and the agent receives an `error` with code `VALIDATION_FAILED` and a message saying the Discord message is gone. How the connection detects this is in [connection.md](connection.md).
+
+## Conversion rules
+
+The field-level mapping is in [catalog.md](catalog.md#field-decisions). The renderer adds:
+
+- **`type`** from the component name (table in [catalog.md](catalog.md#components)); `Message` contributes no component of its own, its children become the message's top-level array.
+- **`id`** the first component's `id` is the send marker ([connection.md](connection.md#idempotent-sends)), kept for the life of the message; the remaining components are numbered sequentially from 1 in render order, skipping the marker's value, so every render of the same tree produces the same numbers and no `id` repeats.
+- **`custom_id`** an opaque token of at most 100 characters, looked up in a persisted table that maps it to (surface key, component ID, template instance ID, render revision). The surface's render revision increments on every accepted change to the surface, components or data, whether or not the rendered message looks different, because a data change can change what an unchanged-looking control acts on (a reordered list keeps its labels but moves items between indexes). Tokens are issued per revision.
+- **Defaults** (`default`, `default_values`, prefilled `value`) from the bound data-model values.
+- **`Modal`**: in the message, only its trigger button is emitted. On a click of that button, the renderer resolves the modal's `title` and `content` and returns them as a modal whose `custom_id` records the surface key, the `Modal` node key, the render revision at opening, the opener's user ID and the source message ID. It expires with the interaction token (15 minutes, interactions/receiving-and-responding.mdx:351 in the Discord source).
+- **Disabled state on retirement**: buttons and selects get `disabled: true`; link buttons stay usable.
+
+## Stale interactions
+
+All changes to one surface, whether from the agent (pager records) or from people (interactions), pass through one queue per surface, so they apply in a single order. Interactions take priority in the queue because they must be answered within 3 seconds ([connection.md](connection.md#interaction-responses)). While a REST edit of the surface's message is in flight, an interaction on that surface that would answer with type 7 waits for the edit to finish if that leaves enough of its deadline, and otherwise answers with type 6 and queues an edit, so a callback and a REST edit never race to set the message.
+
+| Situation | Handling |
+|---|---|
+| Click whose `custom_id` revision equals the current revision | Applied normally. |
+| Click whose revision is older (the person clicked before an edit reached Discord) | No write and no action. Answered with callback type 7 carrying the current render, so the person sees what changed and clicks again. |
+| Modal submit from the opener, on the source message, with the surface still at the revision it had when the modal opened | Applied. |
+| Modal submit after any accepted change to the surface, from another person, or after expiry | No write and no action. Answered with an ephemeral notice that the screen changed while the form was open, plus the submitted values as text so nothing typed is lost. A busy surface (such as a progress board) can make this frequent; agents keep forms on surfaces they do not update while a form may be open. |
+| Click on a deleted surface or unknown token | The ephemeral "screen has ended" notice from [Message lifecycle](#message-lifecycle). |
+
+## Content policy
+
+- **Mentions:** `allowed_mentions.parse` is empty on every message create, edit and message-bearing callback (types 4 and 7); modal and acknowledgment callbacks carry no message data. Agent text cannot ping anyone.
+- **URLs:** media URLs (`Thumbnail`, gallery items), link button URLs and Markdown link targets and bare URLs in Text Display must use `https:`; anything else is a validation error. meolli never fetches these URLs itself; Discord does.
+- **Diagnostics:** logs and error texts never contain the bot token, interaction tokens, or the query parameters of signed Discord attachment URLs.
+
+## Size budgets
+
+The 40-component and 4000-character limits apply to what is emitted. To keep work bounded before that check runs, the renderer also enforces meolli's own budgets on the candidate state, reported as `VALIDATION_FAILED`:
+
+| Budget | Value | Why |
+|---|---|---|
+| Component definitions per surface, including orphans | 200 | Orphans are allowed but invisible; without a cap they accumulate across updates. |
+| Encoded data model per surface | 32 KiB | The data model travels with actions when `sendDataModel` is set and must fit in a pager body (64 KiB) with the action. |
+| Resolved nodes per surface | 400, enforced inside the core's resolver | Expansion stops as soon as the budget is spent, before allocating more nodes; the Discord check then counts emitted components (40), which modal content and nodes that emit nothing do not consume. |
+| Serialized action body (action plus data-model block) | 60 KiB | Checked before an interaction is answered, so an oversized action never reaches pager's 64 KiB limit after the person was told it worked ([connection.md](connection.md#recording-before-answering)). |
+
+A plain text part longer than 4000 characters is split at paragraph boundaries, then at line boundaries, then (for a single line longer than 4000 characters) at the last whitespace before the limit or, failing that, at a character boundary, into consecutive messages of at most 4000 characters each; a part that would need more than 5 messages is rejected with an error to the sender ([relay-peer.md](../pager/relay-peer.md#records-meolli-reads-pager-to-discord)).
+
+## Validation settings
+
+The renderer runs the core with these `ValidationConfig` flags (BP:862-904 in [core.md](../a2ui/core.md)):
+
+| Flag | Value | Why |
+|---|---|---|
+| `allowMissingRoot` | true | An agent may create a surface and send components in a later message; nothing is posted until the root exists. |
+| `allowDanglingReferences` | false | A message must never show a hole where an agent forgot a component. |
+| `allowOrphanComponents` | true | An unreferenced component is invisible and harmless; rejecting it would punish agents for leftovers after a rewrite. |
+| `allowUnknownElements` | false | Unknown component types and functions are mistakes the agent should fix. |
+
+## Hook required in the core
+
+The Discord check needs the resolved candidate tree, after template expansion, before the core commits a message. The core therefore exposes one pre-commit hook that receives the candidate surface state and returns either acceptance or a list of errors in the core's error type. The core's resolver also takes a node budget (400 per surface, [Size budgets](#size-budgets)) and stops resolving when it is spent, so the hook never receives an unbounded tree. A rejection leaves the surface unchanged and is reported like any core validation error. This is the only Discord-specific requirement the renderer places on the core.
+
+## `File` rendering
+
+Discord's File component accepts only `attachment://` references (components/reference.mdx:1817 in the Discord source), so showing a file means uploading its bytes with the message. Agents send text through pager, not file bytes, so meolli would have to fetch an agent-supplied URL and re-upload it, which means downloading arbitrary content on the owner's machine.
+
+**Decision: Later.** In the first version, `File` stays in the catalog document, but the agent skill document omits it (catalog pruning, see [agent.md](../a2ui/agent.md)) and the Discord check rejects a `File` with `VALIDATION_FAILED` and a message that file attachments are not supported yet. Reconsidered with the attachment work listed as out of scope in [README.md](../README.md).
+
+## Cross-check
+
+Checks that every F-RND and F-BP ID in the pinned `features.yaml` has exactly one decision row here. Uses the same script as [core.md](../a2ui/core.md#cross-check), with both prefixes.
+
+```sh
+python3 docs/checks/features.py /path/to/a2ui docs/discord/renderer.md F-RND F-BP
+```
+
+Output at the pinned commit:
+
+```text
+F-RND: ids=21 rows=21 missing=[] duplicate=[] unknown=[] incomplete=[]
+F-BP: ids=16 rows=16 missing=[] duplicate=[] unknown=[] incomplete=[]
+```

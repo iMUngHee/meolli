@@ -1,0 +1,196 @@
+# pager relay peer scope
+
+How meolli connects Discord to agent sessions through pager. meolli registers as a pager peer named `discord` and speaks pager's documented relay contract, so Discord looks to pager like another store. Facts are cited against the owner's pager source at commit `3babf92` (2026-11-17) in its repository (cited as PR for `docs/reference.md`, and by file path for code).
+
+## Summary
+
+- **meolli is a virtual store.** pager sends mail addressed to `<name>@discord` out through `relay out`; meolli delivers it to Discord and answers with result lines through `relay ack`. Messages from Discord go to sessions as relay records that meolli writes and feeds to `relay in`.
+- **Only the relay contract is used.** meolli does not depend on pager hooks, presence, automation or the database schema. It calls the same `pager` binary the hooks use (PR "The transport contract").
+- **Addresses name places, not people.** A Discord-side name is a channel, thread or DM; a reply to it lands in the same place.
+- **Exactly-once on both sides.** pager guarantees exactly-once import for a transport that may lose, repeat or cut lines (PR "The transport contract"); meolli adds crash-safe Discord sends so a resend never posts twice in the cases described below.
+
+pager may be reworked before stage 5. This document then serves as meolli's requirement list for the rework, and its decisions are re-reviewed through [Updating the baseline](../README.md#updating-the-baseline).
+
+## Peer setup
+
+| Item | Value | Source |
+|---|---|---|
+| Peer name | `discord` | names are 1-32 characters of `a-z`, `0-9`, `-` (PR "Pairing two stores") |
+| meolli store ID | 32 lowercase hex digits, generated once and persisted | `internal/deliver/peer.go:63-70` |
+| Pairing | `pager peer add discord --store <meolli store ID>`; meolli reads pager's own ID with `pager relay id` | PR "Pairing two stores" |
+| Link toward pager | a link ID meolli generates and persists, with sequence numbers from 1 and no gaps | `internal/relay/relay.go:399-470` |
+| Protocol version | writes v1 records (hop 0, no extended metadata); reads v1 and v2 records; answers with `max_v` 2 | `internal/relay/relay.go:38`, 226-228 |
+
+## Discord-side names
+
+The name before `@discord` must be non-empty, contain no `@`, and be at most 128 bytes; pager checks nothing else on the sending side (`internal/deliver/address.go:63`, `internal/deliver/hop.go:114`).
+
+| Name | Meaning |
+|---|---|
+| `c<snowflake>` | A served channel, thread or DM channel, by Discord ID. Replies to a person's message use this form. |
+| `dm` | The DM channel with the owner (the first allowed user), opened on demand. |
+| `home` | The configured default channel. |
+
+Any other name is answered with a `rejected` result, which pager turns into a bounce to the sending session (PR "What crosses, and what is capped").
+
+## Conversations and agent routing
+
+- **A person's message in the home channel** starts a public thread from that message; the thread is the conversation from then on. A message already in a served thread or DM stays where it is. Served channels are private ([connection.md](../discord/connection.md#access-control)).
+- **The relay `from` is the place**, `c<thread or channel ID>`, so the receiving session sees `relayed from peer discord — reply to c123@discord` and its reply lands in the same thread (`internal/deliver/display.go:65-69`). The person's display name goes in `label`, which is display only.
+- **Which session receives a person's message** (the relay `to`, a local pager alias) is chosen in this order:
+  1. an alias named at the start of the message (`guni: ...`);
+  2. the alias bound to the thread;
+  3. the channel's configured default alias.
+  
+  The thread is bound to the alias that last sent text into it. This binding routes people's messages only; it never decides where a surface's actions go.
+- **No usable alias:** pager answers `rejected` with the live names (`internal/relay/relay.go:540-552`), and meolli posts them in the thread so the person can address one.
+
+## Surface ownership
+
+A surface belongs to the session that created it, not to the thread.
+
+- **Surface key.** meolli keys a surface by (owner, place, surface ID). Two sessions, or one session in two threads, may use the same surface ID without colliding; agents never see the key.
+- **Owner.** The `from` of the record whose `createSurface` was accepted, recorded once and never changed. In the first version only aliases listed in meolli's configuration may own surfaces. pager exports the sender's current alias or, failing that, its session ID (`internal/relay/relay.go:248-263`), while an action can only be delivered to an alias (`internal/relay/relay.go:527-549`); a `from` that is not a configured alias therefore cannot own a surface, and its A2UI parts are rejected with a notice in the place (there is no address that would reach it).
+- **Who may change it.** `updateComponents`, `updateDataModel` and `deleteSurface` are accepted only from records whose `from` equals the owner. From anyone else they produce an error to that sender saying which session owns the surface; nothing changes.
+- **Where its events go.** Actions and errors for a surface are written with `to` set to the owner, whatever the thread is currently bound to.
+- **No reply address.** A record without `from` (a send with no session has no reply address, `internal/relay/relay.go:248-251`) cannot own or change a surface: its A2UI parts are rejected and, since there is no one to tell, meolli posts a short notice in the place. Its text parts are still posted.
+- **Owner gone.** If pager answers an action record with `rejected` because the owner alias no longer exists, meolli disables the surface's controls and tells the person in the thread that the session that made it is gone.
+- **Alias reassignment (first-version constraint).** pager lets an alias move to another session (`pager claim`). meolli cannot see this through the relay contract, so a surface's events then reach the new holder of the alias, which also passes the ownership check. The configured surface-owning aliases are therefore operated as non-reassignable: the owner does not claim them for other sessions. A stable session identifier in relay records, which would make this enforceable, is listed in [requests.md](requests.md).
+
+## Records meolli writes (Discord to pager)
+
+Each person's message, action and error becomes one record:
+
+| Field | Value |
+|---|---|
+| `v`, `kind` | `1`, `msg` |
+| `link` | meolli's store ID, its link ID, the next sequence number |
+| `origin` | meolli's store ID and a meolli-assigned positive ID, unique and never reused |
+| `dst_store` | pager's store ID |
+| `to` | the chosen alias (person's message) or the surface owner (action, error) |
+| `from` | the place name `c<id>` |
+| `label` | the person's display name and `(Discord)` |
+| `hop` | `0` |
+| `body` | the formats in [agent.md](../a2ui/agent.md#text-formats-sent-to-the-session); at most 64 KiB (`internal/deliver/hop.go:53`) |
+
+**Bodies are read in full with `msg_list`.** pager's hook injects at most 280 characters of each body into the session (`internal/deliver/lease.go:43`, `internal/deliver/deliver.go:115-120`) and marks it truncated; the full body stays in the session's inbox. Every body therefore starts with one self-contained summary line of at most 200 characters, and the skill document tells the session to read the full message with `msg_list` (or `pager ls`) whenever it is marked truncated, before acting on an action or error ([agent.md](../a2ui/agent.md#text-formats-sent-to-the-session)).
+
+The record is stored before it is sent. meolli runs `relay in --peer discord`, feeds pending records in sequence order, and reads one result line per record. Each result line is checked before use: `kind` is `result`, `store` is pager's store ID, and `link` and `origin_id` match a pending record; any other line stops the round as a protocol problem.
+
+| Result | meolli does |
+|---|---|
+| `imported`, `duplicate` | Marks the record done. |
+| `rejected` | Marks it done and tells the person in Discord why (unknown alias with live names, oversized body); for an action to a missing owner, see [Surface ownership](#surface-ownership). |
+| `deferred` | Keeps it and the records after it; retries after `retry_after_ms`, otherwise after a backoff of 1 s doubling to 60 s. |
+| `refused` | Stops sending and reports a configuration problem (wrong store, unknown link, unsupported version); a person must fix pairing. |
+
+Exit codes follow PR "The transport contract": 1 and 3 retry later with the same backoff, 2 stops and reports.
+
+## Records meolli reads (pager to Discord)
+
+### Relay loop
+
+1. Run `relay out --peer discord`. Only complete lines are used; a line cut off by the end of the stream is ignored and the round is retried, as the contract treats a cut line as having no effect (PR "The transport contract").
+2. Validate each record: `kind` is `msg`, `dst_store` is meolli's store ID, `link.store` is pager's store ID, `origin.store` equals `link.store`, `origin.id` is positive, and `v` is 1 or 2. A record with a higher `v` is answered `refused` with the reason "unsupported version", and the loop stops and reports, as the contract requires for a version the receiver cannot read. v2 metadata fields (`task`, `event_kind`, `activity`, `progress`, `event_id`) are accepted; `activity` and `progress` may be shown on the conversation, the others are ignored. Any other invalid record is answered `refused` and stops the loop.
+3. Check continuity per link: meolli stores, per link ID, the highest sequence it has answered with a final result. A record whose sequence is not the next one after that (a gap) stops the round and is retried later; an already answered sequence is answered again with its stored result. Results for a link pager has since replaced by `peer rebind` are kept but no longer sent (PR "Peer lifecycle").
+4. Process records strictly in sequence order. A record that cannot finish yet (a temporary Discord failure) stops the round; later records wait behind it so order is kept.
+5. Answer finished records through `relay ack`.
+6. Run `relay wait --peer discord`, with its standard input kept open, only after the final results of the round were applied and a fresh `relay out` returned no records; otherwise wait with the backoff above and run `relay out` again (PR "Waiting for mail").
+
+### Processing one record
+
+1. Split `body` into text and `<a2ui-json>` parts ([agent.md](../a2ui/agent.md#the-check-and-meolli-send)).
+2. Handle the parts in order. Each part's work is journaled under (`origin.store`, `origin.id`, part index), not under link and sequence, because `pager peer rebind` renumbers pending mail on a new link while keeping its origin (PR "Peer lifecycle"). For a part, the core's state change, the Discord sends and error records it produces, and the mark that the part is done are committed in one local transaction, so a replay finds the part done and does nothing again.
+   - **Text part:** posted as one or more Components V2 messages with one Text Display each (split above 4000 characters, at most 5 messages, [renderer.md](../discord/renderer.md#size-budgets)), carrying the send marker ([connection.md](../discord/connection.md#idempotent-sends)).
+   - **A2UI block:** applied under [Surface ownership](#surface-ownership); the renderer posts or edits the surface message.
+   - **Malformed part** (unclosed tag, unreadable JSON, a text part that needs more than 5 messages): not applied; produces a meolli error record to the sender naming the sender's pager message (`origin.id`) and the part, in the plain error format of [agent.md](../a2ui/agent.md#text-formats-sent-to-the-session) (it has no surface to report against).
+   - **Rejected block** (core or Discord check): produces an A2UI `error` record to the sender.
+3. When every part is done (applied, posted, or failed with its error record stored) and every Discord send is confirmed or marked uncertain, answer `imported`.
+
+A record is answered `rejected` only when its address cannot be used: an unknown Discord-side name, a place meolli does not serve, or a Discord refusal that retrying cannot fix (missing permission, locked thread). A temporary Discord failure (rate limit, outage, an archived thread being unarchived) leaves the record unanswered, so `relay out` offers it again (PR "The transport contract").
+
+## Crash safety
+
+| Interrupted at | On restart `relay out` offers the record again, and meolli |
+|---|---|
+| Before any part is done | Processes it normally. |
+| Some parts done | Skips the parts journaled as done and continues with the next. |
+| A Discord send stored without a result, within the nonce window ("the past few minutes") | Resends with the same `nonce` and `enforce_nonce`; Discord returns the existing message (resources/message.mdx:1131 in the Discord source). |
+| A Discord send stored without a result, after the nonce window | Searches the channel history from the send's time for its marker ([connection.md](../discord/connection.md#idempotent-sends)); adopts the message if found; otherwise marks the send uncertain (no resend, error to the sender), because a missing marker does not prove the send failed. |
+| All parts done, `relay ack` not yet run | Answers `imported` without doing anything again. |
+| After a Discord callback, before releasing the action | The pending interaction entry is released or discarded by the rules in [connection.md](../discord/connection.md#recording-before-answering). |
+
+For records meolli writes, the stored record and its sequence number make a resend after a crash a `duplicate` at pager, never a second message (`internal/relay/relay.go:480-525`).
+
+## Waiting for a reply
+
+The person sees the state of their message as reactions on it (`ADD_REACTIONS`, [connection.md](../discord/connection.md#permissions)):
+
+| State | Reaction | When |
+|---|---|---|
+| Sent to the session | 📨 | `imported` |
+| Seen by the session | 👀 | needs the delivery-status query in [requests.md](requests.md); omitted until then |
+| Session active since | ✅ | the receiving alias sent anything to the place after the import; pager carries no reply correlation, so this means "the session posted in this conversation since", not "this message was answered" |
+| Waiting long | ⏳ | no post from the receiving alias 10 minutes after the import |
+| Not delivered | ❌ | `rejected`, with the reason posted in the thread |
+
+Reactions are skipped in an archived thread until it is unarchived by meolli's next post there.
+
+## Round trips (pager side)
+
+These complete the Discord-side steps in [connection.md](../discord/connection.md#round-trips-discord-side).
+
+### 1. A person writes a message
+
+1. After the Discord checks, meolli chooses the alias, writes a record (`from: c<thread>`, `label: <name> (Discord)`, body: the person's-message format) and stores it, then advances the place's cursor.
+2. `relay in` answers `imported`; meolli reacts 📨. The session is woken by pager and reads the full body with `msg_list` if it was truncated.
+3. Resend: a crash before reading the result resends the same record, answered `duplicate`.
+4. The session answers with `meolli send c<thread>@discord ...`.
+
+### 2. An agent shows a surface
+
+1. The session's body holds an `<a2ui-json>` block; `relay out` offers the record.
+2. meolli applies the block under the session's ownership; the renderer posts or edits the message.
+3. After Discord confirms, `relay ack` closes the record with `imported`.
+4. Resend: per [Crash safety](#crash-safety); an edit is idempotent because the newest state is sent again.
+5. A rejected block: an `error` record goes to the sender; the record itself is still `imported`.
+6. Another session sending changes to the same surface ID in the same thread gets an ownership error; with a surface of its own, the IDs do not collide.
+
+### 3. A person clicks a button
+
+1. After the action is stored as pending and the callback (type 6) succeeds, meolli releases an action record addressed to the surface's owner, whatever alias the thread is bound to.
+2. `relay in` answers `imported`. The session reads the action text and replies or updates the surface.
+
+### 4. A person submits a modal
+
+1. Opening the modal involves no pager traffic (callback type 9 from local state).
+2. After the submit's callback (type 7), the action record to the owner carries the resolved context and, with `sendDataModel`, the data-model block.
+
+### 5. A person uploads a file in a modal
+
+1. As in round trip 4; the catalog guarantees the attachment URLs travel in the action context or the data-model block, never the bytes.
+
+### Surface updates, deletes and old buttons
+
+- Later updates from the owner edit the same message (round trip 2).
+- A click on an older render gets the current render and produces no record; after `deleteSurface`, a click gets the "screen has ended" notice and produces no record.
+
+## Hypotheses
+
+### H8: meolli stores surface state, relay sequence and origin, the thread-to-alias map and reply-wait state
+
+**Adopted, with additions.** Besides those four, meolli also persists:
+
+- per inbound part, keyed by origin and part index, the work done and each send's nonce, marker, message ID or uncertain state ([Crash safety](#crash-safety));
+- each surface's owner and render revision, and pending interactions ([connection.md](../discord/connection.md#recording-before-answering));
+- the store ID, link ID and pending inbound records;
+- the `custom_id` table ([renderer.md](../discord/renderer.md#conversion-rules));
+- the Gateway session for Resume and the last seen message per place for gap filling ([connection.md](../discord/connection.md#filling-gaps)).
+
+Which storage engine holds them is a project setup decision.
+
+Affected features: F-CORE-01 to F-CORE-04 (surface state that outlives a restart), F-CORE-23 and F-CORE-32 (actions and data models sent after a restart), F-AGT-57 and F-AGT-58 (action and error records).
+
+Counter-evidence considered: pager already stores mail durably, so meolli could try to keep nothing. But pager knows nothing about Discord message IDs, surfaces or interaction tokens, and the relay contract leaves sequence numbering and resends to the sender (PR "The transport contract"), so a stateless meolli would either lose mail or post duplicates after a crash.
+
+Affected: this document, [renderer.md](../discord/renderer.md), [connection.md](../discord/connection.md). Affected cases: no upstream A2UI case (pager is outside A2UI); covered by the stage 5 crash tests ([roadmap.md](../roadmap.md)).

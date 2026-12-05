@@ -1,0 +1,252 @@
+# Conformance case rules for meolli, applied in order; the first match decides a case.
+# Semantics and the summary table are in docs/a2ui/conformance.md.
+# Checked by: python3 docs/checks/conformance.py <a2ui checkout> docs
+- suite: "e2e/**"
+  decision: skip
+  reason: "End-to-end scenarios drive the official agents and web or native renderers named in manifest_corpora.json; meolli's end-to-end checks are defined in roadmap.md."
+- suite: "extensions/**"
+  decision: skip
+  reason: "A2A and ADK integrations (F-AGT-27 to F-AGT-36, F-AGT-62, F-AGT-64 excluded)."
+- suite: "adapter/**"
+  decision: skip
+  reason: "Adapter suites assert native or web view output (F-BP-16 excluded) and basic-catalog markdown rendering (F-RND-16 adapted to Discord markdown passthrough)."
+  followup: "Tree order, single-message surfaces, progressive arrival, two-way binding, actions, fallbacks and the Discord markdown passthrough are covered by meolli's golden render tests (roadmap.md)."
+- suite: "core/adapter_conformance.yaml"
+  decision: skip
+  reason: "Asserts native view hierarchies for the basic catalog (F-BP-16 excluded)."
+  followup: "Tree order, single-message surfaces, progressive arrival, two-way binding and actions are covered by meolli's golden render tests (roadmap.md)."
+- suite: "core/accessibility.yaml"
+  decision: skip
+  reason: "Asserts platform accessibility APIs; Discord has none (F-RND-15 partial)."
+  followup: "The alt-text mapping of F-RND-15 is covered by meolli's golden render tests (roadmap.md)."
+- suite: "agent/legacy/**"
+  decision: skip
+  reason: "New SDKs must not implement legacy runners (HG:25; F-AGT-25 excluded)."
+  followup: "The v1.0 behaviours these cases also touch are covered by the v1.0 direct JSON suites."
+- suite: "agent/atom/**"
+  decision: skip
+  reason: "Experimental Python-only inference format."
+- suite: "agent/elemental/**"
+  decision: skip
+  reason: "Experimental Python-only inference format."
+- suite: "agent/express/**"
+  decision: skip
+  reason: "Express is deferred (F-AGT-21 later)."
+  followup: "Prompt generation, parsing, examples and output validation for the chosen format are covered by agent/direct_json/*.yaml."
+- suite: "agent/builder/**"
+  decision: skip
+  reason: "Typesafe builder (F-AGT-26 excluded)."
+  followup: "Component graph rules are covered by validator_v1_0 and message_processor_v1_0."
+- suite: "agent/macros/**"
+  decision: skip
+  reason: "Builder macros (F-AGT-26 excluded)."
+  followup: "Catalog transformation is covered by agent/catalog_transformer.yaml."
+- suite: "agent/direct_json/response_streaming.yaml"
+  decision: skip
+  reason: "Streaming parsing (F-AGT-20 excluded)."
+  followup: "Whole-response parsing is covered by agent/direct_json/response_parser.yaml and compiler.yaml."
+- suite: "agent/direct_json/scaling.yaml"
+  decision: skip
+  reason: "Timing cases for parsing (F-AGT-48 later)."
+  followup: "Parsing behaviour is covered by agent/direct_json/compiler.yaml and response_parser.yaml."
+- suite: "core/message_processor_scaling.yaml"
+  decision: skip
+  reason: "Timing cases run as separate performance jobs upstream; meolli surfaces are bounded at 40 components."
+  followup: "Processing cost is measured once with meolli's own benchmark if a slow path is suspected; the behaviours these cases tag are covered by message_processor_v1_0 and validator_v1_0."
+- suite: "agent/catalog_resolution.yaml"
+  decision: skip
+  reason: "Capability-based catalog resolution (F-AGT-17 excluded)."
+  followup: "Catalog loading and transformation are covered by agent/catalog_provider.yaml and catalog_transformer.yaml."
+- suite: "agent/renderer_capabilities.yaml"
+  decision: skip
+  reason: "Reading renderer capabilities (F-AGT-18 excluded)."
+- suite: "agent/renderer_function_calls.yaml"
+  decision: skip
+  reason: "Outbound renderer function calls (F-AGT-61 excluded)."
+- suite: "agent/agent_functions.yaml"
+  decision: skip
+  reason: "Agent functions, RPC dispatch and the callback-based renderer-message processor (F-AGT-41, F-AGT-42, F-AGT-60 excluded; F-AGT-57 and F-AGT-58 use meolli's text formats instead of callbacks)."
+  followup: "The reject-all form of F-AGT-11, output validation (F-AGT-63) and the action and error text formats (F-AGT-57, F-AGT-58) are covered by meolli's own check tests."
+- suite: "agent/renderer_state.yaml"
+  decision: skip
+  reason: "Agent-side renderer state (F-AGT-37 excluded)."
+  followup: "Cross-message surface state is checked by the renderer's processor (message_processor_v1_0) and reported back as errors."
+- suite: "agent/streamed_answer.yaml"
+  decision: skip
+  reason: "Streamed answers (F-AGT-40 excluded)."
+  followup: "Whole-response parsing is covered by agent/direct_json/response_parser.yaml."
+- suite: "agent/multi_catalog_formats.yaml"
+  decision: skip
+  reason: "Multi-catalog inference formats (F-AGT-05 excluded) across direct JSON and Express."
+  followup: "Single-catalog compile and decompile are covered by agent/direct_json/compiler.yaml and decompiler.yaml."
+- suite: "agent/request_processor.yaml"
+  actions: [create_processor]
+  decision: skip
+  reason: "The per-request processor and generator facades (F-AGT-15, F-AGT-16 excluded)."
+  followup: "Validation of examples at skill generation (F-AGT-49) and of responses against the catalog (F-AGT-09, F-AGT-63) are covered by meolli's skill and check tests, and by agent/direct_json/compiler.yaml."
+- suite: "agent/request_processor.yaml"
+  has: [express]
+  decision: skip
+  reason: "Express format (F-AGT-21 later)."
+  followup: "Direct JSON format creation is covered by the remaining request_processor cases."
+- suite: "agent/request_processor.yaml"
+  cases: [test_direct_json_create_format_accepts_several_v0_9_catalogs]
+  decision: skip
+  reason: "Pre-1.0 catalogs."
+- suite: "agent/skill.yaml"
+  has: [express]
+  decision: skip
+  reason: "Express format (F-AGT-21 later)."
+  followup: "Skill generation is covered by the direct JSON skill cases."
+- suite: "agent/skill.yaml"
+  features_any: [F-AGT-05]
+  decision: skip
+  reason: "Several catalogs in one skill (F-AGT-05 excluded)."
+  followup: "Single-catalog skill generation, including the monolithic skill matching the prompt snippet, is covered by the remaining direct JSON skill cases."
+- suite: "core/data_model.yaml"
+  has: [expect_notified, '"op": "subscribe"', '"op": "dispose"']
+  decision: skip
+  reason: "Asserts per-path observer notifications (F-CORE-40 excluded)."
+  followup: "The value semantics these cases also exercise (root replacement, deletion, path normalization, defensive copies) are asserted by the other data_model cases and by meolli's data model tests."
+- suite: "core/data_model.yaml"
+  decision: run
+  reason: "Data model reads and writes (F-CORE-03, F-CORE-14, F-CORE-18). The suite is labelled v0.9 but the data model API does not depend on the protocol version."
+- suite: "core/data_context.yaml"
+  decision: run
+  reason: "Relative path resolution (F-CORE-15). Labelled v0.9; path resolution does not depend on the protocol version."
+- suite: "core/multi_catalog.yaml"
+  cases: [test_multi_catalog_function_call_catalog_id_override, test_multi_catalog_format_string_index_and_catalog_call_without_default]
+  decision: skip
+  reason: "Assert the evaluated output of formatDate, formatString, pluralize and @index (F-CORE-19, F-CORE-21, F-CORE-22 later)."
+  followup: "Catalog resolution for function calls is asserted by the remaining multi_catalog cases and the message_processor_v1_0 function-call cases."
+- suite: "core/message_processor_v1_0.yaml"
+  cases: [test_v10_get_renderer_data_model_filters_by_surface_protocol_version, test_v10_get_renderer_data_model_excludes_surface_without_default_from_v09]
+  decision: skip
+  reason: "Declare v1.0 but create a v0.9 surface or request a v0.9 data model; meolli is v1.0 only (F-CORE-07)."
+  followup: "Rejection of messages in other versions is asserted by test_unsupported_protocol_version_error in the same suite."
+- suite: "core/node_resolution.yaml"
+  decision: skip
+  reason: "Every step of every case asserts exact node callback counts (`emissions`, required) and most assert node identity (`same_nodes`), which only a reactive resolver produces (core/node_resolution.md:61-64; F-CORE-40 and the reactive part of F-CORE-45 excluded)."
+  followup: "meolli's snapshot resolver tests replay every scenario in this suite and assert its expected final node tree (`nodes`), ignoring emission and identity assertions; scenarios that need function evaluation or v0.9 are left out until those are in scope."
+- suite: "core/error_responses.yaml"
+  cases: [test_error_response_create_surface_incompatible_catalog_version]
+  decision: run
+  pre10_ok: true
+  reason: "Expects CATALOG_NOT_FOUND when a v1.0 surface names a v0.9 catalog; meolli never loads pre-1.0 catalogs, which yields the same result."
+- suite: "core/actions.yaml"
+  has: [functionCall, formatString]
+  decision: skip
+  reason: "Local function actions or function calls inside action context (F-RND-07, F-CORE-19, F-CORE-28 later)."
+  followup: "Event actions are covered by the remaining actions cases; function actions are re-enabled with F-RND-07."
+- suite: "core/actions.yaml"
+  decision: run
+  reason: "Action dispatch and context resolution (F-CORE-23)."
+- suite: "core/functions.yaml"
+  decision: skip
+  reason: "Basic catalog functions (F-CORE-22 later)."
+  followup: "Re-enabled when F-CORE-22 is taken up."
+- suite: "core/expressions.yaml"
+  decision: skip
+  reason: "formatString expressions (F-CORE-19 later)."
+  followup: "Re-enabled when F-CORE-19 is taken up."
+- suite: "core/index_function.yaml"
+  decision: skip
+  reason: "@index (F-CORE-21 later)."
+  followup: "Re-enabled when F-CORE-21 is taken up."
+- suite: "core/validation_result.yaml"
+  decision: skip
+  reason: "CheckRule results (F-CORE-27 later)."
+  followup: "Re-enabled when F-CORE-27 is taken up."
+- suite: "core/rpc_functions.yaml"
+  decision: skip
+  reason: "Renderer function execution and RPC safeguards (F-CORE-05 refusal only; F-CORE-39 excluded)."
+  followup: "The refusal form of F-CORE-05 and F-CORE-25 (every well-formed call answered with INVALID_FUNCTION_CALL; a call without catalogId rejected with no response) is covered by meolli's processor tests."
+- suite: "core/agent_function_routing.yaml"
+  decision: skip
+  reason: "Routing function calls to agent functions (F-CORE-24, F-CORE-29 excluded)."
+  followup: "Nothing to cover: meolli never routes calls to the agent."
+- suite: "core/agent_to_renderer.yaml"
+  decision: skip
+  reason: "Compares a schema generated from SDK models with the published one; meolli embeds the published schemas (F-CORE-44) instead of generating them."
+  followup: "Envelope validation against the published schema is asserted by validator_v1_0 and message_processor_v1_0."
+- suite: "core/common_types.yaml"
+  actions: [common_types_schema]
+  decision: skip
+  reason: "Schema generated from SDK models; meolli embeds the published schemas (F-CORE-44)."
+  followup: "The rules these types enforce are asserted by the validate_common_type cases."
+- suite: "core/catalog.yaml"
+  has: [matchesBuiltinCatalog, builtinCatalog]
+  decision: skip
+  reason: "Compares with an SDK-built-in basic catalog; meolli has none and loads the published document (F-CORE-35)."
+  followup: "Loading the published basic catalog is asserted by the remaining from_json and round_trip cases."
+- suite: "core/catalog.yaml"
+  actions: [validation_schema]
+  decision: skip
+  reason: "Compares a bundled validation schema with golden files whose shape upstream allows to diverge per SDK."
+  followup: "Validation behaviour is asserted by validator_v1_0 and message_processor_v1_0."
+- suite: "core/catalog.yaml"
+  actions: [derive]
+  decision: skip
+  reason: "Catalog derivation is not in scope; meolli prunes with catalog transformers (F-AGT-02)."
+  followup: "Pruning is asserted by agent/catalog_transformer.yaml."
+- suite: "core/message_processor_v1_0.yaml"
+  actions: [get_renderer_capabilities]
+  decision: skip
+  reason: "Renderer capabilities (F-CORE-31 excluded)."
+  followup: "Nothing to cover: capabilities are not produced."
+- suite: "core/message_processor_v0_8.yaml"
+  decision: skip
+  reason: "Pre-1.0 protocol."
+  followup: "The v1.0 counterparts (message_processor_v1_0, validator_v1_0) cover the same behaviours for v1.0."
+- suite: "core/message_processor_v0_9.yaml"
+  decision: skip
+  reason: "Pre-1.0 protocol."
+  followup: "The v1.0 counterparts (message_processor_v1_0, validator_v1_0) cover the same behaviours for v1.0."
+- suite: "core/validator_v0_8.yaml"
+  decision: skip
+  reason: "Pre-1.0 protocol."
+  followup: "The v1.0 counterparts (message_processor_v1_0, validator_v1_0) cover the same behaviours for v1.0."
+- suite: "core/validator_v0_9.yaml"
+  decision: skip
+  reason: "Pre-1.0 protocol."
+  followup: "The v1.0 counterparts (message_processor_v1_0, validator_v1_0) cover the same behaviours for v1.0."
+- suite: "agent/**"
+  features_any: [F-AGT-05]
+  decision: skip
+  reason: "Several catalogs in one prompt (F-AGT-05 excluded)."
+  followup: "Single-catalog prompt generation is covered by the remaining agent/direct_json/prompt_generator.yaml cases."
+- suite: "core/**"
+  features_any: [F-CORE-21]
+  decision: run
+  allow_tags: [F-CORE-21]
+  calls: validation-only
+  reason: "Validates the shape of an @index call; evaluating @index stays later (F-CORE-21)."
+- suite: "**"
+  versions: ["0.8", "0.9", "0.9.1"]
+  decision: skip
+  reason: "Pre-1.0 protocol (F-CORE-07 keeps v1.0 only)."
+  followup: "v1.0 cases in the same suites cover the behaviour for v1.0."
+- suite: "core/*.yaml"
+  decision: run
+  calls: validation-only
+  reason: "v1.0 core behaviour in scope (composition, data deletion, pointers, error responses, reserved keys, validation, processing, catalogs, common types, multi-catalog resolution)."
+- suite: "agent/catalog_provider.yaml"
+  decision: run
+  intended_absence: [test_file_system_provider_missing_file]
+  calls: validation-only
+  reason: "Catalog providers (F-AGT-13), including the intended-absence case."
+- suite: "agent/catalog_transformer.yaml"
+  decision: run
+  calls: validation-only
+  reason: "Catalog transformers (F-AGT-01 to F-AGT-03)."
+- suite: "agent/direct_json/*.yaml"
+  decision: run
+  calls: validation-only
+  reason: "Direct JSON format (F-AGT-19, F-AGT-07, F-AGT-44, F-AGT-50)."
+- suite: "agent/skill.yaml"
+  decision: run
+  reason: "Skill documents with the direct JSON format and export (F-AGT-06)."
+- suite: "agent/request_processor.yaml"
+  decision: run
+  calls: validation-only
+  reason: "Direct JSON format creation (F-AGT-12, F-AGT-14)."
