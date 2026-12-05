@@ -49,6 +49,15 @@ Network: the fast tier needs none once `cargo fetch --locked` has run. The full 
 | `python3 scripts/sources.py fetch` | After `docs/sources.yaml` changes, or when a check says the cache is not at the pin. |
 | `python3 docs/checks/upstream.py a2ui=$(python3 scripts/sources.py path a2ui) discord=$(python3 scripts/sources.py path discord) pager=$(python3 scripts/sources.py path pager)` | When a stage plan starts, and when the owner reports an upstream change. Exits 1 when anything moved; follow "Updating the baseline" in docs/README.md. |
 
+## Project skills
+
+Two repository procedures are skills, kept in `.agents/skills/` (read by Codex) and linked from `.claude/skills/` (read by Claude Code):
+
+| Skill | Use it when |
+|---|---|
+| [meolli-baseline](.agents/skills/meolli-baseline/SKILL.md) | `docs/checks/upstream.py` reports drift, a stage plan starts, or the owner reports an upstream change |
+| [meolli-stage](.agents/skills/meolli-stage/SKILL.md) | a stage begins or closes, or a stage needs a new crate |
+
 ## How to work
 
 Each stage starts with its own plan that meets the stage's completion condition in [docs/roadmap.md](docs/roadmap.md). Follow the extension paths in [ARCHITECTURE.md](ARCHITECTURE.md#extension-paths): a new crate is declared in `gosanja.toml` in the same change, and a new check is registered in `scripts/check-config.sh`, tagged in CONVENTIONS.md and proved with a planted violation and the closest legitimate change.

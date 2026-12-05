@@ -64,7 +64,7 @@ register_checks() {
 	check "rust tests" fast "fix the failing test or the code it covers; do not change an expectation the change did not mean to change" -- cargo nextest run --locked --offline --workspace --no-tests=warn
 	check "crate dependencies" fast "follow the message: declare the crate in gosanja.toml or remove the dependency; ARCHITECTURE.md lists the allowed directions" -- python3 scripts/check-packages.py
 	check "source baseline" fast "update docs/sources.yaml and the docs/README.md Source baseline table together" -- python3 scripts/sources.py check
-	check "doc links" fast "fix the link or the heading it points to" -- python3 docs/checks/links.py AGENTS.md ARCHITECTURE.md CONVENTIONS.md README.md docs
+	check "doc links" fast "fix the link or the heading it points to" -- python3 docs/checks/links.py AGENTS.md ARCHITECTURE.md CONVENTIONS.md README.md docs .agents/skills
 	check "shell scripts" fast "fix what shellcheck reports; activate the pinned shellcheck with mise trust && mise install" -- shellcheck scripts/check.sh scripts/check-config.sh .githooks/pre-push
 	check "rust doctests" full "fix the failing doc example" -- cargo test --locked --offline --workspace --doc
 	check "dependency policy" full "read the advisory, licence or source cargo-deny names and update the dependency or deny.toml with a reason" -- cargo deny --locked check

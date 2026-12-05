@@ -49,8 +49,9 @@ Two checks read the policy ([CONVENTIONS.md](CONVENTIONS.md)): `crate dependenci
 
 ## Extension paths
 
-- **A new crate** at the stage that needs it: add `crates/<name>` with `version.workspace = true` and the other workspace fields as in [crates/a2ui/Cargo.toml](crates/a2ui/Cargo.toml), add it to the workspace members, declare its module and allowed directions in [gosanja.toml](gosanja.toml) following the target table above, and update the Components table.
+- **A new crate** at the stage that needs it (the `meolli-stage` skill walks through it): add `crates/<name>` with `version.workspace = true` and the other workspace fields as in [crates/a2ui/Cargo.toml](crates/a2ui/Cargo.toml), add it to the workspace members, declare its module and allowed directions in [gosanja.toml](gosanja.toml) following the target table above, and update the Components table.
 - **A new check**: register it in [scripts/check-config.sh](scripts/check-config.sh) with a hint that says how to fix a failure, tag the rule it enforces in [CONVENTIONS.md](CONVENTIONS.md), and prove it with a planted violation and the closest legitimate change.
+- **A moved pin**: the `meolli-baseline` skill, which carries out "Updating the baseline" in [docs/README.md](docs/README.md#updating-the-baseline).
 - **A new pinned source**: add it to [docs/sources.yaml](docs/sources.yaml) and the baseline table in [docs/README.md](docs/README.md#source-baseline) together, then `python3 scripts/sources.py fetch <name>`.
 
 ## Decisions
