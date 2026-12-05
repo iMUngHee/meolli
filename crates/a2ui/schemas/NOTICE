@@ -1,0 +1,8 @@
+The JSON Schema files in this directory are copied unchanged from the A2UI project,
+https://github.com/a2ui-project/a2ui, directory specification/v1_0/json/, at commit
+53a931343970b374ee4a213ef036282afd5f27b4 (the A2UI pin in docs/sources.yaml).
+
+The A2UI project names Google LLC as copyright holder in its source headers. Licensed under the Apache License,
+Version 2.0, whose text is in LICENSE in this directory.
+
+scripts/check-embedded-schemas.py checks that each file still equals the pinned original.

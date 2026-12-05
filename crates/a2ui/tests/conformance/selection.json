@@ -1,0 +1,1512 @@
+[
+ {
+  "suite": "core/actions.yaml",
+  "case": "test_action_direct_name_shorthand",
+  "action": "dispatch_action"
+ },
+ {
+  "suite": "core/actions.yaml",
+  "case": "test_action_event_basic",
+  "action": "dispatch_action"
+ },
+ {
+  "suite": "core/actions.yaml",
+  "case": "test_action_event_context_literal_keys_path_and_call",
+  "action": "dispatch_action"
+ },
+ {
+  "suite": "core/actions.yaml",
+  "case": "test_action_event_dispatch_metadata_invalid_uax31_key_error",
+  "action": "dispatch_action"
+ },
+ {
+  "suite": "core/actions.yaml",
+  "case": "test_action_event_missing_name_error",
+  "action": "dispatch_action"
+ },
+ {
+  "suite": "core/actions.yaml",
+  "case": "test_action_event_non_string_user_message_error",
+  "action": "dispatch_action"
+ },
+ {
+  "suite": "core/actions.yaml",
+  "case": "test_action_event_with_data_binding",
+  "action": "dispatch_action"
+ },
+ {
+  "suite": "core/actions.yaml",
+  "case": "test_action_event_with_dispatch_metadata",
+  "action": "dispatch_action"
+ },
+ {
+  "suite": "core/actions.yaml",
+  "case": "test_action_event_with_literal_context",
+  "action": "dispatch_action"
+ },
+ {
+  "suite": "core/actions.yaml",
+  "case": "test_action_event_with_relative_scope",
+  "action": "dispatch_action"
+ },
+ {
+  "suite": "core/actions.yaml",
+  "case": "test_action_event_with_user_message",
+  "action": "dispatch_action"
+ },
+ {
+  "suite": "core/actions.yaml",
+  "case": "test_action_event_without_dispatch_metadata_has_none",
+  "action": "dispatch_action"
+ },
+ {
+  "suite": "core/actions.yaml",
+  "case": "test_action_v10_event_context_literal_path_and_call_keys",
+  "action": "dispatch_action"
+ },
+ {
+  "suite": "core/add_catalog.yaml",
+  "case": "test_add_catalog_keeps_catalogs_of_earlier_surface",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/add_catalog.yaml",
+  "case": "test_add_catalog_rejects_held_catalog_id",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/add_catalog.yaml",
+  "case": "test_add_catalog_resolves_later_create_surface",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_catalog_from_json_missing_catalog_id_error",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_catalog_from_json_override_catalog_id",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_basic_catalog_round_trip",
+  "action": "round_trip"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_catalog_from_json_accepts_local_and_common_types_refs",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_catalog_from_json_component_metadata",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_catalog_from_json_component_metadata_invalid_uax31_key_error",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_catalog_from_json_filters_entries_by_unions",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_catalog_from_json_invalid_uax31_identifier_error",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_catalog_from_json_leaf_defs",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_catalog_from_json_rejects_absolute_uri_ref",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_catalog_from_json_rejects_at_prefixed_function_name",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_catalog_from_json_rejects_external_ref_in_function_args",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_catalog_from_json_rejects_ref_to_another_catalog",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_catalog_from_json_uax31_validation",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_catalog_from_json_user_activation_agent_only_error",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_catalog_from_json_user_activation_error_in_function_left_out_of_union",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_catalog_from_json_user_activation_renderer_only",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_catalog_from_json_user_activation_renderer_or_agent_error",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_catalog_from_json_v1_0_attributes",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_component_metadata_catalog_round_trip",
+  "action": "round_trip"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_custom_catalog_round_trip_function_metadata",
+  "action": "round_trip"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_custom_catalog_round_trip_leaf_defs",
+  "action": "round_trip"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_mcp_catalog_round_trip",
+  "action": "round_trip"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_published_basic_catalog_rejects_function_call_extra_key",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_published_basic_catalog_rejects_nested_call_bad_identifiers",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_published_basic_catalog_requires_text_field_value",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_published_basic_catalog_validates_function_calls",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_published_basic_catalog_validates_nested_calls",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_published_mcp_catalog_is_self_contained",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_published_vegachart_catalog_is_self_contained",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_uax31_invalid_argument_name",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_uax31_invalid_armenian_hyphen_function_name",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_uax31_invalid_component_name",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_uax31_invalid_em_dash_property_name",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_uax31_invalid_en_dash_component_name",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_uax31_invalid_function_name",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_uax31_invalid_property_name",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_uax31_other_at_property_name_rejected",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_uax31_standard_mixin_property_names_allowed",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_uax31_valid_non_ascii_identifier",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/common_types.yaml",
+  "case": "test_v10_child_list_is_ids_or_template",
+  "action": "validate_common_type"
+ },
+ {
+  "suite": "core/common_types.yaml",
+  "case": "test_v10_component_common_rejects_null_catalog_id",
+  "action": "validate_common_type"
+ },
+ {
+  "suite": "core/common_types.yaml",
+  "case": "test_v10_component_metadata_only_holds_extensions",
+  "action": "validate_common_type"
+ },
+ {
+  "suite": "core/common_types.yaml",
+  "case": "test_v10_dynamic_value_object_branches_are_exclusive",
+  "action": "validate_common_type"
+ },
+ {
+  "suite": "core/common_types.yaml",
+  "case": "test_v10_extensions_keys_are_unicode_identifiers",
+  "action": "validate_common_type"
+ },
+ {
+  "suite": "core/common_types.yaml",
+  "case": "test_v10_function_call_rejects_unknown_keys",
+  "action": "validate_common_type"
+ },
+ {
+  "suite": "core/common_types.yaml",
+  "case": "test_v10_function_response_has_exactly_one_outcome",
+  "action": "validate_common_type"
+ },
+ {
+  "suite": "core/common_types.yaml",
+  "case": "test_v10_function_response_rejects_null_error",
+  "action": "validate_common_type"
+ },
+ {
+  "suite": "core/common_types.yaml",
+  "case": "test_v10_index_system_function_rejects_null_args",
+  "action": "validate_common_type"
+ },
+ {
+  "suite": "core/common_types.yaml",
+  "case": "test_v10_index_system_function_requires_call",
+  "action": "validate_common_type"
+ },
+ {
+  "suite": "core/common_types.yaml",
+  "case": "test_v10_surface_component_is_surface",
+  "action": "validate_common_type"
+ },
+ {
+  "suite": "core/common_types.yaml",
+  "case": "test_v10_surface_rejects_explicit_null",
+  "action": "validate_common_type"
+ },
+ {
+  "suite": "core/composition_constraints.yaml",
+  "case": "test_composition_dropped_child_is_not_checked_against_surface",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/composition_constraints.yaml",
+  "case": "test_composition_dropped_child_is_not_checked_against_surface_when_references_may_dangle",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/composition_constraints.yaml",
+  "case": "test_composition_dropped_child_is_reported_as_orphan",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/composition_constraints.yaml",
+  "case": "test_composition_multiple_parents_disallowed_first",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/composition_constraints.yaml",
+  "case": "test_composition_multiple_parents_disallowed_second",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/composition_constraints.yaml",
+  "case": "test_composition_root_referenced_by_another_component_checked_against_surface",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/composition_constraints.yaml",
+  "case": "test_composition_surface_implicit_parent_container",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/composition_constraints.yaml",
+  "case": "test_composition_unallowed_child_error",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/composition_constraints.yaml",
+  "case": "test_composition_unallowed_parent_error",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/composition_constraints.yaml",
+  "case": "test_composition_unallowed_parent_root_error",
+  "action": "validate"
+ },
+ {
+  "suite": "core/data_context.yaml",
+  "case": "test_resolve_path_absolute_ignores_context",
+  "action": "resolve_path"
+ },
+ {
+  "suite": "core/data_context.yaml",
+  "case": "test_resolve_path_context_with_trailing_slash",
+  "action": "resolve_path"
+ },
+ {
+  "suite": "core/data_context.yaml",
+  "case": "test_resolve_path_dot_in_root_context",
+  "action": "resolve_path"
+ },
+ {
+  "suite": "core/data_context.yaml",
+  "case": "test_resolve_path_dot_in_scoped_context",
+  "action": "resolve_path"
+ },
+ {
+  "suite": "core/data_context.yaml",
+  "case": "test_resolve_path_empty_in_root_context",
+  "action": "resolve_path"
+ },
+ {
+  "suite": "core/data_context.yaml",
+  "case": "test_resolve_path_empty_in_scoped_context",
+  "action": "resolve_path"
+ },
+ {
+  "suite": "core/data_context.yaml",
+  "case": "test_resolve_path_empty_in_trailing_slash_context",
+  "action": "resolve_path"
+ },
+ {
+  "suite": "core/data_context.yaml",
+  "case": "test_resolve_path_nested_relative_against_context",
+  "action": "resolve_path"
+ },
+ {
+  "suite": "core/data_context.yaml",
+  "case": "test_resolve_path_relative_against_context",
+  "action": "resolve_path"
+ },
+ {
+  "suite": "core/data_context.yaml",
+  "case": "test_resolve_path_relative_against_root",
+  "action": "resolve_path"
+ },
+ {
+  "suite": "core/data_context.yaml",
+  "case": "test_resolve_path_relative_without_context",
+  "action": "resolve_path"
+ },
+ {
+  "suite": "core/data_deletion.yaml",
+  "case": "test_data_deletion_all_keys_empty_data_model",
+  "action": "validate"
+ },
+ {
+  "suite": "core/data_deletion.yaml",
+  "case": "test_data_deletion_array_index_preservation",
+  "action": "validate"
+ },
+ {
+  "suite": "core/data_deletion.yaml",
+  "case": "test_data_deletion_nested_pointer_sibling_preservation",
+  "action": "validate"
+ },
+ {
+  "suite": "core/data_deletion.yaml",
+  "case": "test_data_deletion_parent_object_recursive",
+  "action": "validate"
+ },
+ {
+  "suite": "core/data_deletion.yaml",
+  "case": "test_data_deletion_root_replacement",
+  "action": "validate"
+ },
+ {
+  "suite": "core/data_deletion.yaml",
+  "case": "test_data_deletion_top_level_key",
+  "action": "validate"
+ },
+ {
+  "suite": "core/data_deletion.yaml",
+  "case": "test_data_deletion_value_null",
+  "action": "validate"
+ },
+ {
+  "suite": "core/data_model.yaml",
+  "case": "test_data_model_absent_for_missing_paths",
+  "action": "data_model"
+ },
+ {
+  "suite": "core/data_model.yaml",
+  "case": "test_data_model_absent_through_empty_segment",
+  "action": "data_model"
+ },
+ {
+  "suite": "core/data_model.yaml",
+  "case": "test_data_model_allows_own_properties_named_after_object_methods",
+  "action": "data_model"
+ },
+ {
+  "suite": "core/data_model.yaml",
+  "case": "test_data_model_creates_intermediate_objects",
+  "action": "data_model"
+ },
+ {
+  "suite": "core/data_model.yaml",
+  "case": "test_data_model_creates_nested_structures",
+  "action": "data_model"
+ },
+ {
+  "suite": "core/data_model.yaml",
+  "case": "test_data_model_delete_out_of_range_list_index_is_noop",
+  "action": "data_model"
+ },
+ {
+  "suite": "core/data_model.yaml",
+  "case": "test_data_model_delete_removes_key",
+  "action": "data_model"
+ },
+ {
+  "suite": "core/data_model.yaml",
+  "case": "test_data_model_escape_order",
+  "action": "data_model"
+ },
+ {
+  "suite": "core/data_model.yaml",
+  "case": "test_data_model_escaped_mixed",
+  "action": "data_model"
+ },
+ {
+  "suite": "core/data_model.yaml",
+  "case": "test_data_model_escaped_slash",
+  "action": "data_model"
+ },
+ {
+  "suite": "core/data_model.yaml",
+  "case": "test_data_model_escaped_tilde",
+  "action": "data_model"
+ },
+ {
+  "suite": "core/data_model.yaml",
+  "case": "test_data_model_get_out_of_range_index",
+  "action": "data_model"
+ },
+ {
+  "suite": "core/data_model.yaml",
+  "case": "test_data_model_initializes_empty",
+  "action": "data_model"
+ },
+ {
+  "suite": "core/data_model.yaml",
+  "case": "test_data_model_list_append",
+  "action": "data_model"
+ },
+ {
+  "suite": "core/data_model.yaml",
+  "case": "test_data_model_list_set_and_get",
+  "action": "data_model"
+ },
+ {
+  "suite": "core/data_model.yaml",
+  "case": "test_data_model_list_update_index",
+  "action": "data_model"
+ },
+ {
+  "suite": "core/data_model.yaml",
+  "case": "test_data_model_rejects_excessive_list_index",
+  "action": "data_model"
+ },
+ {
+  "suite": "core/data_model.yaml",
+  "case": "test_data_model_rejects_forbidden_path_segments",
+  "action": "data_model"
+ },
+ {
+  "suite": "core/data_model.yaml",
+  "case": "test_data_model_rejects_leading_zero_list_index",
+  "action": "data_model"
+ },
+ {
+  "suite": "core/data_model.yaml",
+  "case": "test_data_model_rejects_non_numeric_list_segment",
+  "action": "data_model"
+ },
+ {
+  "suite": "core/data_model.yaml",
+  "case": "test_data_model_rejects_non_numeric_list_segment_intermediate",
+  "action": "data_model"
+ },
+ {
+  "suite": "core/data_model.yaml",
+  "case": "test_data_model_rejects_write_through_list_primitive",
+  "action": "data_model"
+ },
+ {
+  "suite": "core/data_model.yaml",
+  "case": "test_data_model_rejects_write_through_primitive",
+  "action": "data_model"
+ },
+ {
+  "suite": "core/data_model.yaml",
+  "case": "test_data_model_rejects_write_through_primitive_root",
+  "action": "data_model"
+ },
+ {
+  "suite": "core/data_model.yaml",
+  "case": "test_data_model_retrieves_list_items",
+  "action": "data_model"
+ },
+ {
+  "suite": "core/data_model.yaml",
+  "case": "test_data_model_retrieves_nested_path",
+  "action": "data_model"
+ },
+ {
+  "suite": "core/data_model.yaml",
+  "case": "test_data_model_retrieves_root",
+  "action": "data_model"
+ },
+ {
+  "suite": "core/data_model.yaml",
+  "case": "test_data_model_set_through_null_placeholder_vivifies",
+  "action": "data_model"
+ },
+ {
+  "suite": "core/data_model.yaml",
+  "case": "test_data_model_sets_existing_path",
+  "action": "data_model"
+ },
+ {
+  "suite": "core/data_model.yaml",
+  "case": "test_data_model_sets_new_path",
+  "action": "data_model"
+ },
+ {
+  "suite": "core/data_model.yaml",
+  "case": "test_data_model_sparse_list_write_pads_with_null",
+  "action": "data_model"
+ },
+ {
+  "suite": "core/data_model_pointers.yaml",
+  "case": "test_pointer_array_indexing",
+  "action": "validate"
+ },
+ {
+  "suite": "core/data_model_pointers.yaml",
+  "case": "test_pointer_auto_vivification",
+  "action": "validate"
+ },
+ {
+  "suite": "core/data_model_pointers.yaml",
+  "case": "test_pointer_escape_characters",
+  "action": "validate"
+ },
+ {
+  "suite": "core/data_model_pointers.yaml",
+  "case": "test_pointer_extended_escape_sequences",
+  "action": "validate"
+ },
+ {
+  "suite": "core/data_model_pointers.yaml",
+  "case": "test_pointer_reject_leading_zero_array_index",
+  "action": "validate"
+ },
+ {
+  "suite": "core/data_model_pointers.yaml",
+  "case": "test_pointer_reject_non_numeric_array_segment",
+  "action": "validate"
+ },
+ {
+  "suite": "core/data_model_pointers.yaml",
+  "case": "test_pointer_reject_write_through_primitive",
+  "action": "validate"
+ },
+ {
+  "suite": "core/error_responses.yaml",
+  "case": "test_error_response_call_renderer_function_missing_call_function",
+  "action": "validate"
+ },
+ {
+  "suite": "core/error_responses.yaml",
+  "case": "test_error_response_call_renderer_function_missing_catalog_id",
+  "action": "validate"
+ },
+ {
+  "suite": "core/error_responses.yaml",
+  "case": "test_error_response_call_renderer_function_non_object_args",
+  "action": "validate"
+ },
+ {
+  "suite": "core/error_responses.yaml",
+  "case": "test_error_response_create_surface_duplicate_surface_id",
+  "action": "validate"
+ },
+ {
+  "suite": "core/error_responses.yaml",
+  "case": "test_error_response_create_surface_incompatible_catalog_version",
+  "action": "validate"
+ },
+ {
+  "suite": "core/error_responses.yaml",
+  "case": "test_error_response_create_surface_unknown_catalog_id",
+  "action": "validate"
+ },
+ {
+  "suite": "core/error_responses.yaml",
+  "case": "test_error_response_delete_surface_missing_surface_id",
+  "action": "validate"
+ },
+ {
+  "suite": "core/error_responses.yaml",
+  "case": "test_error_response_update_components_buffered_streaming_non_strict",
+  "action": "validate"
+ },
+ {
+  "suite": "core/error_responses.yaml",
+  "case": "test_error_response_update_components_circular_reference",
+  "action": "validate"
+ },
+ {
+  "suite": "core/error_responses.yaml",
+  "case": "test_error_response_update_components_dangling_child_strict",
+  "action": "validate"
+ },
+ {
+  "suite": "core/error_responses.yaml",
+  "case": "test_error_response_update_components_duplicate_id_in_batch",
+  "action": "validate"
+ },
+ {
+  "suite": "core/error_responses.yaml",
+  "case": "test_error_response_update_components_extra_forbidden_property",
+  "action": "validate"
+ },
+ {
+  "suite": "core/error_responses.yaml",
+  "case": "test_error_response_update_components_invalid_property_type",
+  "action": "validate"
+ },
+ {
+  "suite": "core/error_responses.yaml",
+  "case": "test_error_response_update_components_invalid_uax31_id",
+  "action": "validate"
+ },
+ {
+  "suite": "core/error_responses.yaml",
+  "case": "test_error_response_update_components_orphaned_component_strict",
+  "action": "validate"
+ },
+ {
+  "suite": "core/error_responses.yaml",
+  "case": "test_error_response_update_components_unallowed_child",
+  "action": "validate"
+ },
+ {
+  "suite": "core/error_responses.yaml",
+  "case": "test_error_response_update_components_unallowed_parent",
+  "action": "validate"
+ },
+ {
+  "suite": "core/error_responses.yaml",
+  "case": "test_error_response_update_components_unallowed_parent_root",
+  "action": "validate"
+ },
+ {
+  "suite": "core/error_responses.yaml",
+  "case": "test_error_response_update_components_unknown_surface",
+  "action": "validate"
+ },
+ {
+  "suite": "core/error_responses.yaml",
+  "case": "test_error_response_update_components_unknown_type_strict",
+  "action": "validate"
+ },
+ {
+  "suite": "core/error_responses.yaml",
+  "case": "test_error_response_update_data_model_invalid_json_pointer",
+  "action": "validate"
+ },
+ {
+  "suite": "core/error_responses.yaml",
+  "case": "test_error_response_update_data_model_prototype_pollution",
+  "action": "validate"
+ },
+ {
+  "suite": "core/error_responses.yaml",
+  "case": "test_error_response_update_data_model_unknown_surface",
+  "action": "validate"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_batch_atomic_rollback_on_candidate_topology_cycle",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_batch_duplicate_component_ids_in_same_message_error",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_batch_message_array_and_wrapper",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_batch_multi_stage_lifecycle_pipeline",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_composition_constraints_preserved_on_partial_parent_update",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_delete_non_existent_surface_is_safe_noop",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_global_recursion_depth_limit_exceeded_error",
+  "action": "validate"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_missing_version_field_in_v10_process_messages_error",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_multiple_update_types_error",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_permissive_mode_allows_dangling_references",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_permissive_mode_allows_orphan_components",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_unsupported_protocol_version_error",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_update_components_on_deleted_surface_error",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_update_data_model_on_deleted_surface_error",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_at_catalog_id_routes_when_target_declares_optional_custom_catalog_id",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_at_metadata_with_omitted_optional_custom_metadata_property",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_at_prefixed_envelope_coexists_with_custom_component_properties",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_call_in_index_args_is_checked",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_call_in_index_args_on_surface_without_default_errors",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_call_in_list_with_invalid_args_errors",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_call_in_list_without_catalog_id_uses_surface_default",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_call_naming_catalog_of_other_protocol_version_errors",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_call_naming_unknown_catalog_errors_without_strict_mode",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_call_to_undeclared_function_without_strict_mode_accepted",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_call_validation_config_leaves_out_rules_as_strict",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_call_validation_config_relaxes_strict_processor",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_call_validation_config_tightens_permissive_processor",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_call_with_non_string_catalog_id_errors",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_call_without_catalog_id_on_surface_without_default_errors_without_strict_mode",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_calls_in_lists_naming_their_catalog",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_component_catalog_override",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_component_from_named_catalog_with_closed_schema_accepted",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_component_naming_catalog_is_checked_against_that_catalog",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_component_update_without_catalog_id_on_surface_without_default_errors",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_component_update_without_catalog_id_uses_surface_default",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_component_with_non_string_catalog_id_errors",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_component_without_catalog_id_errors_with_a_single_catalog",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_component_without_catalog_id_on_surface_without_default_errors",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_components_naming_catalogs_on_surface_without_default",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_create_surface_inline_initialization",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_create_surface_metadata_extension_key_must_be_identifier",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_create_surface_metadata_only_holds_extensions",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_create_surface_optional_catalog_id",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_create_surface_theme_rejected_strict",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_create_surface_with_metadata_extensions",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_custom_envelope_properties_declared_in_combiner_branches",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_function_call_naming_catalog_with_invalid_args_errors",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_function_call_naming_catalog_with_valid_args",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_function_call_naming_catalog_without_that_function_errors",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_function_call_naming_unknown_catalog_errors",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_function_call_with_empty_catalog_id_errors",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_function_call_with_empty_name_errors",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_function_call_without_catalog_id_on_surface_without_default_errors",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_function_call_without_catalog_id_to_unknown_function_errors",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_function_call_without_catalog_id_uses_surface_default",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_get_renderer_data_model_includes_surface_without_default",
+  "action": "get_renderer_data_model"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_index_function_on_surface_with_default",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_index_function_on_surface_without_default",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_inline_catalog_id_and_metadata_standard_only_beside_inline_id",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_legacy_catalog_id_routes_by_default_catalog_schema",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_legacy_catalog_id_routes_when_target_declares_non_string_catalog_id",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_nested_call_in_args_naming_its_catalog",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_nested_call_in_args_on_surface_without_default_errors",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_nested_call_in_args_resolves_its_own_catalog",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_non_string_surface_id_error",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_permissive_incremental_streaming_out_of_order_before_root",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_rejects_v08_begin_rendering_action",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_strict_function_call_to_schema_only_function_of_surface_catalog",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_undefined_system_function_errors",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_update_components_metadata_extension_key_must_be_identifier",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_update_components_metadata_extension_key_must_be_identifier_on_update",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_update_components_mismatched_catalog_protocol_version_error",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_update_components_omitted_metadata_clears_component_metadata",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_update_components_rejects_null_at_catalog_id",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_update_components_rejects_null_legacy_catalog_id",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_update_components_replaces_component_metadata",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_update_components_stores_at_prefixed_component_metadata",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_update_components_stores_component_metadata",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_v10_update_data_model_deletion",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/multi_catalog.yaml",
+  "case": "test_multi_catalog_cross_catalog_component_composition",
+  "action": "select_catalog"
+ },
+ {
+  "suite": "core/multi_catalog.yaml",
+  "case": "test_multi_catalog_explicit_catalog_id_resolution",
+  "action": "select_catalog"
+ },
+ {
+  "suite": "core/multi_catalog.yaml",
+  "case": "test_multi_catalog_function_resolution_precedence",
+  "action": "select_catalog"
+ },
+ {
+  "suite": "core/multi_catalog.yaml",
+  "case": "test_multi_catalog_surface_default_fallback",
+  "action": "select_catalog"
+ },
+ {
+  "suite": "core/multi_catalog.yaml",
+  "case": "test_multi_catalog_unregistered_catalog_error",
+  "action": "select_catalog"
+ },
+ {
+  "suite": "core/multi_catalog.yaml",
+  "case": "test_multi_catalog_version_mismatch_error",
+  "action": "select_catalog"
+ },
+ {
+  "suite": "core/reserved_keys.yaml",
+  "case": "test_disallowed_bare_at_key",
+  "action": "validate"
+ },
+ {
+  "suite": "core/reserved_keys.yaml",
+  "case": "test_disallowed_nested_at_envelope_keys_in_dynamic_object",
+  "action": "validate"
+ },
+ {
+  "suite": "core/reserved_keys.yaml",
+  "case": "test_disallowed_unknown_single_at_key",
+  "action": "validate"
+ },
+ {
+  "suite": "core/reserved_keys.yaml",
+  "case": "test_escaped_doubled_at_metadata_unescaping",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/reserved_keys.yaml",
+  "case": "test_escaped_doubled_at_unescaping",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/reserved_keys.yaml",
+  "case": "test_plain_object_escaped_doubled_at_key",
+  "action": "validate"
+ },
+ {
+  "suite": "core/reserved_keys.yaml",
+  "case": "test_plain_object_with_literal_path_and_call",
+  "action": "validate"
+ },
+ {
+  "suite": "core/reserved_keys.yaml",
+  "case": "test_reserved_at_call_index",
+  "action": "validate"
+ },
+ {
+  "suite": "core/reserved_keys.yaml",
+  "case": "test_reserved_at_call_valid",
+  "action": "validate"
+ },
+ {
+  "suite": "core/reserved_keys.yaml",
+  "case": "test_reserved_at_path_valid",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_custom_catalog_1_0",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_agent_only_function_cross_catalog_and_nested_error",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_agent_only_function_in_action_error",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_agent_only_function_in_binding_error",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_child_list_template_missing_path_error",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_child_list_template_rejects_at_path_error",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_component_nesting_depth_at_limit",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_component_nesting_depth_limit_exceeded_error",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_component_nesting_depth_one_past_limit_error",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_component_nesting_depth_within_limit",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_data_model_nesting_depth_limit_exceeded_error",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_function_argument_schema_mismatch_error",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_incremental_update_circular_reference_error",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_incremental_update_duplicate_component_id_error",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_incremental_update_same_component_id_across_messages",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_incremental_update_self_reference_error",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_incremental_update_without_root",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_invalid_binding_path_error",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_invalid_json_pointer_path_error",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_multi_surface_independent_roots",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_multi_surface_missing_root_error",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_multiple_action_envelope_error",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_nested_function_calls_at_global_depth_limit",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_nested_function_calls_past_global_depth_error",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_nested_function_calls_within_global_depth",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_topology_circular_reference_error",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_topology_component_id_array_child_reachable",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_topology_component_id_array_circular_reference_error",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_topology_component_id_array_dangling_reference_error",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_topology_component_id_array_partial_dangling_reference_error",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_topology_dangling_child_reference_error",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_topology_missing_root_component_error",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_topology_orphaned_component_error",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_topology_plain_string_property_not_treated_as_child_ref",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_topology_self_reference_error",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_topology_structured_array_item_dangling_child_error",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_topology_template_child_reachable",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_topology_template_dangling_reference_error",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_uax31_astral_non_identifier_component_type_error",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_uax31_astral_plane_identifier_accepted",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_uax31_invalid_identifier_error",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_unknown_component_property",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_unknown_component_type",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_unknown_nested_function",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_update_data_model_invalid_path_error",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_validate_at_checks_on_non_checkable_component_error",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_validate_at_prefixed_component_envelope_mixins",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_validate_component_envelope_conflict_at_and_bare_error",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_v10_validate_component_metadata_invalid_extension_key_error",
+  "action": "validate"
+ },
+ {
+  "suite": "core/validator_v1_0.yaml",
+  "case": "test_validator_1_0",
+  "action": "validate"
+ }
+]

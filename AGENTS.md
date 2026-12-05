@@ -1,6 +1,6 @@
 # meolli
 
-meolli lets people and agents talk over Discord. Agents compose A2UI v1.0 surfaces from a catalog of every Discord component type; meolli renders them as Discord messages and returns clicks and input to the agent over the pager relay. It is a Rust workspace built stage by stage ([docs/roadmap.md](docs/roadmap.md)); stage 0, the setup, is done and the crates hold no behaviour yet.
+meolli lets people and agents talk over Discord. Agents compose A2UI v1.0 surfaces from a catalog of every Discord component type; meolli renders them as Discord messages and returns clicks and input to the agent over the pager relay. It is a Rust workspace built stage by stage ([docs/roadmap.md](docs/roadmap.md)); stage 1 (the A2UI core) is in progress: the core holds its data model and catalogs and runs the official conformance cases for them.
 
 Read before changing anything:
 
@@ -12,12 +12,13 @@ Read before changing anything:
 
 | Path | Holds |
 |---|---|
-| `crates/a2ui` | `meolli-a2ui`, the A2UI core (stage 1) |
+| `crates/a2ui` | `meolli-a2ui`, the A2UI core (stage 1); `schemas/` holds the embedded v1.0 schemas, `tests/conformance/` the official conformance harness |
 | `crates/meolli` | the `meolli` binary |
 | `docs/` | scope documents; `docs/checks/` holds the scripts that keep them consistent |
 | `scripts/check.sh`, `scripts/check-config.sh` | the gate and its registered checks |
 | `scripts/sources.py` | fetches and verifies the pinned upstream sources |
 | `scripts/check-packages.py`, `scripts/check-structure.py` | the two checks of the dependency policy in `gosanja.toml` |
+| `scripts/check-conformance.py`, `scripts/check-embedded-schemas.py` | the conformance selection and embedded-schema checks |
 | `scripts/check-data/` | banned patterns and the files allowed outside the gosanja snapshot |
 | `.githooks/pre-push` | runs the fast tier before a push |
 
@@ -37,7 +38,9 @@ Run once per machine, then once per clone where noted.
 | pinned sources | the commits in `docs/sources.yaml` | `python3 scripts/sources.py fetch` (network, about 1 GB in `~/.cache/meolli/sources`) |
 | pre-push hook, per clone | — | `git config core.hooksPath .githooks` |
 
-Network: the fast tier needs none once `cargo fetch --locked` has run. The full tier needs it the first time (the source cache, uv's packages, cargo-deny's advisory database) and afterwards only to refresh the advisory database.
+The fast tier runs the conformance harness against the pinned A2UI checkout, so the source cache must exist (`python3 scripts/sources.py fetch a2ui`). To run the harness alone: `MEOLLI_A2UI=$(python3 scripts/sources.py path a2ui) cargo nextest run -p meolli-a2ui --test conformance`.
+
+Network: the fast tier needs none once `cargo fetch --locked` and the source fetch have run. The full tier needs it the first time (the source cache, uv's packages, cargo-deny's advisory database) and afterwards only to refresh the advisory database.
 
 ## Commands
 

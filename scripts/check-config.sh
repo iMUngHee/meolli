@@ -48,6 +48,13 @@ scope_catalog() {
 		python -I "$PWD/docs/checks/catalog.py" "$a2ui" "$discord" "$PWD/docs/discord/catalog.md"
 }
 
+# The conformance harness reads the pinned A2UI checkout named by MEOLLI_A2UI.
+rust_tests() {
+	local a2ui
+	a2ui=$(source_path a2ui) || return 1
+	MEOLLI_A2UI=$a2ui cargo nextest run --locked --offline --workspace
+}
+
 index_flags() {
 	local flagged
 	flagged=$(git ls-files -v | grep -v '^H ' || true)
@@ -61,11 +68,13 @@ register_checks() {
 	check "index flags" fast "clear them with git update-index --no-assume-unchanged --no-skip-worktree <path>; the pre-push hook and the pass record cannot see changes they hide" -- index_flags
 	check "rust format" fast "run cargo fmt --all" -- cargo fmt --all -- --check
 	check "rust lints" fast "fix each warning, or narrow it with #[expect(lint, reason = \"...\")] as CONVENTIONS.md says" -- cargo clippy --locked --offline --workspace --all-targets -- -D warnings
-	check "rust tests" fast "fix the failing test or the code it covers; do not change an expectation the change did not mean to change" -- cargo nextest run --locked --offline --workspace --no-tests=warn
+	check "rust tests" fast "fix the failing test or the code it covers; do not change an expectation the change did not mean to change; a missing source cache needs python3 scripts/sources.py fetch a2ui" -- rust_tests
+	check "conformance selection" fast "regenerate selection.json as the message says, or make the harness register every selected case once" -- python3 scripts/check-conformance.py
 	check "crate dependencies" fast "follow the message: declare the crate in gosanja.toml or remove the dependency; ARCHITECTURE.md lists the allowed directions" -- python3 scripts/check-packages.py
 	check "source baseline" fast "update docs/sources.yaml and the docs/README.md Source baseline table together" -- python3 scripts/sources.py check
 	check "doc links" fast "fix the link or the heading it points to" -- python3 docs/checks/links.py AGENTS.md ARCHITECTURE.md CONVENTIONS.md README.md docs .agents/skills
 	check "shell scripts" fast "fix what shellcheck reports; activate the pinned shellcheck with mise trust && mise install" -- shellcheck scripts/check.sh scripts/check-config.sh .githooks/pre-push
+	check "embedded schemas" full "copy the schema again from the pinned checkout, or update NOTICE with the pin" -- python3 scripts/check-embedded-schemas.py
 	check "rust doctests" full "fix the failing doc example" -- cargo test --locked --offline --workspace --doc
 	check "dependency policy" full "read the advisory, licence or source cargo-deny names and update the dependency or deny.toml with a reason" -- cargo deny --locked check
 	check "scope features" full "add, merge or complete the decision rows the output names" -- scope_features

@@ -5,7 +5,7 @@ Which official A2UI conformance cases meolli runs, which it skips and why, and w
 ## Summary
 
 - **Scope:** every suite that `conformance/manifest_corpora.json` includes: 71 suites, 2063 cases. A suite listed in two corpora (`core/accessibility.yaml`, `core/adapter_conformance.yaml` are in both `core` and `adapter`) is decided once.
-- **Result at the pinned commit:** 436 cases run, 1627 skipped. Every case matches a rule; no run case tags a feature meolli defers or excludes unless its rule names the tag and says why; every run case that contains a function call or template is matched by a rule marked validation-only; every skipped case that tags a feature meolli implements names how that behaviour is covered instead.
+- **Result at the pinned commit:** 435 cases run, 1628 skipped. Every case matches a rule; no run case tags a feature meolli defers or excludes unless its rule names the tag and says why; every run case that contains a function call or template is matched by a rule marked validation-only; every skipped case that tags a feature meolli implements names how that behaviour is covered instead.
 - **Why so many skips:** the skipped cases are mostly in pre-1.0, streaming, Express, A2A, ADK, legacy, function and RPC suites, and in renderer suites for web and native frameworks. The v1.0 core and direct JSON suites, which carry meolli's behaviour, mostly run.
 - **Case identity:** `suite path + upstream case ID`, using the same rule as upstream `conformance/scripts/check_executed_cases.py` (lines 146-158): list-form suites use `name`; `tests:`-form suites use `id`, or `name` when `id` is absent.
 
@@ -56,7 +56,7 @@ The rules live in [conformance-rules.yaml](conformance-rules.yaml), in the order
 | R24 | `agent/request_processor.yaml`; cases `test_direct_json_create_format_accepts_several_v0_9_catalogs` | skip | Pre-1.0 catalogs. | - |
 | R25 | `agent/skill.yaml`; text contains `express` | skip | Express format (F-AGT-21 later). | Skill generation is covered by the direct JSON skill cases. |
 | R26 | `agent/skill.yaml`; features `F-AGT-05` | skip | Several catalogs in one skill (F-AGT-05 excluded). | Single-catalog skill generation, including the monolithic skill matching the prompt snippet, is covered by the remaining direct JSON skill cases. |
-| R27 | `core/data_model.yaml`; text contains `expect_notified`, `"op": "subscribe"`, `"op": "dispose"` | skip | Asserts per-path observer notifications (F-CORE-40 excluded). | The value semantics these cases also exercise (root replacement, deletion, path normalization, defensive copies) are asserted by the other data_model cases and by meolli's data model tests. |
+| R27 | `core/data_model.yaml`; text contains `expect_notified`, `"op": "subscribe"`, `"op": "dispose"`, `"watch":` | skip | Asserts per-path observer notifications, including values delivered to a watched path (F-CORE-40 excluded). | The value semantics these cases also exercise (root replacement, deletion, path normalization, defensive copies) are asserted by the other data_model cases and by meolli's data model tests. |
 | R28 | `core/data_model.yaml` | run | Data model reads and writes (F-CORE-03, F-CORE-14, F-CORE-18). The suite is labelled v0.9 but the data model API does not depend on the protocol version. | - |
 | R29 | `core/data_context.yaml` | run | Relative path resolution (F-CORE-15). Labelled v0.9; path resolution does not depend on the protocol version. | - |
 | R30 | `core/multi_catalog.yaml`; cases `test_multi_catalog_function_call_catalog_id_override`, `test_multi_catalog_format_string_index_and_catalog_call_without_default` | skip | Assert the evaluated output of formatDate, formatString, pluralize and @index (F-CORE-19, F-CORE-21, F-CORE-22 later). | Catalog resolution for function calls is asserted by the remaining multi_catalog cases and the message_processor_v1_0 function-call cases. |
@@ -125,7 +125,7 @@ python3 docs/checks/conformance.py /path/to/a2ui docs
 Output at the pinned commit:
 
 ```text
-suites=71 cases=2063 run=436 skip=1627 unmatched=0 duplicate_keys=0
+suites=71 cases=2063 run=435 skip=1628 unmatched=0 duplicate_keys=0
 rules=60 table_rows=60 table_mismatch=[]
 unused_rules=[] unknown_listed_cases=[]
 run_cases_with_function_calls=150 (validation only, per rule)

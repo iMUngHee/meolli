@@ -6,6 +6,12 @@
 allow = [
     "MIT",
     "Apache-2.0",
+    # unicode-ident carries Unicode's data tables under this permissive, OSI-approved licence.
+    "Unicode-3.0",
+    # borrow-or-share, through jsonschema: MIT without the attribution condition.
+    "MIT-0",
+    # foldhash, through jsonschema and saphyr: permissive; altered source must be marked as such.
+    "Zlib",
 ]
 
 [bans]

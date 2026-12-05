@@ -104,9 +104,9 @@
   reason: "Several catalogs in one skill (F-AGT-05 excluded)."
   followup: "Single-catalog skill generation, including the monolithic skill matching the prompt snippet, is covered by the remaining direct JSON skill cases."
 - suite: "core/data_model.yaml"
-  has: [expect_notified, '"op": "subscribe"', '"op": "dispose"']
+  has: [expect_notified, '"op": "subscribe"', '"op": "dispose"', '"watch":']
   decision: skip
-  reason: "Asserts per-path observer notifications (F-CORE-40 excluded)."
+  reason: "Asserts per-path observer notifications, including values delivered to a watched path (F-CORE-40 excluded)."
   followup: "The value semantics these cases also exercise (root replacement, deletion, path normalization, defensive copies) are asserted by the other data_model cases and by meolli's data model tests."
 - suite: "core/data_model.yaml"
   decision: run

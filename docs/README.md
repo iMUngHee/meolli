@@ -148,6 +148,8 @@ Every cross-check in the scope documents was re-run against the pinned sources w
 | Relative links and anchors in `docs/` | 204 links, none broken |
 | Upstream drift (`docs/checks/upstream.py`, 2026-12-05) | a2ui, discord and pager: pinned commit equals the remote default branch, no drift |
 
+Amended 2026-12-06, at stage 1a: rule R27 also skips `core/data_model.yaml` cases that watch a path (`"watch":`), because they assert values delivered to an observer (F-CORE-40 excluded). The result is 435 run and 1628 skipped, 302 of the run cases in the core corpus. The upstream row above compared shallow checkouts against their own HEAD; against the remote default branch, A2UI is 15 commits and the Discord docs 1 commit past the pins (ARCHITECTURE.md, Open decisions).
+
 Cross-document points checked by reading: run-case counts per stage in [roadmap.md](roadmap.md) (303 core and 133 agent) add up to the 436 run cases; the `File` decision is the same in the catalog, renderer, agent and out-of-scope sections; catalog derivation is skipped in conformance and not implemented in the core; the reaction permission appears in both the connection and relay documents.
 
 ### Fresh-session verification (2026-12-05)
