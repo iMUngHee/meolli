@@ -47,7 +47,7 @@ Existing code is evidence, not precedent: where code and a rule disagree, the co
 
 - A test observes behaviour at a public boundary and does not restate the implementation (M-TAUTOLOGICAL-TESTS); integration tests live in the crate's `tests/` directory (M-INTEGRATION-TESTS). [unchecked: review judges what a test asserts]
 - Tests pass in every tier; a test that passes only on retry is a failure. [check: rust tests, rust doctests]
-- The conformance harness runs exactly the cases the conformance rules select: its tests come only from `crates/a2ui/tests/conformance/selection.json`, which must equal what `docs/checks/conformance.py --write-selection` produces, every selected case runs once and passes, and an action the core does not implement yet is ignored only through the harness's `UNSUPPORTED` table with a reason. [check: conformance selection, rust tests]
+- The conformance harness runs exactly the cases the conformance rules select: its tests come only from `crates/a2ui/tests/conformance/selection.json`, which must equal what `docs/checks/conformance.py --write-selection` produces, and every selected case runs once and passes. The same binary replays every `node_resolution` scenario (`replay::` tests), and a scenario is left out only through the replay harness's exclusion table with a reason. [check: conformance selection, rust tests]
 - A harness handler checks every key a case or step may carry and fails on any other, as the upstream harness guide's strict dispatch rule says, so a case is never passed on keys the harness ignores. [unchecked: review compares each handler's key tables with the suite and conformance_schema.json]
 
 ## Dependencies and pinned sources

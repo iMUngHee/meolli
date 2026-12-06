@@ -1,18 +1,20 @@
 //! Runs the official A2UI conformance cases that `docs/a2ui/conformance.md` selects for the
-//! core, one test per case, against the pinned checkout named by `MEOLLI_A2UI`.
+//! core, one test per case, against the pinned checkout named by `MEOLLI_A2UI`, and
+//! meolli's replays of the `node_resolution` scenarios the rules skip (`replay::` tests).
 //!
 //! The selection is `selection.json`, written by `docs/checks/conformance.py
-//! --write-selection`. Cases whose action the core does not implement yet are ignored with
-//! the reason in [`UNSUPPORTED`]; the `conformance::coverage` test fails when the selection,
-//! the suites and that table disagree.
+//! --write-selection`. Every selected case has a handler; the `conformance::coverage` test
+//! fails when the selection and the suites disagree.
 #![expect(
     clippy::disallowed_methods,
     reason = "the harness reads the pinned A2UI checkout from disk and its location from the environment; the core's no-I/O rule covers the library, not its tests"
 )]
 
+mod action_cases;
 mod catalog_cases;
 mod data_cases;
 mod processor_cases;
+mod replays;
 mod support;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -26,11 +28,6 @@ use serde_json::Value;
 use support::{Outcome, Repo, load_suite};
 
 const SELECTION: &str = include_str!("selection.json");
-
-/// Actions the core does not implement yet, with the reason. An entry no selected case
-/// uses fails `conformance::coverage`, so the table shrinks as the actions arrive.
-const UNSUPPORTED: &[(&str, &str)] =
-    &[("dispatch_action", "the core does not dispatch actions yet")];
 
 #[derive(Debug, Deserialize)]
 struct Selected {
@@ -50,6 +47,7 @@ fn handler(action: &str) -> Option<fn(&Value, &Repo, &str) -> Outcome> {
         "process_messages" => processor_cases::process_messages,
         "select_catalog" => processor_cases::select,
         "get_renderer_data_model" => processor_cases::renderer_data_model,
+        "dispatch_action" => action_cases::dispatch,
         _ => return None,
     })
 }
@@ -87,24 +85,6 @@ fn load_suites<'a>(
     suites
 }
 
-/// Every UNSUPPORTED entry needs a reason, no handler, and at least one selected case.
-fn check_unsupported(used: &BTreeSet<&str>, problems: &mut Vec<String>) {
-    for (action, reason) in UNSUPPORTED {
-        if reason.trim().is_empty() {
-            problems.push(format!("UNSUPPORTED entry {action} has no reason"));
-        }
-        if handler(action).is_some() {
-            problems.push(format!(
-                "UNSUPPORTED entry {action} has a handler; remove the entry"
-            ));
-        } else if !used.contains(action) {
-            problems.push(format!(
-                "UNSUPPORTED entry {action} matches no selected case; remove it"
-            ));
-        }
-    }
-}
-
 fn trials() -> Vec<Trial> {
     let repo = match std::env::var_os("MEOLLI_A2UI")
         .ok_or_else(|| {
@@ -129,8 +109,7 @@ fn trials() -> Vec<Trial> {
     let suites = load_suites(&repo, &selected, &mut problems);
 
     let mut seen = BTreeSet::new();
-    let mut used_unsupported = BTreeSet::new();
-    let mut trials = Vec::new();
+    let mut trials = replays::trials(&repo);
     for entry in &selected {
         let name = format!("{}::{}", entry.suite, entry.case);
         if !seen.insert(name.clone()) {
@@ -164,17 +143,10 @@ fn trials() -> Vec<Trial> {
             trials.push(Trial::test(name.clone(), move || {
                 run(&case, &repo, &name).map_err(Into::into)
             }));
-        } else if let Some((action, _)) = UNSUPPORTED.iter().find(|(a, _)| *a == entry.action) {
-            used_unsupported.insert(*action);
-            trials.push(Trial::test(name, || Ok(())).with_ignored_flag(true));
         } else {
-            problems.push(format!(
-                "{name}: action {} has neither a handler nor an UNSUPPORTED entry",
-                entry.action
-            ));
+            problems.push(format!("{name}: action {} has no handler", entry.action));
         }
     }
-    check_unsupported(&used_unsupported, &mut problems);
     trials.push(Trial::test("conformance::coverage", move || {
         if problems.is_empty() {
             Ok(())

@@ -150,6 +150,8 @@ Every cross-check in the scope documents was re-run against the pinned sources w
 
 Amended 2026-12-06, at stage 1a: rule R27 also skips `core/data_model.yaml` cases that watch a path (`"watch":`), because they assert values delivered to an observer (F-CORE-40 excluded). The result is 435 run and 1628 skipped, 302 of the run cases in the core corpus. The upstream row above compared shallow checkouts against their own HEAD; against the remote default branch, A2UI is 15 commits and the Discord docs 1 commit past the pins (ARCHITECTURE.md, Open decisions).
 
+Amended 2026-12-06, at stage 1c: a new rule R35 skips three `core/actions.yaml` cases written in v0.9 forms (the `{path: ...}` binding and the action shorthand without `event`), which the reference harness runs against its v0.9 catalog; the later rules move up by one. The result is 432 run and 1631 skipped, 299 of the run cases in the core corpus and 10 of them `dispatch_action`. The `node_resolution` replays translate the suite's v0.9.1 fixtures to their v1.0 form and run 30 of its 32 scenarios. In core.md, the coercion of resolved values to booleans for `DynamicBoolean` moves from F-CORE-27 to F-CORE-45, and F-CORE-08, F-CORE-38, F-CORE-41 and F-CORE-44 record the catalog forms, the write depth limit and the slot rules the resolver needs.
+
 Cross-document points checked by reading: run-case counts per stage in [roadmap.md](roadmap.md) (303 core and 133 agent) add up to the 436 run cases; the `File` decision is the same in the catalog, renderer, agent and out-of-scope sections; catalog derivation is skipped in conformance and not implemented in the core; the reaction permission appears in both the connection and relay documents.
 
 ### Fresh-session verification (2026-12-05)

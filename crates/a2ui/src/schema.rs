@@ -228,14 +228,40 @@ pub fn validate_outbound(message: &Value) -> Result<(), A2uiError> {
     )
 }
 
+/// The prefix of the `$defs` names bundling gives common types a catalog's own definitions
+/// shadow. Catalogs may not use it, nor [`FUNCTION_ENVELOPE_DEF`].
+const GENERATED_DEF_PREFIX: &str = "a2uiCommonType_";
+
+/// Keywords that let a reference resolve somewhere other than a `#/` JSON Pointer, which
+/// the slot walk could not follow the way the validator does.
+const UNSUPPORTED_REFERENCE_KEYWORDS: [&str; 5] = [
+    "$anchor",
+    "$dynamicAnchor",
+    "$dynamicRef",
+    "$recursiveRef",
+    "$recursiveAnchor",
+];
+
+/// The `$defs` name bundling uses for the common type `name` in a catalog whose own
+/// definitions are `own_defs`.
+fn bundled_name(name: &str, own_defs: &BTreeSet<String>) -> String {
+    if own_defs.contains(name) {
+        format!("{GENERATED_DEF_PREFIX}{name}")
+    } else {
+        name.to_owned()
+    }
+}
+
 /// Maps a `$ref` found in a catalog to the bundled document, or `None` when it points
-/// outside the documents a catalog may reference. A local reference to a `$defs` entry the
-/// catalog does not define, but the common types do, names that common type, as the
-/// reference SDKs resolve it.
+/// outside the documents a catalog may reference. A qualified common-types reference names
+/// the common type even when the catalog defines the same name; a local reference to a
+/// `$defs` entry the catalog does not define, but the common types do, names that common
+/// type, as the reference SDKs resolve it. `needed` collects the common types to copy, by
+/// their bundled name.
 fn bundled_ref(
     reference: &str,
     own_defs: &BTreeSet<String>,
-    needed: &mut BTreeSet<String>,
+    needed: &mut BTreeMap<String, String>,
 ) -> Option<String> {
     let fragment = if reference.starts_with('#') {
         reference.strip_prefix('#')?
@@ -249,19 +275,94 @@ fn bundled_ref(
     let Some(rest) = fragment.strip_prefix("/$defs/") else {
         return reference.starts_with('#').then(|| reference.to_owned());
     };
-    let name = rest.split('/').next().unwrap_or(rest);
+    let (name, tail) = rest.split_once('/').map_or((rest, ""), |(n, t)| (n, t));
     let is_common = COMMON_TYPES["$defs"].get(name).is_some();
     if reference.starts_with('#') {
         if is_common && !own_defs.contains(name) {
-            needed.insert(name.to_owned());
+            needed.insert(name.to_owned(), name.to_owned());
         }
         return Some(reference.to_owned());
     }
     if !is_common {
         return None;
     }
-    needed.insert(name.to_owned());
-    Some(format!("#{fragment}"))
+    let bundled = bundled_name(name, own_defs);
+    needed.insert(bundled.clone(), name.to_owned());
+    Some(if tail.is_empty() {
+        format!("#/$defs/{bundled}")
+    } else {
+        format!("#/$defs/{bundled}/{tail}")
+    })
+}
+
+/// Refuses the reference forms the slot walk could not resolve the way the validator does:
+/// anything but a `#/` JSON Pointer without percent-encoding or a common-types reference,
+/// the anchor and dynamic-reference keywords, a `$id` below the root, and the `$defs` names
+/// bundling generates.
+fn check_reference_forms(document: &Value) -> Result<(), A2uiError> {
+    fn walk(node: &Value, at_root: bool) -> Result<(), String> {
+        match node {
+            Value::Object(obj) => {
+                for (key, child) in obj {
+                    if UNSUPPORTED_REFERENCE_KEYWORDS.contains(&key.as_str()) {
+                        return Err(format!("the keyword '{key}' is not supported"));
+                    }
+                    if key == "$id" && !at_root {
+                        return Err("a $id below the document root is not supported".to_owned());
+                    }
+                    if key == "$ref" {
+                        let Value::String(reference) = child else {
+                            return Err(format!("$ref {child} is not a string"));
+                        };
+                        check_reference(reference)?;
+                    } else {
+                        walk(child, false)?;
+                    }
+                }
+                Ok(())
+            }
+            Value::Array(items) => items.iter().try_for_each(|item| walk(item, false)),
+            _ => Ok(()),
+        }
+    }
+    fn check_reference(reference: &str) -> Result<(), String> {
+        // Other documents and malformed common-types references are refused when bundling.
+        let Some(local) = reference.strip_prefix('#') else {
+            return Ok(());
+        };
+        if !local.starts_with('/') || local.contains('%') {
+            return Err(format!(
+                "unsupported $ref '{reference}': a local reference must be a '#/' JSON Pointer without percent-encoding"
+            ));
+        }
+        if let Some(name) = local
+            .strip_prefix("/$defs/")
+            .map(|r| r.split('/').next().unwrap_or(r))
+            && is_generated_name(name)
+        {
+            return Err(format!("$ref '{reference}' uses a reserved $defs name"));
+        }
+        Ok(())
+    }
+    walk(document, true).map_err(|reason| {
+        A2uiError::new(
+            ErrorKind::Catalog,
+            format!("Unsupported catalog schema: {reason}"),
+        )
+    })?;
+    if let Some(defs) = document.get("$defs").and_then(Value::as_object)
+        && let Some(name) = defs.keys().find(|n| is_generated_name(n))
+    {
+        return Err(A2uiError::new(
+            ErrorKind::Catalog,
+            format!("Unsupported catalog schema: the $defs name '{name}' is reserved"),
+        ));
+    }
+    Ok(())
+}
+
+fn is_generated_name(name: &str) -> bool {
+    name == FUNCTION_ENVELOPE_DEF || name.starts_with(GENERATED_DEF_PREFIX)
 }
 
 /// Rewrites every `$ref` string under `node` with `map`, stopping at the first one `map`
@@ -306,20 +407,32 @@ pub(crate) fn refs(node: &Value, out: &mut Vec<String>) {
     }
 }
 
+/// A catalog document resolved into one self-contained schema document.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Bundled {
+    /// The resolved document.
+    pub(crate) doc: Value,
+    /// For each `$defs` entry copied from the common types, the common type it holds.
+    pub(crate) common: BTreeMap<String, String>,
+}
+
 /// Resolves a catalog document into one self-contained schema document.
 ///
 /// Every reference to the common types, written relative (`common_types.json#/$defs/X`),
 /// absolute, or local to a `$defs` entry the catalog leaves to the common types, becomes a
-/// local reference to a copy under `$defs` with the common type's own name, together with
-/// the common types those copies use; a catalog's own definition of a name wins. The common
-/// types' reference to the catalog's function union becomes the call envelope. `$id` and `$schema` are dropped so local references resolve
-/// within the document.
+/// local reference to a copy under `$defs`, together with the common types those copies
+/// use. A copy takes the common type's own name, or a generated name when the catalog
+/// defines that name itself, so a qualified reference keeps naming the standard type
+/// (`a2ui_protocol.md`, "Catalog-local definitions"). The common types' reference to the
+/// catalog's function union becomes the call envelope. `$id` and `$schema` are dropped so
+/// local references resolve within the document.
 ///
 /// # Errors
 ///
 /// A [`ErrorKind::Catalog`] error naming the first reference outside the catalog and the
-/// common types.
-pub(crate) fn bundle(document: &Value) -> Result<Value, A2uiError> {
+/// common types, or a schema form the core does not support.
+pub(crate) fn bundle(document: &Value) -> Result<Bundled, A2uiError> {
+    check_reference_forms(document)?;
     let mut out = document.clone();
     if let Value::Object(obj) = &mut out {
         obj.remove("$id");
@@ -329,7 +442,7 @@ pub(crate) fn bundle(document: &Value) -> Result<Value, A2uiError> {
         .get("$defs")
         .and_then(Value::as_object)
         .map_or_else(BTreeSet::new, |defs| defs.keys().cloned().collect());
-    let mut needed = BTreeSet::new();
+    let mut needed = BTreeMap::new();
     rewrite_refs(&mut out, &mut |r| bundled_ref(r, &own_defs, &mut needed)).map_err(|bad| {
         A2uiError::new(
             ErrorKind::Catalog,
@@ -337,10 +450,11 @@ pub(crate) fn bundle(document: &Value) -> Result<Value, A2uiError> {
         )
     })?;
     let mut copied: BTreeMap<String, Value> = BTreeMap::new();
-    let mut queue: Vec<String> = needed.into_iter().collect();
+    let mut common: BTreeMap<String, String> = BTreeMap::new();
+    let mut queue: Vec<(String, String)> = needed.into_iter().collect();
     let mut uses_envelope = false;
-    while let Some(name) = queue.pop() {
-        if copied.contains_key(&name) || own_defs.contains(&name) {
+    while let Some((bundled, name)) = queue.pop() {
+        if copied.contains_key(&bundled) {
             continue;
         }
         let mut definition = COMMON_TYPES["$defs"][&name].clone();
@@ -350,8 +464,14 @@ pub(crate) fn bundle(document: &Value) -> Result<Value, A2uiError> {
                 return Some(format!("#/$defs/{FUNCTION_ENVELOPE_DEF}"));
             }
             let local = r.strip_prefix("#/$defs/")?;
-            queue.push(local.split('/').next().unwrap_or(local).to_owned());
-            Some(r.to_owned())
+            let (target, tail) = local.split_once('/').map_or((local, ""), |(n, t)| (n, t));
+            let target_bundled = bundled_name(target, &own_defs);
+            queue.push((target_bundled.clone(), target.to_owned()));
+            Some(if tail.is_empty() {
+                format!("#/$defs/{target_bundled}")
+            } else {
+                format!("#/$defs/{target_bundled}/{tail}")
+            })
         })
         .map_err(|bad| {
             A2uiError::new(
@@ -359,16 +479,17 @@ pub(crate) fn bundle(document: &Value) -> Result<Value, A2uiError> {
                 format!("Unexpected $ref '{bad}' in the common types"),
             )
         })?;
-        copied.insert(name, definition);
+        common.insert(bundled.clone(), name);
+        copied.insert(bundled, definition);
     }
     if uses_envelope {
         copied.insert(FUNCTION_ENVELOPE_DEF.to_owned(), function_envelope());
     }
     if copied.is_empty() {
-        return Ok(out);
+        return Ok(Bundled { doc: out, common });
     }
     let Value::Object(root) = &mut out else {
-        return Ok(out);
+        return Ok(Bundled { doc: out, common });
     };
     let defs = root
         .entry("$defs")
@@ -380,7 +501,7 @@ pub(crate) fn bundle(document: &Value) -> Result<Value, A2uiError> {
         ));
     };
     defs.extend(copied);
-    Ok(out)
+    Ok(Bundled { doc: out, common })
 }
 
 /// Whether a resolved schema is self-contained: it has at least one `$ref`, and every
@@ -485,7 +606,7 @@ mod tests {
                 "child": {"$ref": format!("{COMMON_TYPES_ID}#/$defs/ComponentId")}
             }}}
         });
-        let resolved = bundle(&catalog).unwrap();
+        let resolved = bundle(&catalog).unwrap().doc;
         assert!(is_self_contained(&resolved));
         assert!(resolved.get("$id").is_none());
         assert!(resolved["$defs"].get("FunctionCall").is_some());
@@ -544,7 +665,8 @@ mod tests {
         let resolved = bundle(
             &json!({"components": {"A": {"properties": {"x": {"$ref": "#/$defs/missing"}}}}}),
         )
-        .unwrap();
+        .unwrap()
+        .doc;
         assert!(!is_self_contained(&resolved));
     }
 
@@ -553,11 +675,14 @@ mod tests {
         let resolved = bundle(&json!({"components": {"W": {"properties": {
             "child": {"$ref": "common_types.json#/$defs/ComponentId"}
         }}}}))
-        .unwrap();
+        .unwrap()
+        .doc;
         assert!(resolved["$defs"].get("ComponentId").is_some());
         assert!(resolved["$defs"].get(FUNCTION_ENVELOPE_DEF).is_none());
         assert!(is_self_contained(&resolved));
-        let plain = bundle(&json!({"components": {"A": {"type": "object"}}})).unwrap();
+        let plain = bundle(&json!({"components": {"A": {"type": "object"}}}))
+            .unwrap()
+            .doc;
         assert_eq!(plain, json!({"components": {"A": {"type": "object"}}}));
     }
 }

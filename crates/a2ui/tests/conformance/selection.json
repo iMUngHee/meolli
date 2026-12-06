@@ -1,11 +1,6 @@
 [
  {
   "suite": "core/actions.yaml",
-  "case": "test_action_direct_name_shorthand",
-  "action": "dispatch_action"
- },
- {
-  "suite": "core/actions.yaml",
   "case": "test_action_event_basic",
   "action": "dispatch_action"
  },
@@ -31,22 +26,12 @@
  },
  {
   "suite": "core/actions.yaml",
-  "case": "test_action_event_with_data_binding",
-  "action": "dispatch_action"
- },
- {
-  "suite": "core/actions.yaml",
   "case": "test_action_event_with_dispatch_metadata",
   "action": "dispatch_action"
  },
  {
   "suite": "core/actions.yaml",
   "case": "test_action_event_with_literal_context",
-  "action": "dispatch_action"
- },
- {
-  "suite": "core/actions.yaml",
-  "case": "test_action_event_with_relative_scope",
   "action": "dispatch_action"
  },
  {

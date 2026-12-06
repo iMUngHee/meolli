@@ -20,6 +20,9 @@ pub enum ErrorKind {
     Data,
     /// An operation on an object that can no longer be used.
     State,
+    /// A dynamic value that cannot be evaluated, such as a function call, which meolli
+    /// validates but does not run, or a malformed binding in an action.
+    Expression,
 }
 
 impl ErrorKind {
@@ -34,6 +37,7 @@ impl ErrorKind {
             Self::Catalog => "CatalogError",
             Self::Data => "DataError",
             Self::State => "StateError",
+            Self::Expression => "ExpressionError",
         }
     }
 }
@@ -111,6 +115,18 @@ impl A2uiError {
         self
     }
 
+    /// The same error about `surface_id` alone: its surface replaced and any function call
+    /// dropped, as a refusal of that surface reports it.
+    #[must_use]
+    pub fn for_surface(mut self, surface_id: &str) -> Self {
+        self.0.surface_id = Some(surface_id.to_owned());
+        self.0.function_call_id = None;
+        for detail in &mut self.0.details {
+            detail.surface_id = Some(surface_id.to_owned());
+        }
+        self
+    }
+
     /// The same error at the JSON Pointer `path`.
     #[must_use]
     pub fn with_path(mut self, path: impl Into<String>) -> Self {
@@ -170,6 +186,7 @@ impl A2uiError {
             ErrorKind::Catalog => "CATALOG_NOT_FOUND",
             ErrorKind::Data => "DATA_ERROR",
             ErrorKind::State => "STATE_ERROR",
+            ErrorKind::Expression => "EXPRESSION_ERROR",
         })
     }
 

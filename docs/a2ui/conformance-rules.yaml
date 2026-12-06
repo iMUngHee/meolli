@@ -126,8 +126,8 @@
   followup: "Rejection of messages in other versions is asserted by test_unsupported_protocol_version_error in the same suite."
 - suite: "core/node_resolution.yaml"
   decision: skip
-  reason: "Every step of every case asserts exact node callback counts (`emissions`, required) and most assert node identity (`same_nodes`), which only a reactive resolver produces (core/node_resolution.md:61-64; F-CORE-40 and the reactive part of F-CORE-45 excluded)."
-  followup: "meolli's snapshot resolver tests replay every scenario in this suite and assert its expected final node tree (`nodes`), ignoring emission and identity assertions; scenarios that need function evaluation or v0.9 are left out until those are in scope."
+  reason: "Most steps assert exact node callback counts (`emissions`) or node identity (`same_nodes`, `replaced_nodes`, `destroyed`), which only a reactive resolver produces (core/node_resolution.md:61-64; F-CORE-40 and the reactive part of F-CORE-45 excluded)."
+  followup: "meolli's snapshot resolver replays (`replay::` tests in crates/a2ui/tests/conformance) run every scenario except the two that need a function action or checks, compare `nodes`, `data`, `events` and `errors` after every step and ignore the reactive assertions; v0.9.1 fixtures and step messages are replayed in their v1.0 form (the v1 basic catalog, `{\"@path\": p}` for a one-key `{path: p}` at a component property value or an action context value)."
 - suite: "core/error_responses.yaml"
   cases: [test_error_response_create_surface_incompatible_catalog_version]
   decision: run
@@ -138,6 +138,11 @@
   decision: skip
   reason: "Local function actions or function calls inside action context (F-RND-07, F-CORE-19, F-CORE-28 later)."
   followup: "Event actions are covered by the remaining actions cases; function actions are re-enabled with F-RND-07."
+- suite: "core/actions.yaml"
+  cases: [test_action_event_with_data_binding, test_action_event_with_relative_scope, test_action_direct_name_shorthand]
+  decision: skip
+  reason: "Written in v0.9 forms, the `{path: ...}` binding and the action shorthand without `event`; the reference harness runs cases without a protocolVersion against its v0.9 catalog, and meolli keeps the v1.0 forms only (F-CORE-07, F-CORE-16)."
+  followup: "The v1.0 forms, `@path` context bindings in the root scope and in a template scope, are covered by meolli's action dispatch tests in crates/a2ui and the dispatch_time_event_context replay."
 - suite: "core/actions.yaml"
   decision: run
   reason: "Action dispatch and context resolution (F-CORE-23)."

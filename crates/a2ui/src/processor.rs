@@ -5,8 +5,10 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 
+use crate::action::{ActionSource, Timestamp};
 use crate::catalog::{check_call_shape, function_calls};
-use crate::message::{Message, PROTOCOL_VERSION, parse_payload};
+use crate::message::{MAX_DEPTH, Message, PROTOCOL_VERSION, json_depth, parse_payload};
+use crate::resolve::{NodeAction, Tree};
 use crate::validation::{GraphNode, check_composition, check_topology};
 use crate::{A2uiError, Catalog, DataModel, ErrorKind, Pointer, ValidationConfig, is_identifier};
 
@@ -21,6 +23,7 @@ pub struct StoredComponent {
     catalog_id: String,
     envelope: Map<String, Value>,
     properties: Map<String, Value>,
+    schema_instance: Value,
 }
 
 impl StoredComponent {
@@ -53,6 +56,20 @@ impl StoredComponent {
     #[must_use]
     pub fn properties(&self) -> &Map<String, Value> {
         &self.properties
+    }
+
+    /// The component's `@accessibility` envelope, if it carries one.
+    #[must_use]
+    pub fn accessibility(&self) -> Option<&Value> {
+        self.envelope.get("accessibility")
+    }
+
+    /// What the component's schema is checked against: the properties, with `id` and
+    /// `component` where the schema takes them. Validation, graph edges and resolution all
+    /// read the component through this value.
+    #[must_use]
+    pub fn schema_instance(&self) -> &Value {
+        &self.schema_instance
     }
 }
 
@@ -116,12 +133,12 @@ pub struct Outcome {
 }
 
 /// A refused payload: the error, and every renderer-to-agent message produced before and
-/// for it. The last message is the protocol `error` message describing the refusal.
+/// for it. The messages end with one protocol `error` message per error of the refusal.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rejection {
-    /// What was refused and why.
+    /// What was refused and why; the first error when a pre-commit check gave several.
     pub error: A2uiError,
-    /// Messages to send, ending with the `error` message.
+    /// Messages to send, ending with the `error` messages.
     pub outbound: Vec<Value>,
     /// The surfaces messages before the refused one changed.
     pub changed: BTreeSet<String>,
@@ -150,6 +167,121 @@ pub fn error_message(error: &A2uiError) -> Value {
     json!({"version": PROTOCOL_VERSION, "error": body})
 }
 
+/// A refusal of a candidate surface state: one or more errors, never none.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Refusal {
+    first: A2uiError,
+    rest: Vec<A2uiError>,
+}
+
+impl From<A2uiError> for Refusal {
+    fn from(error: A2uiError) -> Self {
+        Self {
+            first: error,
+            rest: Vec::new(),
+        }
+    }
+}
+
+impl Refusal {
+    /// The same refusal with `error` added.
+    #[must_use]
+    pub fn with(mut self, error: A2uiError) -> Self {
+        self.rest.push(error);
+        self
+    }
+
+    /// The first error.
+    #[must_use]
+    pub fn first(&self) -> &A2uiError {
+        &self.first
+    }
+
+    /// Every error, in order.
+    pub fn errors(&self) -> impl Iterator<Item = &A2uiError> {
+        std::iter::once(&self.first).chain(&self.rest)
+    }
+
+    /// Every error, in order.
+    #[must_use]
+    pub fn into_errors(self) -> Vec<A2uiError> {
+        std::iter::once(self.first).chain(self.rest).collect()
+    }
+
+    /// The same refusal with every error about `surface_id` and no function call, so the
+    /// protocol `error` messages name the refused surface.
+    fn for_surface(self, surface_id: &str) -> Self {
+        Self {
+            first: self.first.for_surface(surface_id),
+            rest: self
+                .rest
+                .into_iter()
+                .map(|e| e.for_surface(surface_id))
+                .collect(),
+        }
+    }
+}
+
+/// A check a candidate surface state must pass before the processor commits it, such as
+/// the Discord renderer's limits (`docs/discord/renderer.md`, "Hook required in the core").
+///
+/// It runs after the core's own validation, for every `createSurface`, `updateComponents`,
+/// `updateDataModel` and [`MessageProcessor::write`] that changes a surface, and not for
+/// `deleteSurface`. A refusal leaves the surface as it was.
+pub trait PreCommit {
+    /// Accepts or refuses `candidate`.
+    ///
+    /// # Errors
+    ///
+    /// A [`Refusal`] holding why the candidate may not be committed.
+    fn check(&self, candidate: &SurfaceView<'_>) -> Result<(), Refusal>;
+}
+
+/// The pre-commit check that accepts every candidate.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AcceptAll;
+
+impl PreCommit for AcceptAll {
+    fn check(&self, _: &SurfaceView<'_>) -> Result<(), Refusal> {
+        Ok(())
+    }
+}
+
+impl<F> PreCommit for F
+where
+    F: Fn(&SurfaceView<'_>) -> Result<(), Refusal>,
+{
+    fn check(&self, candidate: &SurfaceView<'_>) -> Result<(), Refusal> {
+        self(candidate)
+    }
+}
+
+/// A surface together with the catalogs its components resolve in.
+#[derive(Debug, Clone, Copy)]
+pub struct SurfaceView<'a> {
+    surface: &'a Surface,
+    catalogs: &'a BTreeMap<String, Arc<Catalog>>,
+}
+
+impl SurfaceView<'_> {
+    /// The surface.
+    #[must_use]
+    pub fn surface(&self) -> &Surface {
+        self.surface
+    }
+
+    /// The surface resolved into a tree of at most `max_nodes` nodes (F-CORE-45).
+    ///
+    /// # Errors
+    ///
+    /// A [`ErrorKind::Validation`] error naming the first position over the node budget, a
+    /// [`ErrorKind::Recursion`] error for a tree deeper than 50 levels, or a
+    /// [`ErrorKind::Catalog`] error when a schema walk cannot finish.
+    pub fn resolve(&self, max_nodes: usize) -> Result<Tree, A2uiError> {
+        crate::resolve::resolve(self.surface, self.catalogs, max_nodes)
+    }
+}
+
 /// Applies A2UI v1.0 payloads to surfaces.
 ///
 /// Each message is validated before it changes anything, so a refused message leaves its
@@ -161,10 +293,11 @@ pub fn error_message(error: &A2uiError) -> Value {
 /// component schemas, composition constraints and catalog resolution are checked. With
 /// one, every check runs except those it relaxes.
 #[derive(Debug, Default)]
-pub struct MessageProcessor {
+pub struct MessageProcessor<H = AcceptAll> {
     catalogs: BTreeMap<String, Arc<Catalog>>,
     surfaces: BTreeMap<String, Surface>,
     config: Option<ValidationConfig>,
+    pre_commit: H,
 }
 
 fn integrity(message: String) -> A2uiError {
@@ -240,6 +373,85 @@ impl MessageProcessor {
         }
         Ok(processor)
     }
+}
+
+impl<H: PreCommit> MessageProcessor<H> {
+    /// The same processor with `hook` checking every candidate surface state before it is
+    /// committed.
+    #[must_use]
+    pub fn with_pre_commit<G: PreCommit>(self, hook: G) -> MessageProcessor<G> {
+        MessageProcessor {
+            catalogs: self.catalogs,
+            surfaces: self.surfaces,
+            config: self.config,
+            pre_commit: hook,
+        }
+    }
+
+    /// A surface with the catalogs it resolves in, for resolving it into a tree.
+    #[must_use]
+    pub fn view(&self, surface_id: &str) -> Option<SurfaceView<'_>> {
+        self.surfaces.get(surface_id).map(|surface| SurfaceView {
+            surface,
+            catalogs: &self.catalogs,
+        })
+    }
+
+    /// Writes a person's input to a surface's data model at `pointer`, the write target of
+    /// a resolved binding (F-CORE-17). Missing containers on the way are created; nothing is
+    /// sent to the agent. The pre-commit check sees the written state first.
+    ///
+    /// # Errors
+    ///
+    /// A [`Refusal`] for an unknown surface, a pointer the data model refuses, a write
+    /// deeper than 50 levels, or a refusal by the pre-commit check; the surface is unchanged.
+    pub fn write(&mut self, surface_id: &str, pointer: &str, value: Value) -> Result<(), Refusal> {
+        let mut candidate = self.existing(surface_id)?.clone();
+        check_write_depth(pointer, &value).map_err(|e| e.with_surface(surface_id))?;
+        candidate
+            .data_model
+            .set(pointer, value)
+            .map_err(|e| e.with_surface(surface_id))?;
+        self.check_candidate(&candidate)?;
+        self.surfaces.insert(surface_id.to_owned(), candidate);
+        Ok(())
+    }
+
+    /// The renderer-to-agent `action` message for a resolved action a person invoked at
+    /// `at`, with its context resolved against the surface's data model now (F-CORE-23).
+    ///
+    /// # Errors
+    ///
+    /// An [`ErrorKind::Integrity`] error when the action's surface no longer exists, or what
+    /// [`dispatch_action`](crate::dispatch_action) refuses.
+    pub fn dispatch(
+        &self,
+        action: &NodeAction,
+        metadata: Option<&Value>,
+        at: &Timestamp,
+    ) -> Result<Value, A2uiError> {
+        let surface = self.existing(action.surface_id())?;
+        crate::action::dispatch_action(
+            action.action(),
+            &ActionSource {
+                surface_id: action.surface_id(),
+                component_id: action.component_id(),
+                data_path: action.data_path(),
+            },
+            &surface.data_model,
+            metadata,
+            at,
+        )
+    }
+
+    fn check_candidate(&self, candidate: &Surface) -> Result<(), Refusal> {
+        self.pre_commit
+            .check(&SurfaceView {
+                surface: candidate,
+                catalogs: &self.catalogs,
+            })
+            .map_err(|refusal| refusal.for_surface(&candidate.id))
+    }
 
     /// Adds a catalog. Surfaces created afterwards may use it; existing surfaces keep the
     /// catalogs they were created with.
@@ -304,10 +516,11 @@ impl MessageProcessor {
         config: Option<ValidationConfig>,
     ) -> Result<Outcome, Rejection> {
         let mut outcome = Outcome::default();
-        let messages = parse_payload(payload).map_err(|error| reject(error, &mut outcome))?;
+        let messages =
+            parse_payload(payload).map_err(|error| reject(error.into(), &mut outcome))?;
         for message in messages {
-            if let Err(error) = self.apply(message, config, &mut outcome) {
-                return Err(reject(error, &mut outcome));
+            if let Err(refusal) = self.apply(message, config, &mut outcome) {
+                return Err(reject(refusal, &mut outcome));
             }
         }
         Ok(outcome)
@@ -318,7 +531,7 @@ impl MessageProcessor {
         message: Message,
         config: Option<ValidationConfig>,
         outcome: &mut Outcome,
-    ) -> Result<(), A2uiError> {
+    ) -> Result<(), Refusal> {
         match message {
             Message::CreateSurface {
                 surface_id,
@@ -339,6 +552,7 @@ impl MessageProcessor {
                         config,
                     )
                     .map_err(|e| e.with_surface(&surface_id))?;
+                self.check_candidate(&surface)?;
                 self.surfaces.insert(surface_id.clone(), surface);
                 outcome.changed.insert(surface_id);
             }
@@ -349,6 +563,7 @@ impl MessageProcessor {
                 let mut surface = self.existing(&surface_id)?.clone();
                 self.update_components(&mut surface, &components, config)
                     .map_err(|e| e.with_surface(&surface_id))?;
+                self.check_candidate(&surface)?;
                 self.surfaces.insert(surface_id.clone(), surface);
                 outcome.changed.insert(surface_id);
             }
@@ -357,12 +572,11 @@ impl MessageProcessor {
                 path,
                 value,
             } => {
-                let surface = self
-                    .surfaces
-                    .get_mut(&surface_id)
-                    .ok_or_else(|| not_found(&surface_id))?;
+                let mut surface = self.existing(&surface_id)?.clone();
                 update_data_model(&mut surface.data_model, path.as_deref(), value)
                     .map_err(|e| e.with_surface(&surface_id))?;
+                self.check_candidate(&surface)?;
+                self.surfaces.insert(surface_id.clone(), surface);
                 outcome.changed.insert(surface_id);
             }
             Message::DeleteSurface { surface_id } => {
@@ -482,19 +696,22 @@ impl MessageProcessor {
             .collect();
         let graph: BTreeMap<String, GraphNode> = candidate
             .iter()
-            .map(|(id, stored)| {
+            .map(|(id, stored)| -> Result<(String, GraphNode), A2uiError> {
                 let catalog = self.catalogs.get(&stored.catalog_id);
                 let definition = catalog.and_then(|c| c.components().get(&stored.type_name));
                 let node = GraphNode {
                     type_name: stored.type_name.clone(),
                     batch_index: batch_ids.get(id.as_str()).copied(),
-                    children: catalog.map_or_else(Vec::new, |c| c.child_refs(&stored.instance)),
+                    children: match catalog {
+                        Some(c) => c.child_refs(&stored.type_name, &stored.schema_instance)?,
+                        None => Vec::new(),
+                    },
                     allowed_parents: definition.and_then(crate::Component::allowed_parents),
                     allowed_children: definition.and_then(crate::Component::allowed_children),
                 };
-                (id.clone(), node)
+                Ok((id.clone(), node))
             })
-            .collect();
+            .collect::<Result<_, _>>()?;
         check_composition(&graph, &surface.id)?;
         if let Some(config) = config {
             check_topology(&graph, config)?;
@@ -572,19 +789,29 @@ impl MessageProcessor {
             check_metadata(metadata)?;
         }
 
+        let schema_instance = schema_instance(catalog, &type_name, fields, &properties);
         check_declared_component(
             catalog,
             &catalog_id,
             &type_name,
-            fields,
             &envelope,
             &properties,
+            &schema_instance,
             allow_unknown,
         )?;
 
-        check_binding_paths(&Value::Object(properties.clone()), "")?;
-        check_reserved_keys(&Value::Object(properties.clone()), "")?;
-        self.check_calls(surface, &properties, allow_unknown)?;
+        self.check_values(
+            surface,
+            &Value::Object(properties.clone()),
+            "",
+            allow_unknown,
+        )?;
+        if let Some(accessibility) = envelope.get("accessibility") {
+            crate::validate_common_type("AccessibilityAttributes", accessibility)
+                .map_err(|e| e.within("/@accessibility"))?;
+            self.check_values(surface, accessibility, "/@accessibility", allow_unknown)?;
+        }
+        check_template_paths(catalog, &type_name, &schema_instance)?;
 
         Ok(StoredComponent {
             instance: instance.clone(),
@@ -592,7 +819,29 @@ impl MessageProcessor {
             catalog_id,
             envelope,
             properties,
+            schema_instance,
         })
+    }
+
+    /// The checks every written value of a component gets: binding paths, reserved keys,
+    /// and each function call against the catalog it resolves to.
+    fn check_values(
+        &self,
+        surface: &Surface,
+        value: &Value,
+        prefix: &str,
+        allow_unknown: bool,
+    ) -> Result<(), A2uiError> {
+        check_binding_paths(value, prefix)?;
+        check_reserved_keys(value, prefix)?;
+        self.check_calls(surface, value, allow_unknown)
+            .map_err(|e| {
+                if prefix.is_empty() {
+                    e
+                } else {
+                    e.within(prefix)
+                }
+            })
     }
 
     /// Resolves the catalog of every function call in a component's properties and checks
@@ -600,11 +849,10 @@ impl MessageProcessor {
     fn check_calls(
         &self,
         surface: &Surface,
-        properties: &Map<String, Value>,
+        value: &Value,
         allow_unknown: bool,
     ) -> Result<(), A2uiError> {
-        let value = Value::Object(properties.clone());
-        for (path, call) in function_calls(&value) {
+        for (path, call) in function_calls(value) {
             let named_call = check_call_shape(call).map_err(|e| e.within(&path))?;
             if crate::catalog::is_system_call(call) {
                 continue;
@@ -711,7 +959,7 @@ fn is_closed(catalog: &Catalog, type_name: &str) -> bool {
 
 /// Checks a component's metadata envelope: an object holding only `extensions`, whose keys
 /// are identifiers.
-fn check_metadata(metadata: &Value) -> Result<(), A2uiError> {
+pub(crate) fn check_metadata(metadata: &Value) -> Result<(), A2uiError> {
     let Some(fields) = metadata.as_object() else {
         return Err(
             validation(format!("metadata must be an object, not {metadata}"))
@@ -771,9 +1019,9 @@ fn check_declared_component(
     catalog: &Catalog,
     catalog_id: &str,
     type_name: &str,
-    fields: &Map<String, Value>,
     envelope: &Map<String, Value>,
     properties: &Map<String, Value>,
+    schema_instance: &Value,
     allow_unknown: bool,
 ) -> Result<(), A2uiError> {
     if !catalog.has_component(type_name) {
@@ -788,15 +1036,7 @@ fn check_declared_component(
         ))
         .with_path("/@checks"));
     }
-    let mut for_schema = properties.clone();
-    for key in ["id", "component"] {
-        if let Some(v) = fields.get(key)
-            && (catalog.declares_property(type_name, key) || !is_closed(catalog, type_name))
-        {
-            for_schema.insert(key.to_owned(), v.clone());
-        }
-    }
-    catalog.check_component_schema(type_name, &Value::Object(for_schema))?;
+    catalog.check_component_schema(type_name, schema_instance)?;
     if !allow_unknown
         && let Some(extra) = properties
             .keys()
@@ -810,15 +1050,70 @@ fn check_declared_component(
     Ok(())
 }
 
+/// The value a component's schema is checked against: its properties, with `id` and
+/// `component` added where the schema declares them or leaves its properties open. A
+/// component root may not be a union in v1.0 (`a2ui_protocol.md`, "Component schemas"), so
+/// only the root decides.
+fn schema_instance(
+    catalog: &Catalog,
+    type_name: &str,
+    fields: &Map<String, Value>,
+    properties: &Map<String, Value>,
+) -> Value {
+    let mut instance = properties.clone();
+    if catalog.has_component(type_name) {
+        for key in ["id", "component"] {
+            if let Some(v) = fields.get(key)
+                && (catalog.declares_property(type_name, key) || !is_closed(catalog, type_name))
+            {
+                instance.insert(key.to_owned(), v.clone());
+            }
+        }
+    }
+    Value::Object(instance)
+}
+
+/// Checks the data path of every `ChildList` template in a component: a JSON Pointer,
+/// absolute or relative to the component's scope, without forbidden segments.
+fn check_template_paths(
+    catalog: &Catalog,
+    type_name: &str,
+    schema_instance: &Value,
+) -> Result<(), A2uiError> {
+    for found in catalog.slots(type_name, schema_instance)? {
+        let Some(Value::String(path)) = schema_instance
+            .pointer(&found.path)
+            .filter(|_| found.slot == crate::slots::Slot::ChildList)
+            .and_then(|template| template.get("path"))
+        else {
+            continue;
+        };
+        let absolute = if path.starts_with('/') {
+            path.clone()
+        } else {
+            format!("/{path}")
+        };
+        if let Err(e) = Pointer::parse(&absolute) {
+            let at = format!("{}/path", found.path);
+            return Err(if e.message().contains("Forbidden path segment") {
+                e.with_path(at)
+            } else {
+                validation(format!("Invalid path syntax '{path}': {}", e.message())).with_path(at)
+            });
+        }
+    }
+    Ok(())
+}
+
 fn not_found(surface_id: &str) -> A2uiError {
     integrity(format!("Surface not found for message: {surface_id}")).with_surface(surface_id)
 }
 
-fn reject(error: A2uiError, outcome: &mut Outcome) -> Rejection {
+fn reject(refusal: Refusal, outcome: &mut Outcome) -> Rejection {
     let mut outbound = std::mem::take(&mut outcome.outbound);
-    outbound.push(error_message(&error));
+    outbound.extend(refusal.errors().map(error_message));
     Rejection {
-        error,
+        error: refusal.first,
         outbound,
         changed: std::mem::take(&mut outcome.changed),
     }
@@ -853,6 +1148,29 @@ fn check_reserved_keys(value: &Value, path: &str) -> Result<(), A2uiError> {
     }
 }
 
+/// Refuses a write that creates a value nested deeper than [`MAX_DEPTH`]: the pointer's
+/// tokens plus the value's own depth. A message's depth limit sees only its JSON, so a
+/// short message with a long pointer would otherwise create deep containers. A `null` write
+/// creates nothing and is not limited (F-CORE-18).
+fn check_write_depth(pointer: &str, value: &Value) -> Result<(), A2uiError> {
+    if value.is_null() {
+        return Ok(());
+    }
+    let Ok(parsed) = Pointer::parse(pointer) else {
+        return Ok(());
+    };
+    let depth = parsed.segments().len() + json_depth(value);
+    if depth > MAX_DEPTH {
+        return Err(A2uiError::new(
+            ErrorKind::Recursion,
+            format!(
+                "The write at '{pointer}' would nest {depth} levels deep; the limit is {MAX_DEPTH}"
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// Applies an `updateDataModel`: a path that is not a valid absolute JSON Pointer is a
 /// validation error of the message; a write the data model refuses is a data error.
 fn update_data_model(
@@ -861,6 +1179,7 @@ fn update_data_model(
     value: Value,
 ) -> Result<(), A2uiError> {
     let path = path.unwrap_or("/");
+    check_write_depth(path, &value).map_err(|e| e.with_path("/path"))?;
     if let Err(e) = Pointer::parse(path)
         && !e.message().contains("Forbidden path segment")
     {

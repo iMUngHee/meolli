@@ -42,8 +42,8 @@ impl Repo {
     }
 }
 
-/// Loads a suite file: a YAML 1.2 list of cases, or a `{tests: [...]}` map.
-pub fn load_suite(path: &Path) -> Result<Vec<Value>, String> {
+/// Loads a file holding one YAML 1.2 document, as JSON.
+pub fn load_document(path: &Path) -> Result<Value, String> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let docs =
@@ -51,7 +51,12 @@ pub fn load_suite(path: &Path) -> Result<Vec<Value>, String> {
     let [doc] = docs.as_slice() else {
         return Err(format!("{} must hold one YAML document", path.display()));
     };
-    match yaml_to_json(doc)? {
+    yaml_to_json(doc)
+}
+
+/// Loads a suite file: a YAML 1.2 list of cases, or a `{tests: [...]}` map.
+pub fn load_suite(path: &Path) -> Result<Vec<Value>, String> {
+    match load_document(path)? {
         Value::Array(cases) => Ok(cases),
         Value::Object(mut map) => match map.remove("tests") {
             Some(Value::Array(cases)) => Ok(cases),

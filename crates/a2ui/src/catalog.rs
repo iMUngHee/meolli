@@ -8,6 +8,7 @@ use serde_json::{Map, Value};
 
 use crate::identifier::is_identifier;
 use crate::schema::{self, pointer_token};
+use crate::slots::{Found, SchemaRoot, Slot};
 use crate::{A2uiError, ErrorKind};
 
 /// The root keys a v1.0 catalog document may carry (`catalog_definition.json`).
@@ -140,7 +141,7 @@ pub struct Catalog {
     id: String,
     protocol_version: Option<String>,
     document: Value,
-    resolved: Value,
+    schema: SchemaRoot,
     components: BTreeMap<String, Component>,
     functions: BTreeMap<String, Function>,
 }
@@ -384,7 +385,10 @@ impl Catalog {
         for (name, definition) in section(root, "functions")? {
             functions.insert(name.clone(), check_function(name, definition)?);
         }
-        let resolved = schema::bundle(document)?;
+        let schema = SchemaRoot::new(schema::bundle(document)?);
+        for name in declared_components.keys() {
+            schema.check_placement(&format!("/components/{}", pointer_token(name)), name)?;
+        }
 
         let listed_components = union_members(document, "anyComponent", "components");
         let components = declared_components
@@ -412,7 +416,7 @@ impl Catalog {
             id,
             protocol_version,
             document,
-            resolved,
+            schema,
             components,
             functions,
         })
@@ -447,7 +451,7 @@ impl Catalog {
     /// all of them resolve within it.
     #[must_use]
     pub fn is_self_contained(&self) -> bool {
-        schema::is_self_contained(&self.resolved)
+        schema::is_self_contained(self.schema.doc())
     }
 
     /// The catalog document: the source document with its loaded entries and catalog ID.
@@ -519,7 +523,7 @@ impl Catalog {
         let pointer = format!("/components/{}", pointer_token(type_name));
         let validator = component
             .validator
-            .get_or_init(|| schema::compile(&self.resolved, &pointer))
+            .get_or_init(|| schema::compile(self.schema.doc(), &pointer))
             .as_ref()
             .map_err(Clone::clone)?;
         schema::check(
@@ -561,7 +565,7 @@ impl Catalog {
         let pointer = format!("/functions/{}", pointer_token(name));
         let validator = function
             .validator
-            .get_or_init(|| schema::compile(&self.resolved, &pointer))
+            .get_or_init(|| schema::compile(self.schema.doc(), &pointer))
             .as_ref()
             .map_err(Clone::clone)?;
         let mut envelope = call.clone();
@@ -573,29 +577,75 @@ impl Catalog {
         )
     }
 
-    /// The child references in a component instance, found through the `ComponentId`,
-    /// `Child` and `ChildList` references in its type's schema, never from property names.
-    #[must_use]
-    pub fn child_refs(&self, instance: &Value) -> Vec<ChildRef> {
+    /// The child references in a component of type `type_name`, as the slots of its schema
+    /// mark them (see [`Catalog::slots`]). `id` and `component` are the component's own
+    /// identity and are never references.
+    ///
+    /// # Errors
+    ///
+    /// A [`ErrorKind::Catalog`] error when the schema walk cannot finish.
+    pub fn child_refs(
+        &self,
+        type_name: &str,
+        instance: &Value,
+    ) -> Result<Vec<ChildRef>, A2uiError> {
         let mut out = Vec::new();
-        let Some(component) = instance
-            .get("component")
-            .and_then(Value::as_str)
-            .and_then(|t| self.components.get(t))
-        else {
-            return out;
-        };
-        let schema = self
-            .resolved
-            .pointer(&format!(
-                "/components/{}",
-                pointer_token(component_name(instance))
-            ))
-            .unwrap_or(&component.definition);
-        collect_children(&self.resolved, schema, instance, "", &mut out, 0);
-        let mut seen = BTreeSet::new();
-        out.retain(|c| seen.insert((c.path.clone(), c.id.clone())));
-        out
+        for Found { path, slot } in self.slots(type_name, instance)? {
+            let Some(value) = instance.pointer(&path) else {
+                continue;
+            };
+            match (slot, value) {
+                (Slot::Child, Value::String(id)) => out.push(ChildRef {
+                    path,
+                    id: id.clone(),
+                    template: false,
+                }),
+                (Slot::ChildList, Value::Array(items)) => {
+                    for (i, item) in items.iter().enumerate() {
+                        if let Value::String(id) = item {
+                            out.push(ChildRef {
+                                path: format!("{path}/{i}"),
+                                id: id.clone(),
+                                template: false,
+                            });
+                        }
+                    }
+                }
+                (Slot::ChildList, Value::Object(template)) => {
+                    if let Some(Value::String(id)) = template.get("componentId") {
+                        out.push(ChildRef {
+                            path: format!("{path}/componentId"),
+                            id: id.clone(),
+                            template: true,
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(out)
+    }
+
+    /// The protocol slots in a component of type `type_name`: the positions its schema marks
+    /// as child references, dynamic values or actions, with the value picking among the
+    /// alternatives the schema declares. Positions under `id` and `component` are left out.
+    ///
+    /// # Errors
+    ///
+    /// A [`ErrorKind::Catalog`] error when the schema walk cannot finish.
+    pub(crate) fn slots(&self, type_name: &str, instance: &Value) -> Result<Vec<Found>, A2uiError> {
+        if !self.components.contains_key(type_name) {
+            return Ok(Vec::new());
+        }
+        let mut found = self.schema.find(
+            &format!("/components/{}", pointer_token(type_name)),
+            instance,
+        )?;
+        found.retain(|f| {
+            let top = f.path.split('/').nth(1).unwrap_or_default();
+            !f.path.is_empty() && top != "id" && top != "component"
+        });
+        Ok(found)
     }
 
     /// Validates one component instance against this catalog, taking it to be in this
@@ -630,13 +680,6 @@ impl Catalog {
     }
 }
 
-fn component_name(instance: &Value) -> &str {
-    instance
-        .get("component")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-}
-
 /// A child reference inside a component instance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChildRef {
@@ -646,95 +689,6 @@ pub struct ChildRef {
     pub id: String,
     /// Whether the reference is a `ChildList` template, instantiated once per data item.
     pub template: bool,
-}
-
-const COMPONENT_ID_REFS: [&str; 2] = ["#/$defs/ComponentId", "#/$defs/Child"];
-const CHILD_LIST_REF: &str = "#/$defs/ChildList";
-
-/// Walks a schema and an instance together, collecting child references.
-fn collect_children(
-    root: &Value,
-    schema: &Value,
-    instance: &Value,
-    path: &str,
-    out: &mut Vec<ChildRef>,
-    depth: usize,
-) {
-    // Only following a `$ref` can loop, so only those hops count toward the bound.
-    if depth > 64 {
-        return;
-    }
-    if let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
-        if COMPONENT_ID_REFS.contains(&reference) {
-            if let Value::String(id) = instance {
-                out.push(ChildRef {
-                    path: path.to_owned(),
-                    id: id.clone(),
-                    template: false,
-                });
-            }
-        } else if reference == CHILD_LIST_REF {
-            match instance {
-                Value::Array(items) => {
-                    for (i, item) in items.iter().enumerate() {
-                        if let Value::String(id) = item {
-                            out.push(ChildRef {
-                                path: format!("{path}/{i}"),
-                                id: id.clone(),
-                                template: false,
-                            });
-                        }
-                    }
-                }
-                Value::Object(template) => {
-                    if let Some(Value::String(id)) = template.get("componentId") {
-                        out.push(ChildRef {
-                            path: format!("{path}/componentId"),
-                            id: id.clone(),
-                            template: true,
-                        });
-                    }
-                }
-                _ => {}
-            }
-        } else if let Some(target) = reference.strip_prefix('#').and_then(|p| root.pointer(p)) {
-            collect_children(root, target, instance, path, out, depth + 1);
-        }
-    }
-    if let (Some(properties), Value::Object(fields)) = (
-        schema.get("properties").and_then(Value::as_object),
-        instance,
-    ) {
-        for (key, property) in properties {
-            if let Some(value) = fields.get(key) {
-                collect_children(
-                    root,
-                    property,
-                    value,
-                    &format!("{path}/{}", pointer_token(key)),
-                    out,
-                    depth,
-                );
-            }
-        }
-    }
-    if let (Some(items), Value::Array(values)) =
-        (schema.get("items").filter(|i| i.is_object()), instance)
-    {
-        for (i, value) in values.iter().enumerate() {
-            collect_children(root, items, value, &format!("{path}/{i}"), out, depth);
-        }
-    }
-    for combinator in ["allOf", "anyOf", "oneOf"] {
-        for branch in schema
-            .get(combinator)
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            collect_children(root, branch, instance, path, out, depth);
-        }
-    }
 }
 
 /// Every function call object inside `value`, with its JSON Pointer.
@@ -979,9 +933,12 @@ mod tests {
             "$defs": {"Loop": {"$ref": "#/$defs/Loop"}}
         }))
         .unwrap();
-        let listed = c.child_refs(
-            &json!({"component": "Box", "children": ["a", "b"], "label": "x", "loop": "y"}),
-        );
+        let listed = c
+            .child_refs(
+                "Box",
+                &json!({"component": "Box", "children": ["a", "b"], "label": "x", "loop": "y"}),
+            )
+            .unwrap();
         let ids: Vec<(&str, &str, bool)> = listed
             .iter()
             .map(|r| (r.path.as_str(), r.id.as_str(), r.template))
@@ -990,9 +947,12 @@ mod tests {
             ids,
             [("/children/0", "a", false), ("/children/1", "b", false)]
         );
-        let templated = c.child_refs(
-            &json!({"component": "Box", "children": {"componentId": "row", "path": "/items"}}),
-        );
+        let templated = c
+            .child_refs(
+                "Box",
+                &json!({"component": "Box", "children": {"componentId": "row", "path": "/items"}}),
+            )
+            .unwrap();
         assert_eq!(templated.len(), 1);
         assert!(templated[0].template);
         assert_eq!(templated[0].path, "/children/componentId");
