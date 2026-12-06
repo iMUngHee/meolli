@@ -25,7 +25,7 @@ const INSTRUCTIONS: &str = r"
   surface's current data. A `meolli error` line describes a refused part or message.
   Read any event block for details, then correct the relevant part and resend.
 - Pager previews show at most 280 characters of a body. Fetch the full message with
-  `msg_list` or `pager ls`; act on each message ID once.
+  `msg_list`; act on each message ID once.
 - Read FileUpload values through the modal action's context or set sendDataModel.
   Attachment URLs expire. Fetch an attachment promptly or ask the person to upload
   it again when the URL has expired.
