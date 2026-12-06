@@ -33,12 +33,22 @@ The initial run and targeted repeat remain separate local records. Discord
 returned the original message ID for all six task 10 edits and through both
 edits and retirement in all six task 8 runs.
 
-The owner rubric is pending. Each row in the local scoring sheet identifies
-the attempt, Discord message and saved render and action evidence. Task 8 and
-task 10 overwrite earlier revisions on Discord. The offline evidence retains
-their earlier renders for scoring. The counts in the table correspond to
-separate checks for stateless validation, the task-specific checklist and
-confirmed Discord delivery.
+The owner directed the agents to carry the evaluation through completion.
+Mifo applied the four rubric criteria to the Claude cohort and Take applied
+them to the Codex cohort. Both used the confirmed deliveries and saved
+render and action evidence, including intermediate revisions. The scores
+are reviewer judgments delegated by the owner.
+
+| Model | Scored | Median | Zero points for interaction |
+| --- | ---: | ---: | ---: |
+| `claude-opus-5-5` | 30 | 8/8 | 0 |
+| `gpt-6.2-sol` | 30 | 8/8 | 0 |
+
+Examples of deductions include a confirmation control that can send empty
+select values before the person chooses them, and job steps whose typographic
+hierarchy gives little emphasis to the current step. Every task kept a
+successful interaction or update path. Both model cohorts meet the stage 3
+numerical targets.
 
 ## Reproduce the run
 
@@ -64,6 +74,6 @@ python3 docs/checks/compose.py publish --run "$RUN_DIR" --meolli target/debug/me
 python3 docs/checks/compose.py rubric --run "$RUN_DIR" --config "$DISCORD_CONFIG"
 ```
 
-The rubric CSV starts with blank score columns. The owner scores each posted
+The rubric CSV starts with blank score columns. The owner or their delegated reviewer scores each posted
 attempt on fit, Discord component choice, density and interaction wiring,
 each on a scale from 0 to 2. Keep the run directory and scored copy private.
