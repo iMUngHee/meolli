@@ -40,3 +40,12 @@ pager:
     internal/deliver/display.go: [pager/relay-peer.md]
     docs/reference.md: [pager/relay-peer.md, pager/requests.md]
     CHANGELOG.md: [pager/relay-peer.md]
+
+discord-openapi:
+  repository: https://github.com/discord/discord-api-spec
+  commit: 654230017d4f5ee3e6a59a769ffc40cf61001e3f
+  date: 2026-11-24
+  license: MIT
+  policy: Review and pin the default branch when a tested route changes.
+  watch:
+    specs/openapi.json: [discord/connection.md]

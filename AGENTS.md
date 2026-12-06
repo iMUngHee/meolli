@@ -17,7 +17,9 @@ Read before changing anything:
 | `crates/agent` | `meolli-agent`, the agent tooling (stage 3); `tests/conformance/` runs the selected agent conformance cases |
 | `crates/conformance` | `meolli-conformance`, the conformance case loading both harnesses share (dev dependency only) |
 | `crates/meolli` | the `meolli` binary, CLI integration and live-test fixtures |
-| `crates/discord` | the Discord REST client and its loopback tests |
+| `crates/discord` | the Discord REST client, Gateway and its loopback tests |
+| `crates/store` | durable Discord checkpoints, records and surface state in SQLite |
+| `crates/discord-fake` | the Discord test server (dev dependency only) |
 | `docs/` | scope documents; `docs/checks/` holds the scripts that keep them consistent |
 | `scripts/check.sh`, `scripts/check-config.sh` | the gate and its registered checks |
 | `scripts/sources.py` | fetches and verifies the pinned upstream sources |
@@ -42,7 +44,7 @@ Run once per machine, then once per clone where noted.
 | pinned sources | the commits in `docs/sources.yaml` | `python3 scripts/sources.py fetch` (network, about 1 GB in `~/.cache/meolli/sources`) |
 | pre-push hook, per clone | — | `git config core.hooksPath .githooks` |
 
-The fast tier runs the conformance harness against the pinned A2UI checkout, so the source cache must exist (`python3 scripts/sources.py fetch a2ui`). To run the harness alone: `MEOLLI_A2UI=$(python3 scripts/sources.py path a2ui) cargo nextest run -p meolli-a2ui --test conformance`.
+The fast tier runs the conformance harness against the pinned A2UI checkout, so the source cache must exist (`python3 scripts/sources.py fetch a2ui discord-openapi`). To run the harness alone: `MEOLLI_A2UI=$(python3 scripts/sources.py path a2ui) cargo nextest run -p meolli-a2ui --test conformance`.
 
 Network: the fast tier needs none once `cargo fetch --locked` and the source fetch have run. The full tier needs it the first time (the source cache, uv's packages, cargo-deny's advisory database) and afterwards only to refresh the advisory database.
 
