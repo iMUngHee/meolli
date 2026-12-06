@@ -2,7 +2,7 @@
 
 What meolli implements of the Discord Gateway and REST API to receive people's messages and interactions and to post, edit and retire surface messages. Facts are cited against the pinned Discord documentation source (see [the source baseline](../README.md#source-baseline)).
 
-**How to read citations:** `events/gateway.mdx:101-118` means lines 101-118 of `developers/events/gateway.mdx` in https://github.com/discord/discord-api-docs at commit `0a2391b`. The same page is published at https://docs.discord.com/developers/events/gateway (same path, without `.mdx`). Line numbers refer to the pinned commit, not to the live site.
+**How to read citations:** `events/gateway.mdx:101-118` means lines 101-118 of `developers/events/gateway.mdx` in https://github.com/discord/discord-api-docs at commit `bb64849`. The same page is published at https://docs.discord.com/developers/events/gateway (same path, without `.mdx`). Line numbers refer to the pinned commit, not to the live site.
 
 ## Summary
 

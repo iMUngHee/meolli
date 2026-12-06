@@ -1,6 +1,6 @@
 # Discord catalog scope
 
-How meolli defines the Discord components reference as one A2UI v1.0 catalog, field by field, against the pinned Discord documentation source (see [the source baseline](../README.md#source-baseline)). Line numbers refer to `developers/components/reference.mdx` in https://github.com/discord/discord-api-docs at commit `0a2391b` (published at https://docs.discord.com/developers/components/reference) unless another file is named; other Discord paths are relative to that repository's `developers/` directory.
+How meolli defines the Discord components reference as one A2UI v1.0 catalog, field by field, against the pinned Discord documentation source (see [the source baseline](../README.md#source-baseline)). Line numbers refer to `developers/components/reference.mdx` in https://github.com/discord/discord-api-docs at commit `bb64849` (published at https://docs.discord.com/developers/components/reference) unless another file is named; other Discord paths are relative to that repository's `developers/` directory.
 
 ## Summary
 

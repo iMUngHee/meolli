@@ -63,10 +63,10 @@ Every decision is made against the pinned sources below. The machine-readable co
 | Source | Location | Pinned at | License |
 |---|---|---|---|
 | A2UI official repository | https://github.com/a2ui-project/a2ui | commit `53a931343970b374ee4a213ef036282afd5f27b4` (2026-12-04) | Apache-2.0 |
-| Discord API documentation source | https://github.com/discord/discord-api-docs | commit `0a2391b708a3fc52440c0410ef9b884aa1d9baf8` (2026-12-02) | CC BY-SA 4.0 |
+| Discord API documentation source | https://github.com/discord/discord-api-docs | commit `bb6484953b729f0ce67e80caa5509e9ec25796ae` (2026-12-04) | CC BY-SA 4.0 |
 | pager (the owner's inter-session messaging tool) | https://github.com/iMUngHee/pager | commit `3babf92dc0bada9248584b51eee0d125ff6ea156` (2026-11-17) | MIT |
 
-Read on 2026-12-05.
+Read on 2026-12-05; the Discord documentation pin moved on 2026-12-06 (review record).
 
 Parts of A2UI in use:
 
@@ -151,6 +151,8 @@ Every cross-check in the scope documents was re-run against the pinned sources w
 Amended 2026-12-06, at stage 1a: rule R27 also skips `core/data_model.yaml` cases that watch a path (`"watch":`), because they assert values delivered to an observer (F-CORE-40 excluded). The result is 435 run and 1628 skipped, 302 of the run cases in the core corpus. The upstream row above compared shallow checkouts against their own HEAD; against the remote default branch, A2UI is 15 commits and the Discord docs 1 commit past the pins (ARCHITECTURE.md, Open decisions).
 
 Amended 2026-12-06, at stage 1c: a new rule R35 skips three `core/actions.yaml` cases written in v0.9 forms (the `{path: ...}` binding and the action shorthand without `event`), which the reference harness runs against its v0.9 catalog; the later rules move up by one. The result is 432 run and 1631 skipped, 299 of the run cases in the core corpus and 10 of them `dispatch_action`. The `node_resolution` replays translate the suite's v0.9.1 fixtures to their v1.0 form and run 30 of its 32 scenarios. In core.md, the coercion of resolved values to booleans for `DynamicBoolean` moves from F-CORE-27 to F-CORE-45, and F-CORE-08, F-CORE-38, F-CORE-41 and F-CORE-44 record the catalog forms, the write depth limit and the slot rules the resolver needs.
+
+Amended 2026-12-06, at the stage 2 start: the Discord documentation pin moved from `0a2391b` to `bb64849`. The one commit between them fixes a link in `developers/events/webhook-events.mdx`, which no decision cites; the catalog cross-check still reports 20 of 20 types and 208 of 208 fields, and the A2UI pin stays because no SDK release tag points past it.
 
 Cross-document points checked by reading: run-case counts per stage in [roadmap.md](roadmap.md) (303 core and 133 agent) add up to the 436 run cases; the `File` decision is the same in the catalog, renderer, agent and out-of-scope sections; catalog derivation is skipped in conformance and not implemented in the core; the reaction permission appears in both the connection and relay documents.
 

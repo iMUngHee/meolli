@@ -14,8 +14,8 @@ a2ui:
     catalogs/basic/v1/: [a2ui/conformance.md]
 discord:
   repository: https://github.com/discord/discord-api-docs
-  commit: 0a2391b708a3fc52440c0410ef9b884aa1d9baf8
-  date: 2026-12-02
+  commit: bb6484953b729f0ce67e80caa5509e9ec25796ae
+  date: 2026-12-04
   license: CC BY-SA 4.0
   policy: Bump to the newest commit after reading the change-log entries since the pinned date.
   watch:
