@@ -1,0 +1,1138 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:meolli:catalog:discord:v1",
+  "catalogId": "urn:meolli:catalog:discord:v1",
+  "protocolVersion": "1.0",
+  "title": "meolli Discord catalog",
+  "instructions": "One surface is one Discord message. The root component is a Message.",
+  "$defs": {
+    "anyComponent": {
+      "oneOf": [
+        {
+          "$ref": "#/components/Message"
+        },
+        {
+          "$ref": "#/components/Container"
+        },
+        {
+          "$ref": "#/components/TextDisplay"
+        },
+        {
+          "$ref": "#/components/ActionRow"
+        },
+        {
+          "$ref": "#/components/Button"
+        },
+        {
+          "$ref": "#/components/Modal"
+        },
+        {
+          "$ref": "#/components/Label"
+        },
+        {
+          "$ref": "#/components/TextInput"
+        },
+        {
+          "$ref": "#/components/Section"
+        },
+        {
+          "$ref": "#/components/Thumbnail"
+        },
+        {
+          "$ref": "#/components/MediaGallery"
+        },
+        {
+          "$ref": "#/components/File"
+        },
+        {
+          "$ref": "#/components/Separator"
+        },
+        {
+          "$ref": "#/components/StringSelect"
+        },
+        {
+          "$ref": "#/components/UserSelect"
+        },
+        {
+          "$ref": "#/components/RoleSelect"
+        },
+        {
+          "$ref": "#/components/MentionableSelect"
+        },
+        {
+          "$ref": "#/components/ChannelSelect"
+        },
+        {
+          "$ref": "#/components/FileUpload"
+        },
+        {
+          "$ref": "#/components/RadioGroup"
+        },
+        {
+          "$ref": "#/components/CheckboxGroup"
+        },
+        {
+          "$ref": "#/components/Checkbox"
+        }
+      ]
+    },
+    "anyFunction": false
+  },
+  "components": {
+    "Message": {
+      "type": "object",
+      "description": "The root of a surface: one Discord message. Its children are the message's top-level components.",
+      "allowedParents": [
+        "Surface"
+      ],
+      "allowedChildren": [
+        "ActionRow",
+        "Section",
+        "TextDisplay",
+        "MediaGallery",
+        "File",
+        "Separator",
+        "Container"
+      ],
+      "properties": {
+        "component": {
+          "const": "Message"
+        },
+        "children": {
+          "$ref": "common_types.json#/$defs/ChildList",
+          "description": "The message's top-level components, in order."
+        }
+      },
+      "required": [
+        "component",
+        "children"
+      ]
+    },
+    "Container": {
+      "type": "object",
+      "description": "A box with an optional accent color around other components.",
+      "allowedParents": [
+        "Message"
+      ],
+      "allowedChildren": [
+        "ActionRow",
+        "TextDisplay",
+        "Section",
+        "MediaGallery",
+        "Separator",
+        "File"
+      ],
+      "properties": {
+        "component": {
+          "const": "Container"
+        },
+        "children": {
+          "$ref": "common_types.json#/$defs/ChildList",
+          "description": "Components inside the box, in order."
+        },
+        "accentColor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16777215,
+          "description": "Color of the left border as an RGB integer."
+        },
+        "spoiler": {
+          "type": "boolean",
+          "description": "Blur the container until clicked."
+        }
+      },
+      "required": [
+        "component",
+        "children"
+      ]
+    },
+    "TextDisplay": {
+      "type": "object",
+      "description": "Markdown text. All text displays in a message or modal share a 4000-character total.",
+      "allowedParents": [
+        "Message",
+        "Container",
+        "Section",
+        "Modal"
+      ],
+      "properties": {
+        "component": {
+          "const": "TextDisplay"
+        },
+        "content": {
+          "$ref": "common_types.json#/$defs/DynamicString",
+          "description": "Discord markdown."
+        }
+      },
+      "required": [
+        "component",
+        "content"
+      ]
+    },
+    "ActionRow": {
+      "type": "object",
+      "description": "A row of up to 5 buttons (or modal triggers), or exactly one select.",
+      "allowedParents": [
+        "Message",
+        "Container"
+      ],
+      "allowedChildren": [
+        "Button",
+        "Modal",
+        "StringSelect",
+        "UserSelect",
+        "RoleSelect",
+        "MentionableSelect",
+        "ChannelSelect"
+      ],
+      "properties": {
+        "component": {
+          "const": "ActionRow"
+        },
+        "children": {
+          "$ref": "common_types.json#/$defs/ChildList",
+          "description": "The buttons, modals or the one select in the row."
+        }
+      },
+      "required": [
+        "component",
+        "children"
+      ]
+    },
+    "Button": {
+      "type": "object",
+      "description": "A clickable button. A non-link button needs an action unless it is a modal's trigger; a link button has a url and no action.",
+      "allowedParents": [
+        "ActionRow",
+        "Section",
+        "Modal"
+      ],
+      "properties": {
+        "component": {
+          "const": "Button"
+        },
+        "label": {
+          "$ref": "common_types.json#/$defs/DynamicString",
+          "description": "Button text, at most 80 characters."
+        },
+        "style": {
+          "enum": [
+            "primary",
+            "secondary",
+            "success",
+            "danger",
+            "link"
+          ],
+          "default": "secondary",
+          "description": "Visual style; link opens url."
+        },
+        "url": {
+          "$ref": "common_types.json#/$defs/DynamicString",
+          "description": "https: URL for a link button, at most 512 characters."
+        },
+        "disabled": {
+          "$ref": "common_types.json#/$defs/DynamicBoolean",
+          "description": "Show the button disabled."
+        },
+        "emoji": {
+          "type": "object",
+          "description": "An emoji: a custom emoji by id, or a Unicode emoji by name.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "animated": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "action": {
+          "allOf": [
+            {
+              "$ref": "common_types.json#/$defs/Action"
+            },
+            {
+              "required": [
+                "event"
+              ]
+            }
+          ],
+          "description": "Sent to the agent when the button is clicked."
+        }
+      },
+      "required": [
+        "component"
+      ]
+    },
+    "Modal": {
+      "type": "object",
+      "description": "A popup form opened by its trigger button; sent to the agent with the submitted values on submit.",
+      "allowedParents": [
+        "ActionRow",
+        "Section"
+      ],
+      "allowedChildren": [
+        "Button",
+        "Label",
+        "TextDisplay"
+      ],
+      "properties": {
+        "component": {
+          "const": "Modal"
+        },
+        "title": {
+          "$ref": "common_types.json#/$defs/DynamicString",
+          "description": "Popup title, at most 45 characters."
+        },
+        "trigger": {
+          "$ref": "common_types.json#/$defs/Child",
+          "description": "The button that opens the modal; it must not have an action."
+        },
+        "content": {
+          "$ref": "common_types.json#/$defs/ChildList",
+          "description": "1-5 Labels or TextDisplays shown in the popup."
+        },
+        "action": {
+          "allOf": [
+            {
+              "$ref": "common_types.json#/$defs/Action"
+            },
+            {
+              "required": [
+                "event"
+              ]
+            }
+          ],
+          "description": "Sent to the agent after the submitted values are written, so its context can read them."
+        }
+      },
+      "required": [
+        "component",
+        "title",
+        "trigger",
+        "content",
+        "action"
+      ]
+    },
+    "Label": {
+      "type": "object",
+      "description": "A labelled field in a modal holding exactly one input.",
+      "allowedParents": [
+        "Modal"
+      ],
+      "allowedChildren": [
+        "TextInput",
+        "StringSelect",
+        "UserSelect",
+        "RoleSelect",
+        "MentionableSelect",
+        "ChannelSelect",
+        "FileUpload",
+        "RadioGroup",
+        "CheckboxGroup",
+        "Checkbox"
+      ],
+      "properties": {
+        "component": {
+          "const": "Label"
+        },
+        "label": {
+          "$ref": "common_types.json#/$defs/DynamicString",
+          "description": "Field label, at most 45 characters."
+        },
+        "description": {
+          "$ref": "common_types.json#/$defs/DynamicString",
+          "description": "Help text under the label, at most 100 characters."
+        },
+        "child": {
+          "$ref": "common_types.json#/$defs/Child",
+          "description": "The one input in the field."
+        }
+      },
+      "required": [
+        "component",
+        "label",
+        "child"
+      ]
+    },
+    "TextInput": {
+      "type": "object",
+      "description": "A text field in a modal. Its value binding is prefilled and written on submit.",
+      "allowedParents": [
+        "Label"
+      ],
+      "properties": {
+        "component": {
+          "const": "TextInput"
+        },
+        "style": {
+          "enum": [
+            "short",
+            "paragraph"
+          ],
+          "default": "short",
+          "description": "One line or several."
+        },
+        "minLength": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4000,
+          "description": "Shortest accepted input."
+        },
+        "maxLength": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4000,
+          "description": "Longest accepted input."
+        },
+        "required": {
+          "type": "boolean",
+          "description": "Input is required."
+        },
+        "placeholder": {
+          "$ref": "common_types.json#/$defs/DynamicString",
+          "description": "Text shown while empty, at most 100 characters."
+        },
+        "value": {
+          "$ref": "common_types.json#/$defs/DataBinding",
+          "description": "Data binding to a string: the prefill and where the submitted text is written."
+        }
+      },
+      "required": [
+        "component",
+        "value"
+      ]
+    },
+    "Section": {
+      "type": "object",
+      "description": "1-3 text displays with one accessory beside them: a button, a thumbnail or a modal's trigger.",
+      "allowedParents": [
+        "Message",
+        "Container"
+      ],
+      "allowedChildren": [
+        "TextDisplay",
+        "Button",
+        "Thumbnail",
+        "Modal"
+      ],
+      "properties": {
+        "component": {
+          "const": "Section"
+        },
+        "children": {
+          "$ref": "common_types.json#/$defs/ChildList",
+          "description": "1-3 TextDisplays."
+        },
+        "accessory": {
+          "$ref": "common_types.json#/$defs/Child",
+          "description": "One Button, Thumbnail or Modal shown beside the text."
+        }
+      },
+      "required": [
+        "component",
+        "children",
+        "accessory"
+      ]
+    },
+    "Thumbnail": {
+      "type": "object",
+      "description": "A small image beside a section's text.",
+      "allowedParents": [
+        "Section"
+      ],
+      "properties": {
+        "component": {
+          "const": "Thumbnail"
+        },
+        "url": {
+          "$ref": "common_types.json#/$defs/DynamicString",
+          "description": "https: URL of the image."
+        },
+        "description": {
+          "$ref": "common_types.json#/$defs/DynamicString",
+          "description": "Alt text, at most 1024 characters; without it @accessibility.label is used."
+        },
+        "spoiler": {
+          "type": "boolean",
+          "description": "Blur the image until clicked."
+        }
+      },
+      "required": [
+        "component",
+        "url"
+      ]
+    },
+    "MediaGallery": {
+      "type": "object",
+      "description": "A grid of 1-10 images or videos.",
+      "allowedParents": [
+        "Message",
+        "Container"
+      ],
+      "properties": {
+        "component": {
+          "const": "MediaGallery"
+        },
+        "items": {
+          "description": "1-10 items, written out or bound to a data array.",
+          "oneOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "type": "string",
+                    "description": "https: URL of the image or video."
+                  },
+                  "description": {
+                    "type": "string",
+                    "description": "Alt text, at most 1024 characters; without it the gallery's @accessibility.label is used."
+                  },
+                  "spoiler": {
+                    "type": "boolean",
+                    "description": "Blur the item until clicked."
+                  }
+                },
+                "required": [
+                  "url"
+                ],
+                "additionalProperties": false
+              }
+            },
+            {
+              "$ref": "common_types.json#/$defs/DataBinding"
+            }
+          ]
+        }
+      },
+      "required": [
+        "component",
+        "items"
+      ]
+    },
+    "File": {
+      "type": "object",
+      "description": "An attached file. Not supported yet: a surface with a File is rejected.",
+      "allowedParents": [
+        "Message",
+        "Container"
+      ],
+      "properties": {
+        "component": {
+          "const": "File"
+        },
+        "url": {
+          "$ref": "common_types.json#/$defs/DynamicString",
+          "description": "The file to attach."
+        },
+        "spoiler": {
+          "type": "boolean",
+          "description": "Blur the file until clicked."
+        }
+      },
+      "required": [
+        "component",
+        "url"
+      ]
+    },
+    "Separator": {
+      "type": "object",
+      "description": "Vertical space between components, with or without a line.",
+      "allowedParents": [
+        "Message",
+        "Container"
+      ],
+      "properties": {
+        "component": {
+          "const": "Separator"
+        },
+        "divider": {
+          "type": "boolean",
+          "default": true,
+          "description": "Draw a line."
+        },
+        "spacing": {
+          "enum": [
+            "small",
+            "large"
+          ],
+          "description": "Amount of space."
+        }
+      },
+      "required": [
+        "component"
+      ]
+    },
+    "StringSelect": {
+      "type": "object",
+      "description": "A dropdown of your own options; the selected values are written to the value binding.",
+      "allowedParents": [
+        "ActionRow",
+        "Label"
+      ],
+      "properties": {
+        "component": {
+          "const": "StringSelect"
+        },
+        "options": {
+          "description": "1-25 options, written out or bound to a data array.",
+          "oneOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string",
+                    "description": "Text shown for the option, at most 100 characters."
+                  },
+                  "value": {
+                    "type": "string",
+                    "description": "Value written to the bound selection, at most 100 characters."
+                  },
+                  "description": {
+                    "type": "string",
+                    "description": "Extra text under the label, at most 100 characters."
+                  },
+                  "emoji": {
+                    "type": "object",
+                    "description": "An emoji: a custom emoji by id, or a Unicode emoji by name.",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "animated": {
+                        "type": "boolean"
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "label",
+                  "value"
+                ],
+                "additionalProperties": false
+              }
+            },
+            {
+              "$ref": "common_types.json#/$defs/DataBinding"
+            }
+          ]
+        },
+        "placeholder": {
+          "$ref": "common_types.json#/$defs/DynamicString",
+          "description": "Text shown while nothing is selected, at most 150 characters."
+        },
+        "minValues": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 25,
+          "description": "Fewest choices; 0 only when required is false."
+        },
+        "maxValues": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 25,
+          "description": "Most choices."
+        },
+        "required": {
+          "type": "boolean",
+          "description": "Inside a Label in a modal: a choice is required. Ignored in messages."
+        },
+        "disabled": {
+          "$ref": "common_types.json#/$defs/DynamicBoolean",
+          "description": "Messages only: show the select disabled. Not allowed in a modal."
+        },
+        "value": {
+          "$ref": "common_types.json#/$defs/DataBinding",
+          "description": "Data binding to a string array of selected option values."
+        },
+        "action": {
+          "allOf": [
+            {
+              "$ref": "common_types.json#/$defs/Action"
+            },
+            {
+              "required": [
+                "event"
+              ]
+            }
+          ],
+          "description": "Sent to the agent after a new selection is written (messages only)."
+        }
+      },
+      "required": [
+        "component",
+        "options",
+        "value"
+      ]
+    },
+    "UserSelect": {
+      "type": "object",
+      "description": "A dropdown of the server's users; the selected ids are written to the value binding.",
+      "allowedParents": [
+        "ActionRow",
+        "Label"
+      ],
+      "properties": {
+        "component": {
+          "const": "UserSelect"
+        },
+        "placeholder": {
+          "$ref": "common_types.json#/$defs/DynamicString",
+          "description": "Text shown while nothing is selected, at most 150 characters."
+        },
+        "minValues": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 25,
+          "description": "Fewest choices; 0 only when required is false."
+        },
+        "maxValues": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 25,
+          "description": "Most choices."
+        },
+        "required": {
+          "type": "boolean",
+          "description": "Inside a Label in a modal: a choice is required. Ignored in messages."
+        },
+        "disabled": {
+          "$ref": "common_types.json#/$defs/DynamicBoolean",
+          "description": "Messages only: show the select disabled. Not allowed in a modal."
+        },
+        "value": {
+          "$ref": "common_types.json#/$defs/DataBinding",
+          "description": "Data binding to a string array of selected users ids (snowflakes)."
+        },
+        "action": {
+          "allOf": [
+            {
+              "$ref": "common_types.json#/$defs/Action"
+            },
+            {
+              "required": [
+                "event"
+              ]
+            }
+          ],
+          "description": "Sent to the agent after a new selection is written (messages only)."
+        }
+      },
+      "required": [
+        "component",
+        "value"
+      ]
+    },
+    "RoleSelect": {
+      "type": "object",
+      "description": "A dropdown of the server's roles; the selected ids are written to the value binding.",
+      "allowedParents": [
+        "ActionRow",
+        "Label"
+      ],
+      "properties": {
+        "component": {
+          "const": "RoleSelect"
+        },
+        "placeholder": {
+          "$ref": "common_types.json#/$defs/DynamicString",
+          "description": "Text shown while nothing is selected, at most 150 characters."
+        },
+        "minValues": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 25,
+          "description": "Fewest choices; 0 only when required is false."
+        },
+        "maxValues": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 25,
+          "description": "Most choices."
+        },
+        "required": {
+          "type": "boolean",
+          "description": "Inside a Label in a modal: a choice is required. Ignored in messages."
+        },
+        "disabled": {
+          "$ref": "common_types.json#/$defs/DynamicBoolean",
+          "description": "Messages only: show the select disabled. Not allowed in a modal."
+        },
+        "value": {
+          "$ref": "common_types.json#/$defs/DataBinding",
+          "description": "Data binding to a string array of selected roles ids (snowflakes)."
+        },
+        "action": {
+          "allOf": [
+            {
+              "$ref": "common_types.json#/$defs/Action"
+            },
+            {
+              "required": [
+                "event"
+              ]
+            }
+          ],
+          "description": "Sent to the agent after a new selection is written (messages only)."
+        }
+      },
+      "required": [
+        "component",
+        "value"
+      ]
+    },
+    "MentionableSelect": {
+      "type": "object",
+      "description": "A dropdown of the server's users and roles; the selected ids are written to the value binding.",
+      "allowedParents": [
+        "ActionRow",
+        "Label"
+      ],
+      "properties": {
+        "component": {
+          "const": "MentionableSelect"
+        },
+        "placeholder": {
+          "$ref": "common_types.json#/$defs/DynamicString",
+          "description": "Text shown while nothing is selected, at most 150 characters."
+        },
+        "minValues": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 25,
+          "description": "Fewest choices; 0 only when required is false."
+        },
+        "maxValues": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 25,
+          "description": "Most choices."
+        },
+        "required": {
+          "type": "boolean",
+          "description": "Inside a Label in a modal: a choice is required. Ignored in messages."
+        },
+        "disabled": {
+          "$ref": "common_types.json#/$defs/DynamicBoolean",
+          "description": "Messages only: show the select disabled. Not allowed in a modal."
+        },
+        "value": {
+          "$ref": "common_types.json#/$defs/DataBinding",
+          "description": "Data binding to an array of {id, type} objects with type user or role."
+        },
+        "action": {
+          "allOf": [
+            {
+              "$ref": "common_types.json#/$defs/Action"
+            },
+            {
+              "required": [
+                "event"
+              ]
+            }
+          ],
+          "description": "Sent to the agent after a new selection is written (messages only)."
+        }
+      },
+      "required": [
+        "component",
+        "value"
+      ]
+    },
+    "ChannelSelect": {
+      "type": "object",
+      "description": "A dropdown of the server's channels; the selected ids are written to the value binding.",
+      "allowedParents": [
+        "ActionRow",
+        "Label"
+      ],
+      "properties": {
+        "component": {
+          "const": "ChannelSelect"
+        },
+        "channelTypes": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "enum": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16
+            ]
+          },
+          "description": "Channel types to offer (Discord channel type ids)."
+        },
+        "placeholder": {
+          "$ref": "common_types.json#/$defs/DynamicString",
+          "description": "Text shown while nothing is selected, at most 150 characters."
+        },
+        "minValues": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 25,
+          "description": "Fewest choices; 0 only when required is false."
+        },
+        "maxValues": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 25,
+          "description": "Most choices."
+        },
+        "required": {
+          "type": "boolean",
+          "description": "Inside a Label in a modal: a choice is required. Ignored in messages."
+        },
+        "disabled": {
+          "$ref": "common_types.json#/$defs/DynamicBoolean",
+          "description": "Messages only: show the select disabled. Not allowed in a modal."
+        },
+        "value": {
+          "$ref": "common_types.json#/$defs/DataBinding",
+          "description": "Data binding to a string array of selected channel ids (snowflakes)."
+        },
+        "action": {
+          "allOf": [
+            {
+              "$ref": "common_types.json#/$defs/Action"
+            },
+            {
+              "required": [
+                "event"
+              ]
+            }
+          ],
+          "description": "Sent to the agent after a new selection is written (messages only)."
+        }
+      },
+      "required": [
+        "component",
+        "value"
+      ]
+    },
+    "FileUpload": {
+      "type": "object",
+      "description": "A file picker in a modal; uploaded file details are written to the value binding.",
+      "allowedParents": [
+        "Label"
+      ],
+      "properties": {
+        "component": {
+          "const": "FileUpload"
+        },
+        "minValues": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10,
+          "description": "Fewest files; 0 only when required is false."
+        },
+        "maxValues": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10,
+          "description": "Most files."
+        },
+        "required": {
+          "type": "boolean",
+          "description": "Files are required."
+        },
+        "fileTypes": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "enum": [
+                  "image",
+                  "video",
+                  "audio"
+                ]
+              },
+              {
+                "type": "string",
+                "pattern": "^\\.[^./\\\\\\u0000- \\u007f-\\u00a0\\u1680\\u180e\\u2000-\\u200b\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]+(\\.[^./\\\\\\u0000- \\u007f-\\u00a0\\u1680\\u180e\\u2000-\\u200b\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]+)*(?!\\n)$"
+              }
+            ]
+          },
+          "description": "Up to 10 filters: image, video, audio or dot-prefixed extensions such as .pdf."
+        },
+        "value": {
+          "$ref": "common_types.json#/$defs/DataBinding",
+          "description": "Data binding to an array of {id, filename, url, contentType, size}; its path must reach the agent through the modal's action context or sendDataModel."
+        }
+      },
+      "required": [
+        "component",
+        "value"
+      ]
+    },
+    "RadioGroup": {
+      "type": "object",
+      "description": "2-10 choices in a modal of which one may be picked.",
+      "allowedParents": [
+        "Label"
+      ],
+      "properties": {
+        "component": {
+          "const": "RadioGroup"
+        },
+        "options": {
+          "description": "2-10 options, written out or bound to a data array.",
+          "oneOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "string",
+                    "description": "Value written to the bound value, at most 100 characters."
+                  },
+                  "label": {
+                    "type": "string",
+                    "description": "Text shown for the option, at most 100 characters."
+                  },
+                  "description": {
+                    "type": "string",
+                    "description": "Extra text under the label, at most 100 characters."
+                  }
+                },
+                "required": [
+                  "value",
+                  "label"
+                ],
+                "additionalProperties": false
+              }
+            },
+            {
+              "$ref": "common_types.json#/$defs/DataBinding"
+            }
+          ]
+        },
+        "required": {
+          "type": "boolean",
+          "description": "A choice is required."
+        },
+        "value": {
+          "$ref": "common_types.json#/$defs/DataBinding",
+          "description": "Data binding to the selected value (a string) or null."
+        }
+      },
+      "required": [
+        "component",
+        "options",
+        "value"
+      ]
+    },
+    "CheckboxGroup": {
+      "type": "object",
+      "description": "1-10 choices in a modal of which several may be picked.",
+      "allowedParents": [
+        "Label"
+      ],
+      "properties": {
+        "component": {
+          "const": "CheckboxGroup"
+        },
+        "options": {
+          "description": "1-10 options, written out or bound to a data array.",
+          "oneOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "string",
+                    "description": "Value written to the bound value, at most 100 characters."
+                  },
+                  "label": {
+                    "type": "string",
+                    "description": "Text shown for the option, at most 100 characters."
+                  },
+                  "description": {
+                    "type": "string",
+                    "description": "Extra text under the label, at most 100 characters."
+                  }
+                },
+                "required": [
+                  "value",
+                  "label"
+                ],
+                "additionalProperties": false
+              }
+            },
+            {
+              "$ref": "common_types.json#/$defs/DataBinding"
+            }
+          ]
+        },
+        "minValues": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10,
+          "description": "Fewest choices; 0 only when required is false."
+        },
+        "maxValues": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10,
+          "description": "Most choices."
+        },
+        "required": {
+          "type": "boolean",
+          "description": "A choice is required."
+        },
+        "value": {
+          "$ref": "common_types.json#/$defs/DataBinding",
+          "description": "Data binding to a string array of selected values."
+        }
+      },
+      "required": [
+        "component",
+        "options",
+        "value"
+      ]
+    },
+    "Checkbox": {
+      "type": "object",
+      "description": "One checkbox in a modal.",
+      "allowedParents": [
+        "Label"
+      ],
+      "properties": {
+        "component": {
+          "const": "Checkbox"
+        },
+        "value": {
+          "$ref": "common_types.json#/$defs/DataBinding",
+          "description": "Data binding to a boolean."
+        }
+      },
+      "required": [
+        "component",
+        "value"
+      ]
+    }
+  }
+}

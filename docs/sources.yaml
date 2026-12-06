@@ -23,9 +23,9 @@ discord:
     developers/interactions/receiving-and-responding.mdx: [discord/connection.md, discord/catalog.md]
     developers/events/: [discord/connection.md]
     developers/resources/message.mdx: [discord/connection.md, pager/relay-peer.md]
-    developers/resources/channel.mdx: [discord/connection.md]
+    developers/resources/channel.mdx: [discord/connection.md, discord/catalog.md]
     developers/topics/: [discord/connection.md]
-    developers/reference.mdx: [discord/connection.md]
+    developers/reference.mdx: [discord/connection.md, discord/catalog.md]
 pager:
   repository: https://github.com/iMUngHee/pager
   commit: 3babf92dc0bada9248584b51eee0d125ff6ea156

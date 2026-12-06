@@ -45,7 +45,7 @@ scope_catalog() {
 	a2ui=$(source_path a2ui) || return 1
 	discord=$(source_path discord) || return 1
 	uv run --no-project --quiet --with 'jsonschema==4.26.0' --with 'referencing==0.37.0' \
-		python -I "$PWD/docs/checks/catalog.py" "$a2ui" "$discord" "$PWD/docs/discord/catalog.md"
+		python -I "$PWD/docs/checks/catalog.py" "$a2ui" "$discord" "$PWD/docs/discord/catalog.md" "$PWD/crates/discord-render/catalog/discord.json"
 }
 
 # The conformance harness reads the pinned A2UI checkout named by MEOLLI_A2UI.

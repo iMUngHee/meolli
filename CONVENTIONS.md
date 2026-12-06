@@ -18,7 +18,7 @@ Existing code is evidence, not precedent: where code and a rule disagree, the co
 
 - Crates depend on each other only in the directions [gosanja.toml](gosanja.toml) allows, both in their manifests and in their source; a new crate is declared there in the change that adds it. Source: ARCHITECTURE.md, "Layers and dependencies". [check: crate dependencies, crate structure]
 - A crate compiles only its own files: no `#[path]` attribute and no `include!()`; `include_str!` and `include_bytes!` for data are fine. A spliced file would cross a crate boundary that neither dependency check sees. [check: banned:path-attribute, banned:include-macro]
-- `meolli-a2ui` does no I/O: no files, sockets, processes or environment reads. It takes bytes or values from its caller and returns values (M-IMPL-IO). [check: rust lints]
+- `meolli-a2ui` and `meolli-discord-render` do no I/O: no files, sockets, processes or environment reads. They take bytes or values from their caller and return values (M-IMPL-IO). [check: rust lints]
 - Each piece of persisted state and each external system has one owning crate (ARCHITECTURE.md, "Components" and "Boundaries"), and other crates go through its API instead of reaching the database, Discord or pager directly. [unchecked: until those crates exist the crate graph cannot show a bypass; review checks new code against the Boundaries table]
 
 ## Semantics

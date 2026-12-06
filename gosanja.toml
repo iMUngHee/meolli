@@ -20,6 +20,12 @@ paths = ["crates/a2ui/"]
 package = { manager = "cargo", name = "meolli-a2ui" }
 description = "A2UI v1.0 core: messages, surfaces, data models and resolution, with no I/O."
 
+[[module]]
+name = "meolli-discord-render"
+paths = ["crates/discord-render/"]
+package = { manager = "cargo", name = "meolli-discord-render" }
+description = "The Discord catalog and renderer: catalog document, resolved surfaces to Discord messages, the Discord check before commit; no I/O."
+
 [[rule]]
 name = "crate-layering"
 kind = "allowed-dependencies"
@@ -29,4 +35,5 @@ reference-site = "first"
 test-site-pattern = '(^|/)tests/|/tests\.rs$'
 allowed = [
   { from = "meolli", to = "meolli-a2ui" },
+  { from = "meolli-discord-render", to = "meolli-a2ui" },
 ]

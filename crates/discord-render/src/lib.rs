@@ -1,0 +1,40 @@
+//! meolli's Discord catalog and renderer.
+//!
+//! Holds the Discord catalog document that agents compose surfaces from, and the settings
+//! the renderer runs the A2UI core with. It does no I/O and knows nothing about how
+//! messages reach Discord; the scope is in `docs/discord/catalog.md` and
+//! `docs/discord/renderer.md`.
+
+use meolli_a2ui::{Catalog, CatalogOptions, ValidationConfig};
+
+/// The catalog ID of meolli's Discord catalog.
+pub const CATALOG_ID: &str = "urn:meolli:catalog:discord:v1";
+
+/// The catalog document, `catalog/discord.json`.
+const DOCUMENT: &str = include_str!("../catalog/discord.json");
+
+/// meolli's Discord catalog, loaded with the core's catalog loader.
+///
+/// # Panics
+///
+/// Never in a build whose tests pass: the document is embedded, and the crate's tests load
+/// it the same way.
+#[must_use]
+pub fn catalog() -> Catalog {
+    let document = serde_json::from_str(DOCUMENT).expect("the embedded catalog is valid JSON");
+    Catalog::from_json(&document, &CatalogOptions::default())
+        .expect("the embedded catalog loads with the core's loader")
+}
+
+/// The validation settings the renderer runs the core with.
+///
+/// A surface may wait for its root and keep unreferenced components, but a reference to
+/// a missing component and an unknown type or function are mistakes the agent must fix
+/// (`docs/discord/renderer.md`, "Validation settings").
+pub const VALIDATION: ValidationConfig = ValidationConfig {
+    allow_orphan_components: true,
+    allow_dangling_references: false,
+    allow_missing_root: true,
+    allow_unknown_elements: false,
+    max_depth: None,
+};

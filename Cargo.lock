@@ -449,6 +449,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "meolli-discord-render"
+version = "0.1.0"
+dependencies = [
+ "meolli-a2ui",
+ "serde_json",
+]
+
+[[package]]
 name = "micromap"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

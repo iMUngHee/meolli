@@ -154,6 +154,8 @@ Amended 2026-12-06, at stage 1c: a new rule R35 skips three `core/actions.yaml` 
 
 Amended 2026-12-06, at the stage 2 start: the Discord documentation pin moved from `0a2391b` to `bb64849`. The one commit between them fixes a link in `developers/events/webhook-events.mdx`, which no decision cites; the catalog cross-check still reports 20 of 20 types and 208 of 208 fields, and the A2UI pin stays because no SDK release tag points past it.
 
+Amended 2026-12-06, at stage 2a: the full Discord catalog document exists (`crates/discord-render/catalog/discord.json`) and the catalog cross-check now compares it with this scope. In `discord/catalog.md`, the valid example's component IDs became UAX #31 identifiers (`rejectModal`, `reasonLabel`, `reasonInput`; the core rejects hyphens in IDs), the excerpt narrows `action` to the `event` form (F-RND-07), two examples were added (`every-component`, `file-not-supported`), and the limits list names the 10 file type filters. In `discord/renderer.md`, F-RND-15 says where a gallery item's fallback alt text comes from.
+
 Cross-document points checked by reading: run-case counts per stage in [roadmap.md](roadmap.md) (303 core and 133 agent) add up to the 436 run cases; the `File` decision is the same in the catalog, renderer, agent and out-of-scope sections; catalog derivation is skipped in conformance and not implemented in the core; the reaction permission appears in both the connection and relay documents.
 
 ### Fresh-session verification (2026-12-05)
