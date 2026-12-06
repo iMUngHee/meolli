@@ -1,15 +1,20 @@
 //! meolli's Discord catalog and renderer.
 //!
 //! Holds the Discord catalog document that agents compose surfaces from, the settings the
-//! renderer runs the A2UI core with, and the rendering of a resolved surface as a Discord
-//! message and its modals. It does no I/O and knows nothing about how messages reach
+//! renderer runs the A2UI core with, the Discord check the core runs before commit, and
+//! the rendering of a resolved surface as a Discord message and its modals. It does no I/O and knows nothing about how messages reach
 //! Discord; the scope is in `docs/discord/catalog.md` and `docs/discord/renderer.md`.
 
+mod check;
 mod component;
 mod render;
+mod rules;
 
 use meolli_a2ui::{Catalog, CatalogOptions, ValidationConfig};
 
+pub use check::{
+    DiscordCheck, MAX_ACTION_BYTES, MAX_COMPONENTS, MAX_DATA_MODEL_BYTES, check_action, processor,
+};
 pub use render::{
     Control, RenderContext, Rendered, RenderedModal, SendMarker, render_message, render_modal,
     retire,

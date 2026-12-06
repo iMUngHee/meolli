@@ -1,0 +1,330 @@
+//! The Discord check the core runs before it commits a surface change: meolli's budgets,
+//! the slot rules and limits of `docs/discord/catalog.md` and the content policy of
+//! `docs/discord/renderer.md`, reported as `VALIDATION_FAILED` with a path into the
+//! refused message.
+
+use std::collections::BTreeMap;
+
+use meolli_a2ui::{
+    A2uiError, Cause, ErrorKind, MessageProcessor, Node, PreCommit, Prop, Refusal, SurfaceView,
+    Tree,
+};
+use serde_json::Value;
+
+use crate::render::{RenderContext, SendMarker, emit_message, emit_modal, find, is_resolved};
+use crate::rules::{Finding, check_tree, text_length};
+use crate::{MAX_NODES, VALIDATION, catalog};
+
+/// The most component definitions a surface may hold, orphans included.
+pub const MAX_COMPONENTS: usize = 200;
+/// The largest encoded data model a surface may hold.
+pub const MAX_DATA_MODEL_BYTES: usize = 32 * 1024;
+/// The largest serialized action body: the action message plus its data-model block.
+pub const MAX_ACTION_BYTES: usize = 60 * 1024;
+/// The most components Discord shows in one message.
+const MAX_EMITTED: usize = 40;
+/// The most Text Display characters in one message or one modal.
+const MAX_TEXT: usize = 4000;
+
+/// The renderer's pre-commit check. A refusal carries every finding in tree order.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DiscordCheck;
+
+/// A processor with the Discord catalog, the renderer's validation settings and the
+/// Discord check.
+///
+/// # Panics
+///
+/// Never: the processor starts empty, so its one catalog cannot clash with another.
+#[must_use]
+pub fn processor() -> MessageProcessor<DiscordCheck> {
+    MessageProcessor::new(vec![catalog()], Some(VALIDATION))
+        .expect("one catalog in an empty processor")
+        .with_pre_commit(DiscordCheck)
+}
+
+/// Refuses an action whose serialized message plus data-model block is over
+/// [`MAX_ACTION_BYTES`].
+///
+/// An oversized action could then never pass pager's body limit after the person was
+/// told it worked (`docs/discord/renderer.md`, "Size budgets").
+///
+/// # Errors
+///
+/// A [`ErrorKind::Validation`] error naming the limit.
+pub fn check_action(action: &Value, data_model: Option<&Value>) -> Result<(), A2uiError> {
+    let size = encoded_len(action) + data_model.map_or(0, encoded_len);
+    if size > MAX_ACTION_BYTES {
+        return Err(refused(format!(
+            "The action and its data model take {size} bytes, over the {MAX_ACTION_BYTES}-byte limit"
+        )));
+    }
+    Ok(())
+}
+
+impl PreCommit for DiscordCheck {
+    fn check(&self, candidate: &SurfaceView<'_>) -> Result<(), Refusal> {
+        let cause = candidate.cause();
+        let surface = candidate.surface();
+        if surface.components().len() > MAX_COMPONENTS {
+            return Err(refused(format!(
+                "A surface holds at most {MAX_COMPONENTS} components, orphans included"
+            ))
+            .with_path("/components")
+            .into());
+        }
+        let data = encoded_len(surface.data_model().root());
+        if data > MAX_DATA_MODEL_BYTES {
+            let path = if matches!(cause, Some(Cause::CreateSurface { .. })) {
+                "/dataModel"
+            } else {
+                "/value"
+            };
+            return Err(refused(format!(
+                "The data model takes {data} bytes, over the {MAX_DATA_MODEL_BYTES}-byte limit"
+            ))
+            .with_path(path)
+            .into());
+        }
+        let tree = candidate
+            .resolve(MAX_NODES)
+            .map_err(|e| e.with_path(cause_path(cause)))?;
+        let Some(root) = tree.root.as_ref().filter(|r| is_resolved(r, "Message")) else {
+            return Ok(());
+        };
+        let locator = Locator::new(cause, root);
+        let mut findings = check_tree(root, surface.send_data_model());
+        findings.extend(emitted_limits(&tree, root, &locator));
+        let mut errors = findings
+            .into_iter()
+            .map(|f| refused(f.message).with_path(locator.path(&f.node_path, &f.pointer)));
+        match errors.next() {
+            None => Ok(()),
+            Some(first) => Err(errors.fold(Refusal::from(first), Refusal::with)),
+        }
+    }
+}
+
+fn refused(message: String) -> A2uiError {
+    A2uiError::new(ErrorKind::Validation, message)
+}
+
+fn encoded_len(value: &Value) -> usize {
+    value.to_string().len()
+}
+
+/// The path of a refusal that no component names: the message's components, or the data
+/// change that caused it.
+fn cause_path(cause: Option<Cause<'_>>) -> &'static str {
+    match cause {
+        Some(Cause::UpdateDataModel | Cause::Write) => "/value",
+        _ => "/components",
+    }
+}
+
+/// The 40-component limit of the message and the Text Display totals of the message and
+/// of each modal, counted on what the renderer emits.
+fn emitted_limits(tree: &Tree, root: &Node, locator: &Locator<'_>) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    let context = RenderContext {
+        marker: SendMarker::new(1).expect("1 is a valid marker"),
+        revision: 0,
+    };
+    let Some((message, origins)) = emit_message(tree, &context) else {
+        return findings;
+    };
+    let emitted = preorder(&message.body);
+    if emitted.len() > MAX_EMITTED {
+        let crossing = &origins[MAX_EMITTED];
+        let node_path = if locator.names(crossing) {
+            crossing.clone()
+        } else {
+            origins[..MAX_EMITTED]
+                .iter()
+                .rev()
+                .find(|o| locator.names(o))
+                .cloned()
+                .unwrap_or_default()
+        };
+        findings.push(Finding::new(
+            node_path,
+            "",
+            format!("A message shows at most {MAX_EMITTED} components"),
+        ));
+    }
+    findings.extend(text_total(&emitted, &origins, locator, "message"));
+    let mut modals = Vec::new();
+    modal_paths(root, &mut modals);
+    for path in modals {
+        if let Some((modal, origins)) = emit_modal(tree, &path, "check") {
+            findings.extend(text_total(
+                &preorder(&modal.body),
+                &origins,
+                locator,
+                "modal",
+            ));
+        }
+    }
+    findings
+}
+
+/// A finding when the Text Display content of `emitted` passes [`MAX_TEXT`] characters,
+/// at the text display that crossed it, or failing that at the last one before it the
+/// message names.
+fn text_total(
+    emitted: &[&Value],
+    origins: &[String],
+    locator: &Locator<'_>,
+    container: &str,
+) -> Option<Finding> {
+    let mut total = 0;
+    let mut texts = Vec::new();
+    for (component, origin) in emitted.iter().zip(origins) {
+        let Some(content) = component.get("content").and_then(Value::as_str) else {
+            continue;
+        };
+        texts.push(origin);
+        total += text_length(content);
+        if total <= MAX_TEXT {
+            continue;
+        }
+        let node_path = if locator.names(origin) {
+            origin.clone()
+        } else {
+            texts
+                .iter()
+                .rev()
+                .find(|o| locator.in_message(o))
+                .map_or_else(String::new, |o| (*o).clone())
+        };
+        return Some(Finding::new(
+            node_path,
+            "/content",
+            format!("Text displays in a {container} hold at most {MAX_TEXT} characters in total"),
+        ));
+    }
+    None
+}
+
+/// The components of a body in emission order.
+fn preorder(body: &Value) -> Vec<&Value> {
+    fn walk<'a>(component: &'a Value, out: &mut Vec<&'a Value>) {
+        out.push(component);
+        if let Some(children) = component.get("components").and_then(Value::as_array) {
+            for c in children {
+                walk(c, out);
+            }
+        }
+        for key in ["accessory", "component"] {
+            if let Some(child) = component.get(key) {
+                walk(child, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(components) = body.get("components").and_then(Value::as_array) {
+        for c in components {
+            walk(c, &mut out);
+        }
+    }
+    out
+}
+
+fn modal_paths(node: &Node, out: &mut Vec<String>) {
+    if is_resolved(node, "Modal") {
+        out.push(node.path.clone());
+    }
+    for prop in node.props.values() {
+        match prop {
+            Prop::Child(child) => modal_paths(child, out),
+            Prop::Children(children) => children.iter().for_each(|c| modal_paths(c, out)),
+            _ => {}
+        }
+    }
+}
+
+/// Points findings into the refused message (`docs/discord/catalog.md`, "Error
+/// reporting").
+struct Locator<'a> {
+    cause: Option<Cause<'a>>,
+    root: &'a Node,
+    batch: BTreeMap<&'a str, usize>,
+}
+
+impl<'a> Locator<'a> {
+    fn new(cause: Option<Cause<'a>>, root: &'a Node) -> Self {
+        let components = match cause {
+            Some(Cause::CreateSurface { components } | Cause::UpdateComponents { components }) => {
+                components
+            }
+            _ => &[],
+        };
+        let batch = components
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| c.get("id").and_then(Value::as_str).map(|id| (id, i)))
+            .collect();
+        Self { cause, root, batch }
+    }
+
+    /// The path of a finding at `pointer` inside the component of the node at
+    /// `node_path`.
+    fn path(&self, node_path: &str, pointer: &str) -> String {
+        if matches!(self.cause, Some(Cause::UpdateDataModel | Cause::Write)) {
+            return "/value".to_owned();
+        }
+        self.named(node_path, pointer)
+            .unwrap_or_else(|| "/components".to_owned())
+    }
+
+    /// Whether the message names the node at `node_path`, itself or through an ancestor.
+    fn names(&self, node_path: &str) -> bool {
+        self.named(node_path, "").is_some()
+    }
+
+    /// Whether the node at `node_path` is a component of the message.
+    fn in_message(&self, node_path: &str) -> bool {
+        self.node(node_path)
+            .is_some_and(|n| self.batch.contains_key(n.component_id.as_str()))
+    }
+
+    fn node(&self, node_path: &str) -> Option<&'a Node> {
+        find(self.root, node_path)
+    }
+
+    /// `/components/<i><pointer>` for a component of the message; for one outside it, its
+    /// nearest ancestor in the message at the property the node is reached through.
+    fn named(&self, node_path: &str, pointer: &str) -> Option<String> {
+        let node = self.node(node_path)?;
+        if let Some(i) = self.batch.get(node.component_id.as_str()) {
+            return Some(format!("/components/{i}{pointer}"));
+        }
+        let mut best = None;
+        let mut current = self.root;
+        while current.path != node_path {
+            if let Some(i) = self.batch.get(current.component_id.as_str()) {
+                best = Some((*i, current.path.len()));
+            }
+            current = child_towards(current, node_path)?;
+        }
+        best.map(|(i, at)| {
+            let slot = node_path[at..].split('/').nth(1).unwrap_or_default();
+            format!("/components/{i}/{slot}")
+        })
+    }
+}
+
+/// The child of `node` on the way to the node at `path`.
+fn child_towards<'n>(node: &'n Node, path: &str) -> Option<&'n Node> {
+    let below = |child: &&Node| {
+        path == child.path
+            || path
+                .strip_prefix(child.path.as_str())
+                .is_some_and(|rest| rest.starts_with('/'))
+    };
+    node.props.values().find_map(|prop| match prop {
+        Prop::Child(child) => Some(child.as_ref()).filter(below),
+        Prop::Children(children) => children.iter().find(below),
+        _ => None,
+    })
+}

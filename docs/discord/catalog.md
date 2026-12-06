@@ -76,6 +76,7 @@ Slot rules:
 - Minimums: `minValues: 0` on a select, `FileUpload` or `CheckboxGroup` requires `required: false` (reference.mdx:308, 2118, 2329), and `minValues` may not exceed `maxValues`. For entity selects, a non-empty bound selection must have between `minValues` and `maxValues` entries, because Discord's range applies to the `default_values` array (reference.mdx:613); an empty selection sends no `default_values`.
 - Forwarding uploads: a `FileUpload`'s bound path must be read by its `Modal.action` context or the surface must set `sendDataModel`; otherwise the uploaded files could never reach the agent.
 - Bound values: a value bound to an input must have the type in [Input values and actions](#input-values-and-actions) (or be absent, meaning nothing selected); a default that names an option not in `options`, or a mistyped value, is a `VALIDATION_FAILED` at the property's binding.
+- Dynamic values: every dynamic value the renderer reads must resolve to its type. A `DynamicString` that resolves to something other than a string is refused; `TextDisplay.content`, `Thumbnail.url`, `Label.label`, `Modal.title` and a link button's `url` must resolve to a string; a bound `options` or `items` array must hold objects of the catalog's item shape, with the same fields and types as the literal form. Without this rule the renderer would leave a field out and Discord would refuse the message.
 
 Count and length limits (line numbers in the field table below):
 
@@ -94,7 +95,7 @@ Both validation layers report through the A2UI `error` message (F-CORE-26 in [co
 | Component under a type it does not allow as parent | core | `UNALLOWED_PARENT` | the child entry, e.g. `/components/5` |
 | Container holds a type it does not allow as child | core | `UNALLOWED_CHILD` | the slot entry, e.g. `/components/2/children/0` |
 | Duplicate surface, missing root, dangling or orphan reference | core | `INTEGRITY_ERROR` or `VALIDATION_FAILED` per [core.md](../a2ui/core.md) | as the core defines |
-| Slot rule, count or length limit | Discord check | `VALIDATION_FAILED` | the component or property that introduces the excess; for a limit reached through data, the `updateDataModel` value that caused it |
+| Slot rule, count or length limit | Discord check | `VALIDATION_FAILED` | the component or property that introduces the excess, never below a data binding (a bound `items` entry is reported at `items`); a component the message does not hold is named through its nearest ancestor in the message, at the property it is reached through, else `/components`; a message-wide limit at the component that first passes it; for a limit reached through data, the `updateDataModel` value that caused it (`/value`, also for a person's input) |
 
 When a placement breaks both the child's `allowedParents` and the parent's `allowedChildren`, the pinned sources do not say which code comes first. meolli checks the child's `allowedParents` first and reports `UNALLOWED_PARENT`. In this catalog every container lists its children and every child lists its parents, so a misplaced component always breaks both rules and is reported as `UNALLOWED_PARENT`; `UNALLOWED_CHILD` is still produced by the core for catalogs without `allowedParents`, as the conformance suites test.
 

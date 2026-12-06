@@ -2,8 +2,8 @@
 //! dispatch, the write depth limit, and graph checks that follow the catalog's slots.
 
 use meolli_a2ui::{
-    A2uiError, Catalog, CatalogOptions, ErrorKind, MessageProcessor, Node, NodeAction, PreCommit,
-    Prop, Refusal, SurfaceView, Timestamp, ValidationConfig, validate_outbound,
+    A2uiError, Catalog, CatalogOptions, Cause, ErrorKind, MessageProcessor, Node, NodeAction,
+    PreCommit, Prop, Refusal, SurfaceView, Timestamp, ValidationConfig, validate_outbound,
 };
 use serde_json::{Value, json};
 
@@ -127,6 +127,49 @@ fn a_refusing_hook_leaves_every_kind_of_change_uncommitted() {
     assert_eq!(
         p.surfaces()["s"].data_model().get("/t").unwrap(),
         Some(&json!("yes"))
+    );
+}
+
+#[test]
+fn the_hook_sees_what_produced_the_candidate() {
+    use std::cell::RefCell;
+
+    let seen = RefCell::new(Vec::new());
+    let rows = json!([{"id": "root", "component": "Text", "text": "a"}]);
+    let mut p = MessageProcessor::new(vec![catalog()], None)
+        .unwrap()
+        .with_pre_commit(|candidate: &SurfaceView<'_>| {
+            let cause = match candidate.cause() {
+                Some(Cause::CreateSurface { components }) => json!({"create": components}),
+                Some(Cause::UpdateComponents { components }) => json!({"update": components}),
+                Some(Cause::UpdateDataModel) => json!("data"),
+                Some(Cause::Write) => json!("write"),
+                None => json!(null),
+            };
+            seen.borrow_mut().push(cause);
+            Ok(())
+        });
+    p.process(&create(&rows, &json!({}))).unwrap();
+    let update = json!([{"id": "root", "component": "Text", "text": "b"}]);
+    p.process(
+        &json!({"version": "1.0", "updateComponents": {"surfaceId": "s", "components": update}}),
+    )
+    .unwrap();
+    p.process(&set("/t", &json!(1))).unwrap();
+    p.write("s", "/t", json!(2)).unwrap();
+    p.process(&json!({"version": "1.0", "createSurface": {"surfaceId": "bare", "catalogId": "c"}}))
+        .unwrap();
+    assert_eq!(p.view("s").unwrap().cause(), None);
+    drop(p);
+    assert_eq!(
+        seen.into_inner(),
+        [
+            json!({"create": rows}),
+            json!({"update": update}),
+            json!("data"),
+            json!("write"),
+            json!({"create": []}),
+        ]
     );
 }
 

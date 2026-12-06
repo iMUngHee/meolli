@@ -31,8 +31,8 @@ pub use identifier::is_identifier;
 pub use message::{MAX_DEPTH, Message, PROTOCOL_VERSION, parse_payload};
 pub use pointer::{Pointer, resolve as resolve_path};
 pub use processor::{
-    AcceptAll, MessageProcessor, Outcome, PreCommit, Refusal, Rejection, StoredComponent, Surface,
-    SurfaceView, check_catalog_version, error_message, select_catalog,
+    AcceptAll, Cause, MessageProcessor, Outcome, PreCommit, Refusal, Rejection, StoredComponent,
+    Surface, SurfaceView, check_catalog_version, error_message, select_catalog,
 };
 pub use queue::{ChangeQueue, Lane};
 pub use resolve::{Binding, InstanceId, Node, NodeAction, NodeState, Prop, Tree};

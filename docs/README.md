@@ -158,6 +158,8 @@ Amended 2026-12-06, at stage 2a: the full Discord catalog document exists (`crat
 
 Amended 2026-12-06, at stage 2b: the renderer exists (`crates/discord-render/src/render.rs`, `component.rs`). In `discord/catalog.md`'s slot rules, `Message.children` needs at least one emitted component (a Components V2 message has no other field to fall back on, and its first component carries the send marker), and the entity-select default count applies only to a non-empty selection, which is Discord's rule for `default_values`; the earlier wording would have refused the `every-component` example.
 
+Amended 2026-12-06, at stage 2c: the Discord check exists (`crates/discord-render/src/check.rs`, `rules.rs`). In `discord/catalog.md`, the slot rules gain "Dynamic values" (every dynamic value the renderer reads must resolve to its type, so a committed surface never renders a message Discord refuses), and the error-reporting row says where a refusal points when the offending component is not in the refused message, sits below a data binding, or is a message-wide limit.
+
 Cross-document points checked by reading: run-case counts per stage in [roadmap.md](roadmap.md) (303 core and 133 agent) add up to the 436 run cases; the `File` decision is the same in the catalog, renderer, agent and out-of-scope sections; catalog derivation is skipped in conformance and not implemented in the core; the reaction permission appears in both the connection and relay documents.
 
 ### Fresh-session verification (2026-12-05)

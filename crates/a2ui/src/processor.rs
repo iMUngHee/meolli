@@ -261,6 +261,27 @@ where
 pub struct SurfaceView<'a> {
     surface: &'a Surface,
     catalogs: &'a BTreeMap<String, Arc<Catalog>>,
+    cause: Option<Cause<'a>>,
+}
+
+/// What produced a candidate surface state, so a pre-commit check can point its errors
+/// into the refused message.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Cause<'a> {
+    /// A `createSurface`, with its components in message order (empty when it has none).
+    CreateSurface {
+        /// The message's components.
+        components: &'a [Value],
+    },
+    /// An `updateComponents`, with its components in message order.
+    UpdateComponents {
+        /// The message's components.
+        components: &'a [Value],
+    },
+    /// An `updateDataModel`.
+    UpdateDataModel,
+    /// A person's input through [`MessageProcessor::write`].
+    Write,
 }
 
 impl SurfaceView<'_> {
@@ -268,6 +289,13 @@ impl SurfaceView<'_> {
     #[must_use]
     pub fn surface(&self) -> &Surface {
         self.surface
+    }
+
+    /// What produced this state when it is a candidate a pre-commit check sees; `None` for
+    /// a committed surface from [`MessageProcessor::view`].
+    #[must_use]
+    pub fn cause(&self) -> Option<Cause<'_>> {
+        self.cause
     }
 
     /// The surface resolved into a tree of at most `max_nodes` nodes (F-CORE-45).
@@ -394,6 +422,7 @@ impl<H: PreCommit> MessageProcessor<H> {
         self.surfaces.get(surface_id).map(|surface| SurfaceView {
             surface,
             catalogs: &self.catalogs,
+            cause: None,
         })
     }
 
@@ -412,7 +441,7 @@ impl<H: PreCommit> MessageProcessor<H> {
             .data_model
             .set(pointer, value)
             .map_err(|e| e.with_surface(surface_id))?;
-        self.check_candidate(&candidate)?;
+        self.check_candidate(&candidate, Cause::Write)?;
         self.surfaces.insert(surface_id.to_owned(), candidate);
         Ok(())
     }
@@ -444,11 +473,12 @@ impl<H: PreCommit> MessageProcessor<H> {
         )
     }
 
-    fn check_candidate(&self, candidate: &Surface) -> Result<(), Refusal> {
+    fn check_candidate(&self, candidate: &Surface, cause: Cause<'_>) -> Result<(), Refusal> {
         self.pre_commit
             .check(&SurfaceView {
                 surface: candidate,
                 catalogs: &self.catalogs,
+                cause: Some(cause),
             })
             .map_err(|refusal| refusal.for_surface(&candidate.id))
     }
@@ -547,12 +577,13 @@ impl<H: PreCommit> MessageProcessor<H> {
                         catalog_id,
                         send_data_model,
                         data_model,
-                        components,
+                        components.as_deref(),
                         metadata,
                         config,
                     )
                     .map_err(|e| e.with_surface(&surface_id))?;
-                self.check_candidate(&surface)?;
+                let components = components.as_deref().unwrap_or_default();
+                self.check_candidate(&surface, Cause::CreateSurface { components })?;
                 self.surfaces.insert(surface_id.clone(), surface);
                 outcome.changed.insert(surface_id);
             }
@@ -563,7 +594,12 @@ impl<H: PreCommit> MessageProcessor<H> {
                 let mut surface = self.existing(&surface_id)?.clone();
                 self.update_components(&mut surface, &components, config)
                     .map_err(|e| e.with_surface(&surface_id))?;
-                self.check_candidate(&surface)?;
+                self.check_candidate(
+                    &surface,
+                    Cause::UpdateComponents {
+                        components: &components,
+                    },
+                )?;
                 self.surfaces.insert(surface_id.clone(), surface);
                 outcome.changed.insert(surface_id);
             }
@@ -575,7 +611,7 @@ impl<H: PreCommit> MessageProcessor<H> {
                 let mut surface = self.existing(&surface_id)?.clone();
                 update_data_model(&mut surface.data_model, path.as_deref(), value)
                     .map_err(|e| e.with_surface(&surface_id))?;
-                self.check_candidate(&surface)?;
+                self.check_candidate(&surface, Cause::UpdateDataModel)?;
                 self.surfaces.insert(surface_id.clone(), surface);
                 outcome.changed.insert(surface_id);
             }
@@ -625,7 +661,7 @@ impl<H: PreCommit> MessageProcessor<H> {
         catalog_id: Option<String>,
         send_data_model: bool,
         data_model: Option<Value>,
-        components: Option<Vec<Value>>,
+        components: Option<&[Value]>,
         metadata: Option<Value>,
         config: Option<ValidationConfig>,
     ) -> Result<Surface, A2uiError> {
@@ -660,7 +696,7 @@ impl<H: PreCommit> MessageProcessor<H> {
             }
         }
         if let Some(components) = components {
-            self.update_components(&mut surface, &components, config)?;
+            self.update_components(&mut surface, components, config)?;
         }
         Ok(surface)
     }

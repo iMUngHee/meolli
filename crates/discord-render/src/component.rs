@@ -30,7 +30,7 @@ impl Emitter {
             return self.trigger(node);
         }
         let discord_type = discord_type(kind)?;
-        let id = self.take_id();
+        let id = self.start(node);
         let mut out = Map::new();
         out.insert("type".into(), discord_type.into());
         out.insert("id".into(), id.into());
@@ -151,7 +151,7 @@ impl Emitter {
         if !is_resolved(trigger, "Button") {
             return None;
         }
-        let id = self.take_id();
+        let id = self.start(trigger);
         let mut out = Map::new();
         out.insert("type".into(), BUTTON.into());
         out.insert("id".into(), id.into());
@@ -347,8 +347,8 @@ fn media(url: &str) -> Value {
     json!({ "url": url })
 }
 
-/// The current value of an input's `value` binding.
-fn bound(node: &Node) -> Option<Value> {
+/// The current value of an input's `value` binding; `None` when absent or `null`.
+pub(crate) fn bound(node: &Node) -> Option<Value> {
     value(node, "value")
 }
 
@@ -367,7 +367,7 @@ fn selection(node: &Node) -> Vec<String> {
 }
 
 /// The resolved value of property `name`, as plain JSON; `None` when absent or `null`.
-fn value(node: &Node, name: &str) -> Option<Value> {
+pub(crate) fn value(node: &Node, name: &str) -> Option<Value> {
     node.props
         .get(name)
         .and_then(plain)
@@ -387,7 +387,7 @@ fn number(node: &Node, name: &str) -> Option<Value> {
 }
 
 /// A resolved property as plain JSON; `None` for children and actions.
-fn plain(prop: &Prop) -> Option<Value> {
+pub(crate) fn plain(prop: &Prop) -> Option<Value> {
     match prop {
         Prop::Value(value) => Some(value.clone()),
         Prop::Binding(binding) => Some(binding.value.clone()),

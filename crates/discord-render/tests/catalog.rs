@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 mod common;
 
-use common::{example, processor, surface_id};
+use common::{SCOPE, example, processor, surface_id};
 
 fn types(node: &Node, out: &mut BTreeSet<String>) {
     out.insert(node.type_name.clone().unwrap_or_default());
@@ -52,6 +52,44 @@ fn accepted_examples_create_their_surfaces() {
             .unwrap_or_else(|r| panic!("{name}: {}", r.error));
         assert!(p.surfaces().contains_key(surface_id(&payload)), "{name}");
     }
+}
+
+/// Every `<!-- expect: name result [path] -->` line in catalog.md runs through the real
+/// core and Discord check: `accepted` creates the surface, an error code refuses it at the
+/// path and creates nothing.
+#[test]
+fn examples_give_their_documented_results_through_the_discord_check() {
+    let mut checked = 0;
+    for line in SCOPE.lines() {
+        let Some(rest) = line
+            .strip_prefix("<!-- expect: ")
+            .and_then(|r| r.strip_suffix(" -->"))
+        else {
+            continue;
+        };
+        let words: Vec<&str> = rest.split_whitespace().collect();
+        let payload = example(words[0]);
+        let mut p = meolli_discord_render::processor();
+        match words[1..] {
+            ["accepted"] => {
+                p.process(&payload)
+                    .unwrap_or_else(|r| panic!("{}: {}", words[0], r.error));
+                assert!(p.surfaces().contains_key(surface_id(&payload)), "{rest}");
+            }
+            [code, path] => {
+                let refused = p.process(&payload).unwrap_err();
+                assert_eq!(refused.error.code(), code, "{rest}: {}", refused.error);
+                assert_eq!(refused.error.path(), Some(path), "{rest}");
+                assert!(p.surfaces().is_empty(), "{rest}");
+            }
+            _ => panic!("unreadable expectation: {rest}"),
+        }
+        checked += 1;
+    }
+    assert!(
+        checked >= 5,
+        "catalog.md holds the five documented examples"
+    );
 }
 
 #[test]

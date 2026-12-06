@@ -94,20 +94,31 @@ pub struct RenderedModal {
 /// `<marker>.<revision>.<id>`, unique across messages and revisions.
 #[must_use]
 pub fn render_message(tree: &Tree, context: &RenderContext) -> Option<Rendered> {
+    emit_message(tree, context).map(|(rendered, _)| rendered)
+}
+
+/// [`render_message`] together with the tree path of the node behind each emitted
+/// component, in emission order (preorder over `components`, then `accessory` or
+/// `component`), so the Discord check can attribute message-wide limits.
+pub(crate) fn emit_message(
+    tree: &Tree,
+    context: &RenderContext,
+) -> Option<(Rendered, Vec<String>)> {
     let root = tree
         .root
         .as_ref()
         .filter(|root| is_resolved(root, "Message"))?;
     let mut emitter = Emitter::new(Place::Message(*context));
     let components = emitter.children(root, "children");
-    Some(Rendered {
+    let rendered = Rendered {
         body: json!({
             "flags": IS_COMPONENTS_V2,
             "allowed_mentions": {"parse": []},
             "components": components,
         }),
         controls: emitter.controls,
-    })
+    };
+    Some((rendered, emitter.origins))
 }
 
 /// The `Modal` at `modal_path` in `tree` as a modal with the given `custom_id`.
@@ -117,6 +128,16 @@ pub fn render_message(tree: &Tree, context: &RenderContext) -> Option<Rendered> 
 /// so input IDs only need to be unique within the modal.
 #[must_use]
 pub fn render_modal(tree: &Tree, modal_path: &str, custom_id: &str) -> Option<RenderedModal> {
+    emit_modal(tree, modal_path, custom_id).map(|(rendered, _)| rendered)
+}
+
+/// [`render_modal`] together with the tree path of the node behind each emitted
+/// component, in emission order.
+pub(crate) fn emit_modal(
+    tree: &Tree,
+    modal_path: &str,
+    custom_id: &str,
+) -> Option<(RenderedModal, Vec<String>)> {
     let modal = tree
         .root
         .as_ref()
@@ -130,10 +151,11 @@ pub fn render_modal(tree: &Tree, modal_path: &str, custom_id: &str) -> Option<Re
         body.insert("title".into(), title.into());
     }
     body.insert("components".into(), components.into());
-    Some(RenderedModal {
+    let rendered = RenderedModal {
         body: Value::Object(body),
         inputs: emitter.controls,
-    })
+    };
+    Some((rendered, emitter.origins))
 }
 
 /// A message body with every button and select disabled except link buttons, which stay
@@ -172,7 +194,7 @@ pub(crate) fn is_resolved(node: &Node, type_name: &str) -> bool {
 }
 
 /// The node at `path` below `node`, searching child properties depth-first.
-fn find<'a>(node: &'a Node, path: &str) -> Option<&'a Node> {
+pub(crate) fn find<'a>(node: &'a Node, path: &str) -> Option<&'a Node> {
     if node.path == path {
         return Some(node);
     }
@@ -204,6 +226,7 @@ pub(crate) struct Emitter {
     next: u32,
     marked: bool,
     controls: Vec<Control>,
+    origins: Vec<String>,
 }
 
 impl Emitter {
@@ -213,11 +236,18 @@ impl Emitter {
             next: 1,
             marked: false,
             controls: Vec::new(),
+            origins: Vec::new(),
         }
     }
 
+    /// The `id` of the component `node` emits next, noting the node behind it.
+    pub(crate) fn start(&mut self, node: &Node) -> u32 {
+        self.origins.push(node.path.clone());
+        self.take_id()
+    }
+
     /// The next component's `id`.
-    pub(crate) fn take_id(&mut self) -> u32 {
+    fn take_id(&mut self) -> u32 {
         let marker = match self.place {
             Place::Message(context) => Some(context.marker.get()),
             Place::Modal => None,

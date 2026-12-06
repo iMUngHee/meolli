@@ -5,7 +5,7 @@ use meolli_a2ui::MessageProcessor;
 use meolli_discord_render::{VALIDATION, catalog};
 use serde_json::Value;
 
-const SCOPE: &str = include_str!("../../../../docs/discord/catalog.md");
+pub const SCOPE: &str = include_str!("../../../../docs/discord/catalog.md");
 
 /// The payload under `<!-- example: name -->` in catalog.md.
 pub fn example(name: &str) -> Value {
