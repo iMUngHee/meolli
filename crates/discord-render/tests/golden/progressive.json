@@ -1,0 +1,83 @@
+[
+  {
+    "message": null,
+    "controls": [],
+    "modals": []
+  },
+  {
+    "message": {
+      "flags": 32768,
+      "allowed_mentions": {
+        "parse": []
+      },
+      "components": [
+        {
+          "type": 10,
+          "id": 7,
+          "content": "Hello"
+        },
+        {
+          "type": 1,
+          "id": 1,
+          "components": [
+            {
+              "type": 2,
+              "id": 2,
+              "style": 2,
+              "label": "Wave",
+              "custom_id": "7.2.2"
+            }
+          ]
+        }
+      ]
+    },
+    "controls": [
+      {
+        "customId": "7.2.2",
+        "path": "/children/1/children/0",
+        "componentId": "wave",
+        "dataPath": "/",
+        "occurrence": 0
+      }
+    ],
+    "modals": []
+  },
+  {
+    "message": {
+      "flags": 32768,
+      "allowed_mentions": {
+        "parse": []
+      },
+      "components": [
+        {
+          "type": 10,
+          "id": 7,
+          "content": "Hello again"
+        },
+        {
+          "type": 1,
+          "id": 1,
+          "components": [
+            {
+              "type": 2,
+              "id": 2,
+              "style": 2,
+              "label": "Wave",
+              "custom_id": "7.3.2"
+            }
+          ]
+        }
+      ]
+    },
+    "controls": [
+      {
+        "customId": "7.3.2",
+        "path": "/children/1/children/0",
+        "componentId": "wave",
+        "dataPath": "/",
+        "occurrence": 0
+      }
+    ],
+    "modals": []
+  }
+]

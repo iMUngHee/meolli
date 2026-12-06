@@ -1,0 +1,559 @@
+[
+  {
+    "message": {
+      "flags": 32768,
+      "allowed_mentions": {
+        "parse": []
+      },
+      "components": [
+        {
+          "type": 1,
+          "id": 7,
+          "components": [
+            {
+              "type": 3,
+              "id": 1,
+              "custom_id": "7.1.1",
+              "max_values": 2,
+              "options": [
+                {
+                  "label": "A",
+                  "value": "a"
+                },
+                {
+                  "label": "B",
+                  "value": "b",
+                  "default": true
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": 1,
+          "id": 2,
+          "components": [
+            {
+              "type": 5,
+              "id": 3,
+              "custom_id": "7.1.3",
+              "default_values": [
+                {
+                  "id": "111",
+                  "type": "user"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": 1,
+          "id": 4,
+          "components": [
+            {
+              "type": 6,
+              "id": 5,
+              "custom_id": "7.1.5"
+            }
+          ]
+        },
+        {
+          "type": 1,
+          "id": 6,
+          "components": [
+            {
+              "type": 7,
+              "id": 8,
+              "custom_id": "7.1.8",
+              "max_values": 2,
+              "default_values": [
+                {
+                  "id": "222",
+                  "type": "role"
+                },
+                {
+                  "id": "333",
+                  "type": "user"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": 1,
+          "id": 9,
+          "components": [
+            {
+              "type": 8,
+              "id": 10,
+              "custom_id": "7.1.10",
+              "default_values": [
+                {
+                  "id": "444",
+                  "type": "channel"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": 1,
+          "id": 11,
+          "components": [
+            {
+              "type": 2,
+              "id": 12,
+              "style": 2,
+              "label": "Details",
+              "custom_id": "7.1.12"
+            }
+          ]
+        }
+      ]
+    },
+    "controls": [
+      {
+        "customId": "7.1.1",
+        "path": "/children/0/children/0",
+        "componentId": "pick",
+        "dataPath": "/",
+        "occurrence": 0
+      },
+      {
+        "customId": "7.1.3",
+        "path": "/children/1/children/0",
+        "componentId": "users",
+        "dataPath": "/",
+        "occurrence": 0
+      },
+      {
+        "customId": "7.1.5",
+        "path": "/children/2/children/0",
+        "componentId": "roles",
+        "dataPath": "/",
+        "occurrence": 0
+      },
+      {
+        "customId": "7.1.8",
+        "path": "/children/3/children/0",
+        "componentId": "mentions",
+        "dataPath": "/",
+        "occurrence": 0
+      },
+      {
+        "customId": "7.1.10",
+        "path": "/children/4/children/0",
+        "componentId": "channels",
+        "dataPath": "/",
+        "occurrence": 0
+      },
+      {
+        "customId": "7.1.12",
+        "path": "/children/5/children/0",
+        "componentId": "form",
+        "dataPath": "/",
+        "occurrence": 0
+      }
+    ],
+    "modals": [
+      {
+        "path": "/children/5/children/0",
+        "body": {
+          "custom_id": "modal:/children/5/children/0",
+          "title": "Details",
+          "components": [
+            {
+              "type": 18,
+              "id": 1,
+              "label": "Text",
+              "component": {
+                "type": 4,
+                "id": 2,
+                "custom_id": "2",
+                "style": 1,
+                "value": "draft"
+              }
+            },
+            {
+              "type": 18,
+              "id": 3,
+              "label": "Kind",
+              "component": {
+                "type": 21,
+                "id": 4,
+                "custom_id": "4",
+                "options": [
+                  {
+                    "value": "patch",
+                    "label": "Patch"
+                  },
+                  {
+                    "value": "minor",
+                    "label": "Minor",
+                    "default": true
+                  }
+                ]
+              }
+            },
+            {
+              "type": 18,
+              "id": 5,
+              "label": "Tags",
+              "component": {
+                "type": 22,
+                "id": 6,
+                "custom_id": "6",
+                "options": [
+                  {
+                    "value": "docs",
+                    "label": "Docs"
+                  },
+                  {
+                    "value": "ops",
+                    "label": "Ops",
+                    "default": true
+                  }
+                ]
+              }
+            },
+            {
+              "type": 18,
+              "id": 7,
+              "label": "Agree",
+              "component": {
+                "type": 23,
+                "id": 8,
+                "custom_id": "8",
+                "default": true
+              }
+            },
+            {
+              "type": 18,
+              "id": 9,
+              "label": "Files",
+              "component": {
+                "type": 19,
+                "id": 10,
+                "custom_id": "10"
+              }
+            }
+          ]
+        },
+        "inputs": [
+          {
+            "customId": "2",
+            "path": "/children/5/children/0/content/0/child",
+            "componentId": "text",
+            "dataPath": "/",
+            "occurrence": 0
+          },
+          {
+            "customId": "4",
+            "path": "/children/5/children/0/content/1/child",
+            "componentId": "kind",
+            "dataPath": "/",
+            "occurrence": 0
+          },
+          {
+            "customId": "6",
+            "path": "/children/5/children/0/content/2/child",
+            "componentId": "tags",
+            "dataPath": "/",
+            "occurrence": 0
+          },
+          {
+            "customId": "8",
+            "path": "/children/5/children/0/content/3/child",
+            "componentId": "agree",
+            "dataPath": "/",
+            "occurrence": 0
+          },
+          {
+            "customId": "10",
+            "path": "/children/5/children/0/content/4/child",
+            "componentId": "files",
+            "dataPath": "/",
+            "occurrence": 0
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "message": {
+      "flags": 32768,
+      "allowed_mentions": {
+        "parse": []
+      },
+      "components": [
+        {
+          "type": 1,
+          "id": 7,
+          "components": [
+            {
+              "type": 3,
+              "id": 1,
+              "custom_id": "7.2.1",
+              "max_values": 2,
+              "options": [
+                {
+                  "label": "A",
+                  "value": "a",
+                  "default": true
+                },
+                {
+                  "label": "B",
+                  "value": "b",
+                  "default": true
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": 1,
+          "id": 2,
+          "components": [
+            {
+              "type": 5,
+              "id": 3,
+              "custom_id": "7.2.3",
+              "default_values": [
+                {
+                  "id": "111",
+                  "type": "user"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": 1,
+          "id": 4,
+          "components": [
+            {
+              "type": 6,
+              "id": 5,
+              "custom_id": "7.2.5",
+              "default_values": [
+                {
+                  "id": "555",
+                  "type": "role"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": 1,
+          "id": 6,
+          "components": [
+            {
+              "type": 7,
+              "id": 8,
+              "custom_id": "7.2.8",
+              "max_values": 2
+            }
+          ]
+        },
+        {
+          "type": 1,
+          "id": 9,
+          "components": [
+            {
+              "type": 8,
+              "id": 10,
+              "custom_id": "7.2.10",
+              "default_values": [
+                {
+                  "id": "444",
+                  "type": "channel"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": 1,
+          "id": 11,
+          "components": [
+            {
+              "type": 2,
+              "id": 12,
+              "style": 2,
+              "label": "Details",
+              "custom_id": "7.2.12"
+            }
+          ]
+        }
+      ]
+    },
+    "controls": [
+      {
+        "customId": "7.2.1",
+        "path": "/children/0/children/0",
+        "componentId": "pick",
+        "dataPath": "/",
+        "occurrence": 0
+      },
+      {
+        "customId": "7.2.3",
+        "path": "/children/1/children/0",
+        "componentId": "users",
+        "dataPath": "/",
+        "occurrence": 0
+      },
+      {
+        "customId": "7.2.5",
+        "path": "/children/2/children/0",
+        "componentId": "roles",
+        "dataPath": "/",
+        "occurrence": 0
+      },
+      {
+        "customId": "7.2.8",
+        "path": "/children/3/children/0",
+        "componentId": "mentions",
+        "dataPath": "/",
+        "occurrence": 0
+      },
+      {
+        "customId": "7.2.10",
+        "path": "/children/4/children/0",
+        "componentId": "channels",
+        "dataPath": "/",
+        "occurrence": 0
+      },
+      {
+        "customId": "7.2.12",
+        "path": "/children/5/children/0",
+        "componentId": "form",
+        "dataPath": "/",
+        "occurrence": 0
+      }
+    ],
+    "modals": [
+      {
+        "path": "/children/5/children/0",
+        "body": {
+          "custom_id": "modal:/children/5/children/0",
+          "title": "Details",
+          "components": [
+            {
+              "type": 18,
+              "id": 1,
+              "label": "Text",
+              "component": {
+                "type": 4,
+                "id": 2,
+                "custom_id": "2",
+                "style": 1,
+                "value": "final"
+              }
+            },
+            {
+              "type": 18,
+              "id": 3,
+              "label": "Kind",
+              "component": {
+                "type": 21,
+                "id": 4,
+                "custom_id": "4",
+                "options": [
+                  {
+                    "value": "patch",
+                    "label": "Patch",
+                    "default": true
+                  },
+                  {
+                    "value": "minor",
+                    "label": "Minor"
+                  }
+                ]
+              }
+            },
+            {
+              "type": 18,
+              "id": 5,
+              "label": "Tags",
+              "component": {
+                "type": 22,
+                "id": 6,
+                "custom_id": "6",
+                "options": [
+                  {
+                    "value": "docs",
+                    "label": "Docs",
+                    "default": true
+                  },
+                  {
+                    "value": "ops",
+                    "label": "Ops",
+                    "default": true
+                  }
+                ]
+              }
+            },
+            {
+              "type": 18,
+              "id": 7,
+              "label": "Agree",
+              "component": {
+                "type": 23,
+                "id": 8,
+                "custom_id": "8"
+              }
+            },
+            {
+              "type": 18,
+              "id": 9,
+              "label": "Files",
+              "component": {
+                "type": 19,
+                "id": 10,
+                "custom_id": "10"
+              }
+            }
+          ]
+        },
+        "inputs": [
+          {
+            "customId": "2",
+            "path": "/children/5/children/0/content/0/child",
+            "componentId": "text",
+            "dataPath": "/",
+            "occurrence": 0
+          },
+          {
+            "customId": "4",
+            "path": "/children/5/children/0/content/1/child",
+            "componentId": "kind",
+            "dataPath": "/",
+            "occurrence": 0
+          },
+          {
+            "customId": "6",
+            "path": "/children/5/children/0/content/2/child",
+            "componentId": "tags",
+            "dataPath": "/",
+            "occurrence": 0
+          },
+          {
+            "customId": "8",
+            "path": "/children/5/children/0/content/3/child",
+            "componentId": "agree",
+            "dataPath": "/",
+            "occurrence": 0
+          },
+          {
+            "customId": "10",
+            "path": "/children/5/children/0/content/4/child",
+            "componentId": "files",
+            "dataPath": "/",
+            "occurrence": 0
+          }
+        ]
+      }
+    ]
+  }
+]

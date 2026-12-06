@@ -1,0 +1,30 @@
+[
+  {
+    "message": {
+      "flags": 32768,
+      "allowed_mentions": {
+        "parse": []
+      },
+      "components": [
+        {
+          "type": 10,
+          "id": 7,
+          "content": "Still here"
+        }
+      ]
+    },
+    "controls": [],
+    "modals": []
+  },
+  {
+    "message": {
+      "flags": 32768,
+      "allowed_mentions": {
+        "parse": []
+      },
+      "components": []
+    },
+    "controls": [],
+    "modals": []
+  }
+]

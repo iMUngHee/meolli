@@ -1,0 +1,160 @@
+[
+  {
+    "message": {
+      "flags": 32768,
+      "allowed_mentions": {
+        "parse": []
+      },
+      "components": [
+        {
+          "type": 17,
+          "id": 7,
+          "components": [
+            {
+              "type": 1,
+              "id": 1,
+              "components": [
+                {
+                  "type": 2,
+                  "id": 2,
+                  "style": 2,
+                  "label": "A",
+                  "custom_id": "7.1.2"
+                }
+              ]
+            },
+            {
+              "type": 1,
+              "id": 3,
+              "components": [
+                {
+                  "type": 2,
+                  "id": 4,
+                  "style": 2,
+                  "label": "B",
+                  "custom_id": "7.1.4"
+                }
+              ]
+            },
+            {
+              "type": 1,
+              "id": 5,
+              "components": [
+                {
+                  "type": 2,
+                  "id": 6,
+                  "style": 2,
+                  "label": "C",
+                  "custom_id": "7.1.6"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "controls": [
+      {
+        "customId": "7.1.2",
+        "path": "/children/0/children/0/children/0",
+        "componentId": "choose",
+        "dataPath": "/items/0",
+        "occurrence": 0
+      },
+      {
+        "customId": "7.1.4",
+        "path": "/children/0/children/1/children/0",
+        "componentId": "choose",
+        "dataPath": "/items/1",
+        "occurrence": 0
+      },
+      {
+        "customId": "7.1.6",
+        "path": "/children/0/children/2/children/0",
+        "componentId": "choose",
+        "dataPath": "/items/2",
+        "occurrence": 0
+      }
+    ],
+    "modals": []
+  },
+  {
+    "message": {
+      "flags": 32768,
+      "allowed_mentions": {
+        "parse": []
+      },
+      "components": [
+        {
+          "type": 17,
+          "id": 7,
+          "components": [
+            {
+              "type": 1,
+              "id": 1,
+              "components": [
+                {
+                  "type": 2,
+                  "id": 2,
+                  "style": 2,
+                  "label": "C",
+                  "custom_id": "7.2.2"
+                }
+              ]
+            },
+            {
+              "type": 1,
+              "id": 3,
+              "components": [
+                {
+                  "type": 2,
+                  "id": 4,
+                  "style": 2,
+                  "label": "A",
+                  "custom_id": "7.2.4"
+                }
+              ]
+            },
+            {
+              "type": 1,
+              "id": 5,
+              "components": [
+                {
+                  "type": 2,
+                  "id": 6,
+                  "style": 2,
+                  "label": "B",
+                  "custom_id": "7.2.6"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "controls": [
+      {
+        "customId": "7.2.2",
+        "path": "/children/0/children/0/children/0",
+        "componentId": "choose",
+        "dataPath": "/items/0",
+        "occurrence": 0
+      },
+      {
+        "customId": "7.2.4",
+        "path": "/children/0/children/1/children/0",
+        "componentId": "choose",
+        "dataPath": "/items/1",
+        "occurrence": 0
+      },
+      {
+        "customId": "7.2.6",
+        "path": "/children/0/children/2/children/0",
+        "componentId": "choose",
+        "dataPath": "/items/2",
+        "occurrence": 0
+      }
+    ],
+    "modals": []
+  }
+]

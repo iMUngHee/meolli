@@ -1,0 +1,358 @@
+[
+  {
+    "message": {
+      "flags": 32768,
+      "allowed_mentions": {
+        "parse": []
+      },
+      "components": [
+        {
+          "type": 17,
+          "id": 7,
+          "components": [
+            {
+              "type": 10,
+              "id": 1,
+              "content": "## Release checklist"
+            },
+            {
+              "type": 9,
+              "id": 2,
+              "components": [
+                {
+                  "type": 10,
+                  "id": 3,
+                  "content": "Build 412 passed all checks."
+                }
+              ],
+              "accessory": {
+                "type": 11,
+                "id": 4,
+                "media": {
+                  "url": "https://example.com/logo.png"
+                },
+                "description": "Project logo"
+              }
+            },
+            {
+              "type": 12,
+              "id": 5,
+              "items": [
+                {
+                  "media": {
+                    "url": "https://example.com/before.png"
+                  },
+                  "description": "Before"
+                },
+                {
+                  "media": {
+                    "url": "https://example.com/after.png"
+                  },
+                  "description": "After",
+                  "spoiler": true
+                }
+              ]
+            },
+            {
+              "type": 14,
+              "id": 6,
+              "spacing": 1
+            },
+            {
+              "type": 1,
+              "id": 8,
+              "components": [
+                {
+                  "type": 2,
+                  "id": 9,
+                  "style": 1,
+                  "label": "Ship",
+                  "custom_id": "7.1.9"
+                },
+                {
+                  "type": 2,
+                  "id": 10,
+                  "style": 2,
+                  "label": "Details",
+                  "custom_id": "7.1.10"
+                },
+                {
+                  "type": 2,
+                  "id": 11,
+                  "style": 2,
+                  "label": "Extras",
+                  "custom_id": "7.1.11"
+                }
+              ]
+            }
+          ],
+          "accent_color": 3447003
+        },
+        {
+          "type": 1,
+          "id": 12,
+          "components": [
+            {
+              "type": 3,
+              "id": 13,
+              "custom_id": "7.1.13",
+              "options": [
+                {
+                  "label": "Staging",
+                  "value": "staging"
+                },
+                {
+                  "label": "Production",
+                  "value": "production"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": 1,
+          "id": 14,
+          "components": [
+            {
+              "type": 5,
+              "id": 15,
+              "custom_id": "7.1.15"
+            }
+          ]
+        },
+        {
+          "type": 1,
+          "id": 16,
+          "components": [
+            {
+              "type": 6,
+              "id": 17,
+              "custom_id": "7.1.17"
+            }
+          ]
+        },
+        {
+          "type": 1,
+          "id": 18,
+          "components": [
+            {
+              "type": 7,
+              "id": 19,
+              "custom_id": "7.1.19"
+            }
+          ]
+        },
+        {
+          "type": 1,
+          "id": 20,
+          "components": [
+            {
+              "type": 8,
+              "id": 21,
+              "custom_id": "7.1.21",
+              "channel_types": [
+                0
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "controls": [
+      {
+        "customId": "7.1.9",
+        "path": "/children/0/children/4/children/0",
+        "componentId": "ship",
+        "dataPath": "/",
+        "occurrence": 0
+      },
+      {
+        "customId": "7.1.10",
+        "path": "/children/0/children/4/children/1",
+        "componentId": "detailsForm",
+        "dataPath": "/",
+        "occurrence": 0
+      },
+      {
+        "customId": "7.1.11",
+        "path": "/children/0/children/4/children/2",
+        "componentId": "extrasForm",
+        "dataPath": "/",
+        "occurrence": 0
+      },
+      {
+        "customId": "7.1.13",
+        "path": "/children/1/children/0",
+        "componentId": "envPick",
+        "dataPath": "/",
+        "occurrence": 0
+      },
+      {
+        "customId": "7.1.15",
+        "path": "/children/2/children/0",
+        "componentId": "userPick",
+        "dataPath": "/",
+        "occurrence": 0
+      },
+      {
+        "customId": "7.1.17",
+        "path": "/children/3/children/0",
+        "componentId": "rolePick",
+        "dataPath": "/",
+        "occurrence": 0
+      },
+      {
+        "customId": "7.1.19",
+        "path": "/children/4/children/0",
+        "componentId": "mentionPick",
+        "dataPath": "/",
+        "occurrence": 0
+      },
+      {
+        "customId": "7.1.21",
+        "path": "/children/5/children/0",
+        "componentId": "channelPick",
+        "dataPath": "/",
+        "occurrence": 0
+      }
+    ],
+    "modals": [
+      {
+        "path": "/children/0/children/4/children/1",
+        "body": {
+          "custom_id": "modal:/children/0/children/4/children/1",
+          "title": "Details",
+          "components": [
+            {
+              "type": 18,
+              "id": 1,
+              "label": "Name",
+              "component": {
+                "type": 4,
+                "id": 2,
+                "custom_id": "2",
+                "style": 1
+              }
+            },
+            {
+              "type": 18,
+              "id": 3,
+              "label": "Kind",
+              "component": {
+                "type": 21,
+                "id": 4,
+                "custom_id": "4",
+                "options": [
+                  {
+                    "value": "patch",
+                    "label": "Patch"
+                  },
+                  {
+                    "value": "minor",
+                    "label": "Minor"
+                  }
+                ]
+              }
+            },
+            {
+              "type": 10,
+              "id": 5,
+              "content": "Both fields are optional."
+            }
+          ]
+        },
+        "inputs": [
+          {
+            "customId": "2",
+            "path": "/children/0/children/4/children/1/content/0/child",
+            "componentId": "nameInput",
+            "dataPath": "/",
+            "occurrence": 0
+          },
+          {
+            "customId": "4",
+            "path": "/children/0/children/4/children/1/content/1/child",
+            "componentId": "kindChoice",
+            "dataPath": "/",
+            "occurrence": 0
+          }
+        ]
+      },
+      {
+        "path": "/children/0/children/4/children/2",
+        "body": {
+          "custom_id": "modal:/children/0/children/4/children/2",
+          "title": "Extras",
+          "components": [
+            {
+              "type": 18,
+              "id": 1,
+              "label": "Tags",
+              "component": {
+                "type": 22,
+                "id": 2,
+                "custom_id": "2",
+                "options": [
+                  {
+                    "value": "docs",
+                    "label": "Docs"
+                  },
+                  {
+                    "value": "ops",
+                    "label": "Ops"
+                  }
+                ]
+              }
+            },
+            {
+              "type": 18,
+              "id": 3,
+              "label": "Notes reviewed",
+              "component": {
+                "type": 23,
+                "id": 4,
+                "custom_id": "4"
+              }
+            },
+            {
+              "type": 18,
+              "id": 5,
+              "label": "Screenshots",
+              "component": {
+                "type": 19,
+                "id": 6,
+                "custom_id": "6",
+                "file_types": [
+                  "image"
+                ]
+              }
+            }
+          ]
+        },
+        "inputs": [
+          {
+            "customId": "2",
+            "path": "/children/0/children/4/children/2/content/0/child",
+            "componentId": "tagChoice",
+            "dataPath": "/",
+            "occurrence": 0
+          },
+          {
+            "customId": "4",
+            "path": "/children/0/children/4/children/2/content/1/child",
+            "componentId": "agreeBox",
+            "dataPath": "/",
+            "occurrence": 0
+          },
+          {
+            "customId": "6",
+            "path": "/children/0/children/4/children/2/content/2/child",
+            "componentId": "fileInput",
+            "dataPath": "/",
+            "occurrence": 0
+          }
+        ]
+      }
+    ]
+  }
+]

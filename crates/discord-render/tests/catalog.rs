@@ -3,31 +3,13 @@
 
 use std::collections::BTreeSet;
 
-use meolli_a2ui::{MessageProcessor, Node, Prop};
+use meolli_a2ui::{Node, Prop};
 use meolli_discord_render::{CATALOG_ID, VALIDATION, catalog};
 use serde_json::{Value, json};
 
-const SCOPE: &str = include_str!("../../../docs/discord/catalog.md");
+mod common;
 
-/// The payload under `<!-- example: name -->` in catalog.md.
-fn example(name: &str) -> Value {
-    let marker = format!("<!-- example: {name} -->");
-    let start = SCOPE
-        .find(&marker)
-        .unwrap_or_else(|| panic!("no example {name}"));
-    let body = &SCOPE[start..];
-    let open = body.find("```json\n").expect("a json block") + "```json\n".len();
-    let close = body[open..].find("\n```").expect("a closed block");
-    serde_json::from_str(&body[open..open + close]).expect("the example is JSON")
-}
-
-fn processor() -> MessageProcessor {
-    MessageProcessor::new(vec![catalog()], Some(VALIDATION)).unwrap()
-}
-
-fn surface_id(payload: &Value) -> &str {
-    payload["createSurface"]["surfaceId"].as_str().unwrap()
-}
+use common::{example, processor, surface_id};
 
 fn types(node: &Node, out: &mut BTreeSet<String>) {
     out.insert(node.type_name.clone().unwrap_or_default());

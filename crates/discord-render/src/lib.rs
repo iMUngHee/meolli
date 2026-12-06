@@ -1,11 +1,19 @@
 //! meolli's Discord catalog and renderer.
 //!
-//! Holds the Discord catalog document that agents compose surfaces from, and the settings
-//! the renderer runs the A2UI core with. It does no I/O and knows nothing about how
-//! messages reach Discord; the scope is in `docs/discord/catalog.md` and
-//! `docs/discord/renderer.md`.
+//! Holds the Discord catalog document that agents compose surfaces from, the settings the
+//! renderer runs the A2UI core with, and the rendering of a resolved surface as a Discord
+//! message and its modals. It does no I/O and knows nothing about how messages reach
+//! Discord; the scope is in `docs/discord/catalog.md` and `docs/discord/renderer.md`.
+
+mod component;
+mod render;
 
 use meolli_a2ui::{Catalog, CatalogOptions, ValidationConfig};
+
+pub use render::{
+    Control, RenderContext, Rendered, RenderedModal, SendMarker, render_message, render_modal,
+    retire,
+};
 
 /// The catalog ID of meolli's Discord catalog.
 pub const CATALOG_ID: &str = "urn:meolli:catalog:discord:v1";
@@ -38,3 +46,7 @@ pub const VALIDATION: ValidationConfig = ValidationConfig {
     allow_unknown_elements: false,
     max_depth: None,
 };
+
+/// The node budget surfaces are resolved with before rendering
+/// (`docs/discord/renderer.md`, "Size budgets").
+pub const MAX_NODES: usize = 400;

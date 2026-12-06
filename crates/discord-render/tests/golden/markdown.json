@@ -1,0 +1,19 @@
+[
+  {
+    "message": {
+      "flags": 32768,
+      "allowed_mentions": {
+        "parse": []
+      },
+      "components": [
+        {
+          "type": 10,
+          "id": 7,
+          "content": "# Title\n**bold** _it_ `code` <@123> <@&456> @everyone <#789>\n> [docs](https://example.com/docs)"
+        }
+      ]
+    },
+    "controls": [],
+    "modals": []
+  }
+]

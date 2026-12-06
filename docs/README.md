@@ -156,6 +156,8 @@ Amended 2026-12-06, at the stage 2 start: the Discord documentation pin moved fr
 
 Amended 2026-12-06, at stage 2a: the full Discord catalog document exists (`crates/discord-render/catalog/discord.json`) and the catalog cross-check now compares it with this scope. In `discord/catalog.md`, the valid example's component IDs became UAX #31 identifiers (`rejectModal`, `reasonLabel`, `reasonInput`; the core rejects hyphens in IDs), the excerpt narrows `action` to the `event` form (F-RND-07), two examples were added (`every-component`, `file-not-supported`), and the limits list names the 10 file type filters. In `discord/renderer.md`, F-RND-15 says where a gallery item's fallback alt text comes from.
 
+Amended 2026-12-06, at stage 2b: the renderer exists (`crates/discord-render/src/render.rs`, `component.rs`). In `discord/catalog.md`'s slot rules, `Message.children` needs at least one emitted component (a Components V2 message has no other field to fall back on, and its first component carries the send marker), and the entity-select default count applies only to a non-empty selection, which is Discord's rule for `default_values`; the earlier wording would have refused the `every-component` example.
+
 Cross-document points checked by reading: run-case counts per stage in [roadmap.md](roadmap.md) (303 core and 133 agent) add up to the 436 run cases; the `File` decision is the same in the catalog, renderer, agent and out-of-scope sections; catalog derivation is skipped in conformance and not implemented in the core; the reaction permission appears in both the connection and relay documents.
 
 ### Fresh-session verification (2026-12-05)
