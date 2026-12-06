@@ -44,6 +44,18 @@ paths = ["crates/discord/"]
 package = { manager = "cargo", name = "meolli-discord" }
 description = "Discord REST transport; the manual test channel uses it before the Gateway exists."
 
+[[module]]
+name = "meolli-store"
+paths = ["crates/store/"]
+package = { manager = "cargo", name = "meolli-store" }
+description = "SQLite transactions for gateway checkpoints, message cursors and pending effects."
+
+[[module]]
+name = "meolli-discord-fake"
+paths = ["crates/discord-fake/"]
+package = { manager = "cargo", name = "meolli-discord-fake" }
+description = "A test-only loopback server with Discord REST and Gateway fixtures."
+
 [[rule]]
 name = "crate-layering"
 kind = "allowed-dependencies"
@@ -55,6 +67,8 @@ allowed = [
   { from = "meolli", to = "meolli-a2ui" },
   { from = "meolli", to = "meolli-agent" },
   { from = "meolli", to = "meolli-discord" },
+  { from = "meolli", to = "meolli-store" },
+  { from = "meolli-discord", to = "meolli-discord-fake", scope = "test" },
   { from = "meolli", to = "meolli-discord-render" },
   { from = "meolli-discord-render", to = "meolli-a2ui" },
   { from = "meolli-agent", to = "meolli-a2ui" },

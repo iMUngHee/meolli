@@ -2,6 +2,7 @@
 
 mod install;
 mod live;
+mod runtime;
 
 use std::error::Error;
 use std::fs::File;
@@ -37,7 +38,7 @@ enum App {
         #[command(subcommand)]
         command: Skill,
     },
-    /// Post or edit a surface in the configured test channel.
+    /// Run and manage the configured Discord connection.
     Discord {
         #[command(subcommand)]
         command: Discord,
@@ -52,6 +53,24 @@ enum Skill {
 
 #[derive(Debug, Subcommand)]
 enum Discord {
+    /// Run Discord events, interactions and durable recovery.
+    Serve {
+        #[arg(long)]
+        seed: Option<PathBuf>,
+        #[arg(long, requires = "seed")]
+        place: Option<meolli_discord::Snowflake>,
+    },
+    /// Start a public thread under a message in the configured private channel.
+    Thread {
+        message_id: meolli_discord::Snowflake,
+        name: String,
+    },
+    /// Delete a message in a served place.
+    Delete {
+        message_id: meolli_discord::Snowflake,
+        #[arg(long)]
+        place: Option<meolli_discord::Snowflake>,
+    },
     /// Post the body to the private test channel.
     Post { file: Option<PathBuf> },
     /// Edit a surface using its preceding bodies in chronological order.
@@ -102,6 +121,25 @@ fn run(app: App) -> Result<(), Box<dyn Error>> {
         } => {
             let installed = install::install()?;
             println!("{}", installed.display());
+        }
+        App::Discord {
+            command: Discord::Serve { seed, place },
+        } => {
+            runtime::serve(seed.as_deref(), place)?;
+        }
+        App::Discord {
+            command: Discord::Thread { message_id, name },
+        } => {
+            let (target, token) = live::configuration()?;
+            let client = meolli_discord::DiscordClient::new(target, &token)?;
+            println!("{}", client.create_thread(message_id, &name)?);
+        }
+        App::Discord {
+            command: Discord::Delete { message_id, place },
+        } => {
+            let (target, token) = live::configuration()?;
+            let client = meolli_discord::DiscordClient::new(target, &token)?;
+            client.delete_message(place.unwrap_or_else(|| client.home_channel()), message_id)?;
         }
         App::Discord {
             command: Discord::Post { file },

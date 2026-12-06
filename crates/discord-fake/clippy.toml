@@ -1,0 +1,3 @@
+# The schema validator and test transport share these indirect versions
+# with the rest of the workspace.
+allowed-duplicate-crates = ["getrandom", "r-efi", "syn"]

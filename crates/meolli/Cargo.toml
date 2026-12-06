@@ -17,8 +17,14 @@ meolli-a2ui = { path = "../a2ui" }
 meolli-agent = { path = "../agent" }
 meolli-discord = { path = "../discord" }
 meolli-discord-render = { path = "../discord-render" }
+meolli-store = { path = "../store" }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3.27.0"
+jiff = { version = "0.2.46", default-features = false, features = ["std"] }
+tokio = { version = "1", features = ["macros", "net", "rt", "signal", "sync", "time"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 rustix = { version = "1.1", features = ["fs"] }

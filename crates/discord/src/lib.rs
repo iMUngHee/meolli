@@ -1,10 +1,16 @@
-//! Minimal Discord REST for posting and editing in a private test channel.
+//! Discord REST and Gateway transport.
+
+mod limits;
+mod rest;
+
+pub mod gateway;
+
+pub use rest::{CallbackOutcome, ChannelKind, GatewayInfo, GatewayLimit, IncomingMessage};
 
 use std::fmt;
 use std::io::Read;
 use std::num::NonZeroU64;
 use std::str::FromStr;
-use std::thread;
 use std::time::Duration;
 
 use reqwest::blocking::{Client, Response};
@@ -20,7 +26,7 @@ const ADMINISTRATOR: u64 = 1 << 3;
 const MAX_REPLY_BYTES: u64 = 512 * 1024;
 
 /// An ID accepted by Discord's REST routes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
 #[serde(try_from = "String")]
 pub struct Snowflake(NonZeroU64);
 
@@ -46,6 +52,24 @@ impl TryFrom<String> for Snowflake {
 impl fmt::Display for Snowflake {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(f)
+    }
+}
+
+impl Snowflake {
+    /// UTC milliseconds embedded in this identifier.
+    #[must_use]
+    pub fn timestamp_ms(self) -> u64 {
+        (self.0.get() >> 22) + 1_420_070_400_000
+    }
+
+    /// A starting cursor for a timestamp inside Discord's Snowflake epoch.
+    #[must_use]
+    pub fn after_time(ms: u64) -> Option<Self> {
+        let ticks = ms.checked_sub(1_420_070_400_000)?;
+        (ticks <= (u64::MAX >> 22))
+            .then_some(ticks << 22)
+            .and_then(NonZeroU64::new)
+            .map(Self)
     }
 }
 
@@ -111,6 +135,7 @@ pub struct Receipt {
 /// A previously posted Discord message confirmed to belong to this bot.
 #[derive(Debug)]
 pub struct EditableMessage {
+    place: Snowflake,
     id: Snowflake,
     marker: u32,
     body: Value,
@@ -130,10 +155,12 @@ impl EditableMessage {
     }
 }
 
-/// A REST client confined to one test channel.
+/// A REST client for one configured private channel, its threads and allowed DMs.
 #[derive(Debug)]
 pub struct DiscordClient {
     http: Client,
+    callbacks: Client,
+    limits: limits::Limits,
     endpoint: String,
     target: Target,
 }
@@ -157,8 +184,24 @@ impl DiscordClient {
         auth.set_sensitive(true);
         let mut headers = HeaderMap::new();
         headers.insert(AUTHORIZATION, auth);
-        let http = Client::builder()
+        let http = Self::http_builder(endpoint)
             .default_headers(headers)
+            .build()
+            .map_err(|_source| Error::Transport)?;
+        let callbacks = Self::http_builder(endpoint)
+            .build()
+            .map_err(|_source| Error::Transport)?;
+        Ok(Self {
+            http,
+            callbacks,
+            limits: limits::Limits::default(),
+            endpoint: endpoint.to_owned(),
+            target,
+        })
+    }
+
+    fn http_builder(endpoint: &str) -> reqwest::blocking::ClientBuilder {
+        Client::builder()
             .user_agent(concat!(
                 "DiscordBot (https://github.com/iMUngHee/meolli, ",
                 env!("CARGO_PKG_VERSION"),
@@ -169,13 +212,6 @@ impl DiscordClient {
             .timeout(Duration::from_secs(15))
             .retry(reqwest::retry::never())
             .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|_source| Error::Transport)?;
-        Ok(Self {
-            http,
-            endpoint: endpoint.to_owned(),
-            target,
-        })
     }
 
     /// Posts a rendered message to the private test channel.
@@ -184,13 +220,25 @@ impl DiscordClient {
     ///
     /// A refused privacy check, invalid payload, Discord refusal, or transport error.
     pub fn post(&self, body: &Value) -> Result<Receipt, Error> {
+        self.post_in(self.target.channel, body, &nonce()?)
+    }
+
+    /// Creates a message in a served place using the stored send nonce.
+    ///
+    /// # Errors
+    /// A privacy refusal, invalid body, Discord rejection or uncertain create.
+    pub fn post_in(&self, place: Snowflake, body: &Value, nonce: &str) -> Result<Receipt, Error> {
         marker(body)?;
+        if nonce.is_empty() || nonce.len() > 25 || !nonce.bytes().all(|c| c.is_ascii_alphanumeric())
+        {
+            return Err(Error::Nonce);
+        }
         let mut fields = body.as_object().ok_or(Error::MissingMarker)?.clone();
         fields.insert("allowed_mentions".into(), mention_settings());
-        fields.insert("nonce".into(), json!(nonce()?));
+        fields.insert("nonce".into(), json!(nonce));
         fields.insert("enforce_nonce".into(), json!(true));
-        let path = format!("/channels/{}/messages", self.target.channel);
-        let result = self.mutate(&Method::POST, &path, &Value::Object(fields))?;
+        let path = format!("/channels/{place}/messages");
+        let result = self.mutate(place, &Method::POST, &path, &Value::Object(fields))?;
         Ok(Receipt { id: result.id })
     }
 
@@ -200,18 +248,30 @@ impl DiscordClient {
     ///
     /// When the message does not belong to this bot, lacks its marker or cannot be read.
     pub fn editable(&self, id: Snowflake) -> Result<EditableMessage, Error> {
+        self.editable_in(self.target.channel, id)
+    }
+
+    /// Reads a bot-owned message in the indicated place.
+    ///
+    /// # Errors
+    /// An inaccessible message, an ownership mismatch or a missing marker.
+    pub fn editable_in(&self, place: Snowflake, id: Snowflake) -> Result<EditableMessage, Error> {
+        if place != self.target.channel {
+            self.verify_place(place)?;
+        }
         let actor: User = self.get("/users/@me")?;
-        let current: ExistingMessage =
-            self.get(&format!("/channels/{}/messages/{id}", self.target.channel))?;
-        if current.id != id
-            || current.channel_id != self.target.channel
-            || current.author.id != actor.id
-        {
+        let current: ExistingMessage = self.get(&format!("/channels/{place}/messages/{id}"))?;
+        if current.id != id || current.channel_id != place || current.author.id != actor.id {
             return Err(Error::NotOwned);
         }
         let body = json!({"flags": 32768, "components": current.components});
         let marker = marker(&body)?;
-        Ok(EditableMessage { id, marker, body })
+        Ok(EditableMessage {
+            place,
+            id,
+            marker,
+            body,
+        })
     }
 
     /// Edits the verified message, preserving its send marker.
@@ -224,8 +284,8 @@ impl DiscordClient {
             return Err(Error::ChangedMarker);
         }
         let body = json!({"flags": 32768, "allowed_mentions": mention_settings(), "components": body["components"]});
-        let path = format!("/channels/{}/messages/{}", self.target.channel, current.id);
-        let result = self.mutate(&Method::PATCH, &path, &body)?;
+        let path = format!("/channels/{}/messages/{}", current.place, current.id);
+        let result = self.mutate(current.place, &Method::PATCH, &path, &body)?;
         if result.id != current.id {
             return Err(Error::InvalidResponse);
         }
@@ -299,18 +359,27 @@ impl DiscordClient {
     }
 
     fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, Error> {
+        self.limits.wait(&Method::GET, path);
         let response = self
             .http
             .get(format!("{}{path}", self.endpoint))
             .send()
             .map_err(|_source| Error::Transport)?;
+        self.limits.observe(&Method::GET, path, response.headers());
         decode_response(response).map_err(|(error, _)| error)
     }
 
-    fn mutate(&self, method: &Method, path: &str, body: &Value) -> Result<MessageRef, Error> {
+    fn mutate(
+        &self,
+        place: Snowflake,
+        method: &Method,
+        path: &str,
+        body: &Value,
+    ) -> Result<MessageRef, Error> {
         let create = *method == Method::POST;
-        for attempt in 0..=1 {
-            self.verify_private()?;
+        for attempt in 0..=3 {
+            self.limits.wait(method, path);
+            self.verify_place(place)?;
             let response = self
                 .http
                 .request(method.clone(), format!("{}{path}", self.endpoint))
@@ -323,10 +392,16 @@ impl DiscordClient {
                         Error::Transport
                     }
                 })?;
+            let global = response
+                .headers()
+                .get("x-ratelimit-global")
+                .is_some_and(|value| value == "true");
+            self.limits.observe(method, path, response.headers());
             let result: MessageRef = match decode_response(response) {
                 Ok(result) => result,
-                Err((_, Some(wait))) if attempt == 0 => {
-                    thread::sleep(wait);
+                Err((_, Some(wait))) if attempt < 3 => {
+                    tracing::debug!(wait_ms = wait.as_millis(), "Discord rate-limited a request");
+                    self.limits.defer(method, path, wait, global);
                     continue;
                 }
                 Err((error, _)) => {
@@ -343,7 +418,7 @@ impl DiscordClient {
                     });
                 }
             };
-            if result.channel_id != self.target.channel {
+            if result.channel_id != place {
                 return Err(if create {
                     Error::UncertainCreate
                 } else {
@@ -407,7 +482,11 @@ fn decode_response<T: DeserializeOwned>(
     ))
 }
 
-fn nonce() -> Result<String, Error> {
+/// Generates a nonce suitable for recording before a Discord create.
+///
+/// # Errors
+/// The system randomness source is unavailable.
+pub fn nonce() -> Result<String, Error> {
     use std::fmt::Write as _;
     let mut bytes = [0; 12];
     getrandom::fill(&mut bytes).map_err(|_source| Error::Nonce)?;
@@ -485,6 +564,7 @@ mod tests {
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
     use std::sync::mpsc::{self, Receiver};
+    use std::thread;
 
     use super::*;
 

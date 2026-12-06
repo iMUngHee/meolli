@@ -45,7 +45,7 @@ pub struct ControlEntry {
 }
 
 /// What the caller stores for an opened modal, under its `custom_id`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ModalEntry {
     pub surface_id: String,
     /// The `Modal` node's path.

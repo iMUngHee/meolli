@@ -141,6 +141,11 @@ fn marker() -> Result<SendMarker, Box<dyn Error>> {
 }
 
 fn configured_client() -> Result<DiscordClient, Box<dyn Error>> {
+    let (target, token) = configuration()?;
+    Ok(DiscordClient::new(target, &token)?)
+}
+
+pub(crate) fn configuration() -> Result<(Target, String), Box<dyn Error>> {
     let config_dir = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
@@ -151,7 +156,7 @@ fn configured_client() -> Result<DiscordClient, Box<dyn Error>> {
     let target: Target = serde_json::from_slice(&fs::read(config)?)
         .map_err(|_source| "invalid Discord test configuration")?;
     let token = read_token(&config_dir.join("token"))?;
-    Ok(DiscordClient::new(target, &token)?)
+    Ok((target, token))
 }
 
 fn read_token(path: &Path) -> Result<String, Box<dyn Error>> {

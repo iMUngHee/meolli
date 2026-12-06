@@ -1,0 +1,158 @@
+use rusqlite::{OptionalExtension, Row, TransactionBehavior, params};
+use serde_json::Value;
+
+use crate::{Error, Store, SurfaceChange, put_surface};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingSend {
+    pub marker: u32,
+    pub origin: String,
+    pub place: String,
+    pub nonce: String,
+    pub created_ms: i64,
+    pub body: Option<String>,
+    pub message: Option<String>,
+    pub uncertain: bool,
+}
+
+impl Store {
+    /// Reads an existing reserved send.
+    ///
+    /// # Errors
+    /// SQLite could not read the reservation.
+    pub fn send(&self, marker: u32) -> Result<Option<PendingSend>, Error> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT marker, origin, place, nonce, created_ms, body, message, uncertain
+             FROM sends WHERE marker = ?1",
+                [marker],
+                read_send,
+            )
+            .optional()?)
+    }
+
+    /// Reserves a non-reused marker and saves the nonce for this origin before rendering.
+    ///
+    /// # Errors
+    /// A SQLite failure or an exhausted marker space.
+    pub fn reserve_send(
+        &mut self,
+        origin: &str,
+        place: &str,
+        nonce: &str,
+        created_ms: i64,
+    ) -> Result<PendingSend, Error> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let existing = transaction
+            .query_row(
+                "SELECT marker, origin, place, nonce, created_ms, body, message, uncertain
+             FROM sends WHERE origin = ?1",
+                [origin],
+                read_send,
+            )
+            .optional()?;
+        let send = if let Some(existing) = existing {
+            existing
+        } else {
+            transaction.query_row(
+                "INSERT INTO sends (origin, place, nonce, created_ms) VALUES (?1, ?2, ?3, ?4)
+                 RETURNING marker, origin, place, nonce, created_ms, body, message, uncertain",
+                params![origin, place, nonce, created_ms],
+                read_send,
+            )?
+        };
+        transaction.commit()?;
+        Ok(send)
+    }
+
+    /// Saves the exact initial body once, before the first create request.
+    ///
+    /// # Errors
+    /// A SQLite or serialization failure.
+    pub fn stage_send(
+        &mut self,
+        marker: u32,
+        body: &Value,
+        surface: Option<&SurfaceChange>,
+    ) -> Result<(), Error> {
+        let transaction = self.connection.transaction()?;
+        let staged = transaction.execute(
+            "UPDATE sends SET body = ?1 WHERE marker = ?2 AND body IS NULL",
+            params![serde_json::to_string(body)?, marker],
+        )?;
+        if staged == 1
+            && let Some(surface) = surface
+        {
+            put_surface(&transaction, surface)?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Reads unresolved sends whose request body has been recorded.
+    ///
+    /// # Errors
+    /// A SQLite read failure.
+    pub fn pending_sends(&self) -> Result<Vec<PendingSend>, Error> {
+        let mut statement = self.connection.prepare(
+            "SELECT marker, origin, place, nonce, created_ms, body, message, uncertain
+             FROM sends WHERE body IS NOT NULL AND message IS NULL AND uncertain = 0 ORDER BY marker",
+        )?;
+        Ok(statement
+            .query_map([], read_send)?
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// Stores the Discord receipt and any surface update together.
+    ///
+    /// # Errors
+    /// A SQLite or serialization failure.
+    pub fn finish_send(
+        &mut self,
+        marker: u32,
+        message: &str,
+        surface: Option<&SurfaceChange>,
+    ) -> Result<(), Error> {
+        let transaction = self.connection.transaction()?;
+        let updated = transaction.execute(
+            "UPDATE sends SET message = ?1 WHERE marker = ?2 AND body IS NOT NULL
+             AND message IS NULL AND uncertain = 0",
+            params![message, marker],
+        )?;
+        if updated == 1
+            && let Some(surface) = surface
+        {
+            put_surface(&transaction, surface)?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Marks an ambiguous create for reporting without another POST.
+    ///
+    /// # Errors
+    /// A SQLite write failure.
+    pub fn mark_send_uncertain(&self, marker: u32) -> Result<(), Error> {
+        self.connection.execute(
+            "UPDATE sends SET uncertain = 1 WHERE marker = ?1 AND message IS NULL",
+            [marker],
+        )?;
+        Ok(())
+    }
+}
+
+fn read_send(row: &Row<'_>) -> rusqlite::Result<PendingSend> {
+    Ok(PendingSend {
+        marker: row.get(0)?,
+        origin: row.get(1)?,
+        place: row.get(2)?,
+        nonce: row.get(3)?,
+        created_ms: row.get(4)?,
+        body: row.get(5)?,
+        message: row.get(6)?,
+        uncertain: row.get(7)?,
+    })
+}

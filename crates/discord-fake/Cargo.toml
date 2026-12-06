@@ -1,0 +1,19 @@
+[package]
+name = "meolli-discord-fake"
+description = "In-process HTTP and Gateway server for Discord connection tests."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+futures-util = { version = "0.3", features = ["sink"] }
+jsonschema = { version = "0.64", default-features = false }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "net", "rt"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
