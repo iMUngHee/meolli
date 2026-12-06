@@ -1,7 +1,11 @@
 //! SQLite state for committed Discord events and effects that survive process exit.
 
 mod interaction;
+mod relay;
 mod send;
+pub use relay::{
+    IncomingPosition, IncomingState, Projection, RelayIdentity, RelayMail, ReplyState,
+};
 
 use std::path::Path;
 use std::time::Duration;
@@ -72,13 +76,18 @@ impl Store {
         let transaction = connection.transaction()?;
         let version: u32 =
             transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        match version {
-            0 => {
-                transaction.execute_batch(include_str!("schema.sql"))?;
-                transaction.pragma_update(None, "user_version", 1)?;
-            }
-            1 => {}
-            _ => return Err(Error::Schema(version)),
+        if version > 3 {
+            return Err(Error::Schema(version));
+        }
+        if version == 0 {
+            transaction.execute_batch(include_str!("schema.sql"))?;
+        }
+        if version < 2 {
+            transaction.execute_batch(include_str!("relay-schema.sql"))?;
+        }
+        if version < 3 {
+            transaction.execute_batch(include_str!("reply-schema.sql"))?;
+            transaction.pragma_update(None, "user_version", 3)?;
         }
         transaction.commit()?;
         Ok(Self { connection })

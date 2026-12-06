@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/a2ui", "crates/agent", "crates/conformance", "crates/discord", "crates/discord-fake", "crates/discord-render", "crates/meolli", "crates/store"]
+members = ["crates/a2ui", "crates/agent", "crates/conformance", "crates/discord", "crates/discord-fake", "crates/discord-render", "crates/meolli", "crates/relay", "crates/store"]
 resolver = "3"
 
 [workspace.package]

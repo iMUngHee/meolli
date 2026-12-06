@@ -80,6 +80,10 @@ pub struct Target {
     guild: Snowflake,
     channel: Snowflake,
     allowed_users: Vec<Snowflake>,
+    #[serde(default)]
+    default_agent: Option<String>,
+    #[serde(default)]
+    allowed_agents: Vec<String>,
 }
 
 /// Discord failures with diagnostic details safe to print.

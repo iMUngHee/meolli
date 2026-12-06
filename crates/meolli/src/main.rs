@@ -59,6 +59,8 @@ enum Discord {
         seed: Option<PathBuf>,
         #[arg(long, requires = "seed")]
         place: Option<meolli_discord::Snowflake>,
+        #[arg(long)]
+        agent: Option<String>,
     },
     /// Start a public thread under a message in the configured private channel.
     Thread {
@@ -123,9 +125,9 @@ fn run(app: App) -> Result<(), Box<dyn Error>> {
             println!("{}", installed.display());
         }
         App::Discord {
-            command: Discord::Serve { seed, place },
+            command: Discord::Serve { seed, place, agent },
         } => {
-            runtime::serve(seed.as_deref(), place)?;
+            runtime::serve(seed.as_deref(), place, agent.as_deref())?;
         }
         App::Discord {
             command: Discord::Thread { message_id, name },

@@ -1,6 +1,8 @@
 //! Runs the durable Discord event consumer and its independent Gateway socket.
 
 mod history;
+mod relay;
+mod relay_delivery;
 mod surface;
 
 use std::error::Error;
@@ -19,6 +21,7 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 enum Job {
     Gateway(Work),
     History(history::Progress),
+    Relay,
 }
 
 struct Runtime {
@@ -27,9 +30,14 @@ struct Runtime {
     checkpoint: Option<Checkpoint>,
     history_session: Option<String>,
     surfaces: surface::Surfaces,
+    relay: Option<relay::Bridge>,
 }
 
-pub(crate) fn serve(seed: Option<&Path>, place: Option<Snowflake>) -> Result<()> {
+pub(crate) fn serve(
+    seed: Option<&Path>,
+    place: Option<Snowflake>,
+    agent: Option<&str>,
+) -> Result<()> {
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_target(false)
@@ -46,19 +54,25 @@ pub(crate) fn serve(seed: Option<&Path>, place: Option<Snowflake>) -> Result<()>
     store.recover_callbacks(now_ms()?)?;
     let checkpoint = store.checkpoint()?;
     let surfaces = surface::Surfaces::load(&store)?;
+    let default_agent = agent.or_else(|| discord.default_agent()).map(str::to_owned);
+    let relay = default_agent
+        .as_deref()
+        .map(|alias| relay::Bridge::open(&store, alias))
+        .transpose()?;
     let mut service = Runtime {
         discord,
         store,
         checkpoint,
         history_session: None,
         surfaces,
+        relay,
     };
     if let Some(file) = seed {
         let body = crate::read_body(Some(file))?;
         service.surfaces.publish(
             &mut service.store,
             &service.discord,
-            "local-preview",
+            default_agent.as_deref().unwrap_or("local-preview"),
             place.unwrap_or_else(|| service.discord.home_channel()),
             &body,
         )?;
@@ -105,18 +119,33 @@ fn drive(mut service: Runtime, socket: GatewayConfig) -> Result<()> {
     let events = tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()?;
+    let mut relay_tick = events.block_on(async {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        interval
+    });
     let handled: Result<()> = (|| {
         service.start_history(&history_tx)?;
         loop {
             let job = events.block_on(async {
                 tokio::select! {
+                    biased;
                     work = work_rx.recv() => work.map(Job::Gateway),
                     history = history_rx.recv() => history.map(Job::History),
+                    _ = relay_tick.tick(), if service.relay.is_some() => Some(Job::Relay),
                 }
             });
             match job {
                 Some(Job::Gateway(work)) => service.handle(work, &checkpoint_tx, &history_tx)?,
                 Some(Job::History(history)) => service.finish_history(history)?,
+                Some(Job::Relay) => {
+                    if let Some(relay) = &mut service.relay
+                        && let Err(error) =
+                            relay.round(&mut service.store, &service.discord, &mut service.surfaces)
+                    {
+                        tracing::warn!(reason = %error, "pager relay round will be retried");
+                    }
+                }
                 None => return Ok(()),
             }
         }

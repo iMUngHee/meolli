@@ -56,6 +56,12 @@ paths = ["crates/discord-fake/"]
 package = { manager = "cargo", name = "meolli-discord-fake" }
 description = "A test-only loopback server with Discord REST and Gateway fixtures."
 
+[[module]]
+name = "meolli-relay"
+paths = ["crates/relay/"]
+package = { manager = "cargo", name = "meolli-relay" }
+description = "Typed subprocess interface to the local pager relay protocol."
+
 [[rule]]
 name = "crate-layering"
 kind = "allowed-dependencies"
@@ -67,6 +73,7 @@ allowed = [
   { from = "meolli", to = "meolli-a2ui" },
   { from = "meolli", to = "meolli-agent" },
   { from = "meolli", to = "meolli-discord" },
+  { from = "meolli", to = "meolli-relay" },
   { from = "meolli", to = "meolli-store" },
   { from = "meolli-discord", to = "meolli-discord-fake", scope = "test" },
   { from = "meolli", to = "meolli-discord-render" },

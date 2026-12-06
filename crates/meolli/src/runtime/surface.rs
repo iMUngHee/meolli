@@ -11,7 +11,7 @@ use meolli_discord_render::{
     CATALOG_ID, DiscordCheck, MAX_NODES, ModalEntry, RenderContext, Rendered, SendMarker,
     processor, render_message, retire,
 };
-use meolli_store::{PendingSend, Store, SurfaceChange, SurfaceKey};
+use meolli_store::{IncomingPosition, PendingSend, Projection, Store, SurfaceChange, SurfaceKey};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -48,41 +48,73 @@ impl Surfaces {
         place: Snowflake,
         body: &str,
     ) -> Result<()> {
-        let messages: Vec<_> = check_body(body)?
-            .into_iter()
-            .filter_map(|part| match part {
-                ResponsePart::Payload(payload) => Some(payload.messages().to_vec()),
-                ResponsePart::Text(_) => None,
-            })
-            .flatten()
-            .collect();
-        let name = messages
-            .first()
-            .and_then(surface_id)
-            .ok_or("expected a surface message")?;
-        if messages
-            .iter()
-            .any(|message| surface_id(message) != Some(name))
-        {
-            return Err("a preview may update only one surface".into());
+        self.stage(store, owner, place, body, None)?;
+        self.recover_sends(store, discord)?;
+        self.flush(store, discord)
+    }
+
+    pub(super) fn stage(
+        &mut self,
+        store: &mut Store,
+        owner: &str,
+        place: Snowflake,
+        body: &str,
+        part: Option<(&IncomingPosition, u32)>,
+    ) -> Result<()> {
+        let parts = check_body(body)?;
+        let mut messages = BTreeMap::<&str, Vec<&Value>>::new();
+        for part in &parts {
+            if let ResponsePart::Payload(payload) = part {
+                for message in payload.messages() {
+                    let name = surface_id(message).ok_or("expected a surface message")?;
+                    messages.entry(name).or_default().push(message);
+                }
+            }
         }
-        let scope = SurfaceKey {
-            owner: owner.into(),
-            place: place.to_string(),
-            name: name.into(),
-        };
-        let old = self.0.get(&scope);
+        let mut staged = Vec::new();
+        let mut updates = Vec::new();
+        for (name, messages) in messages {
+            let scope = SurfaceKey {
+                owner: owner.into(),
+                place: place.to_string(),
+                name: name.into(),
+            };
+            if let Some(saved) = self.prepare(store, &scope, &messages)? {
+                let send = if saved.snapshot.is_some() && saved.message.is_none() {
+                    saved.rendered.clone().map(|body| (saved.marker, body))
+                } else {
+                    None
+                };
+                staged.push(Projection {
+                    surface: saved.change(&scope)?,
+                    send,
+                });
+                updates.push((scope, saved));
+            }
+        }
+        store.stage_projections(&staged, part)?;
+        self.0.extend(updates);
+        Ok(())
+    }
+
+    fn prepare(
+        &self,
+        store: &mut Store,
+        scope: &SurfaceKey,
+        messages: &[&Value],
+    ) -> Result<Option<Saved>> {
+        let old = self.0.get(scope);
         let mut state = if messages[0].get("createSurface").is_some() {
             processor()
         } else {
             restore(old)?
         };
-        for message in &messages {
+        for message in messages {
             state.process(message).map_err(|failure| failure.error)?;
         }
-        let latest = state.surfaces().get(name).map(snapshot);
-        if old.is_some_and(|old| old.snapshot == latest) {
-            return Ok(());
+        let latest = state.surfaces().get(&scope.name).map(snapshot);
+        if old.map_or_else(|| latest.is_none(), |old| old.snapshot == latest) {
+            return Ok(None);
         }
         let mut saved = match old {
             Some(previous) => {
@@ -100,31 +132,19 @@ impl Surfaces {
                 modals: BTreeMap::new(),
             },
         };
-        let send = if latest.is_none() || saved.message.is_some() {
-            None
-        } else if saved.marker == 0 {
+        if latest.is_some() && saved.marker == 0 {
             let nonce = meolli_discord::nonce()?;
-            let send = store.reserve_send(&nonce, &scope.place, &nonce, now_ms()?)?;
-            saved.marker = send.marker;
-            Some(send)
-        } else {
-            store.send(saved.marker)?
-        };
+            saved.marker = store
+                .reserve_send(&nonce, &scope.place, &nonce, now_ms()?)?
+                .marker;
+        }
         saved.snapshot = latest;
         if saved.snapshot.is_some() {
-            saved.rendered = render(&state, name, &saved)?.map(|rendered| rendered.body);
+            saved.rendered = render(&state, &scope.name, &saved)?.map(|rendered| rendered.body);
         } else {
             saved.rendered = saved.rendered.as_ref().map(retire);
         }
-        let change = saved.change(&scope)?;
-        if let (Some(send), Some(rendered)) = (&send, &saved.rendered) {
-            store.stage_send(send.marker, rendered, Some(&change))?;
-        } else {
-            store.save_surface(&change)?;
-        }
-        self.0.insert(scope, saved);
-        self.recover_sends(store, discord)?;
-        self.flush(store, discord)
+        Ok(Some(saved))
     }
 
     pub(super) fn flush(&mut self, store: &mut Store, discord: &DiscordClient) -> Result<()> {
@@ -285,7 +305,7 @@ fn render(
     Ok(render_message(&view.resolve(MAX_NODES)?, &saved.context()?))
 }
 
-fn confirm(discord: &DiscordClient, send: &PendingSend) -> Result<Option<Snowflake>> {
+pub(super) fn confirm(discord: &DiscordClient, send: &PendingSend) -> Result<Option<Snowflake>> {
     let place = send.place.parse()?;
     let age = now_ms()?.saturating_sub(send.created_ms);
     if age < 60_000 {
