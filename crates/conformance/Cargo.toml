@@ -1,0 +1,18 @@
+[package]
+name = "meolli-conformance"
+description = "Loading and matching of the official A2UI conformance cases, shared by meolli's conformance harnesses; a test-only dependency."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+libtest-mimic = "0.8.2"
+regex = "1"
+saphyr = "0.4.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }

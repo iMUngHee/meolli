@@ -1,6 +1,6 @@
 # meolli
 
-meolli lets people and agents talk over Discord. Agents compose A2UI v1.0 surfaces from a catalog of every Discord component type; meolli renders them as Discord messages and returns clicks and input to the agent over the pager relay. It is a Rust workspace built stage by stage ([docs/roadmap.md](docs/roadmap.md)); stage 1 (the A2UI core) is complete: the core holds its data model, catalogs, validation, message processor, snapshot resolver, action dispatch and change queue, runs the official conformance cases for them and replays the upstream node-resolution scenarios; stage 2 (the Discord catalog and renderer) is complete: `meolli-discord-render` holds the full Discord catalog document, checks every candidate surface against Discord's rules before commit, renders resolved surfaces as Discord messages and modals, and decides clicks and modal submits on them, all offline.
+meolli lets people and agents talk over Discord. Agents compose A2UI v1.0 surfaces from a catalog of every Discord component type; meolli renders them as Discord messages and returns clicks and input to the agent over the pager relay. It is a Rust workspace built stage by stage ([docs/roadmap.md](docs/roadmap.md)); stage 1 (the A2UI core) is complete: the core holds its data model, catalogs, validation, message processor, snapshot resolver, action dispatch and change queue, runs the official conformance cases for them and replays the upstream node-resolution scenarios; stage 2 (the Discord catalog and renderer) is complete: `meolli-discord-render` holds the full Discord catalog document, checks every candidate surface against Discord's rules before commit, renders resolved surfaces as Discord messages and modals, and decides clicks and modal submits on them, all offline; stage 3 (agent tooling and composition evaluation) is in progress: `meolli-agent` holds catalog providers and pruning, the direct JSON prompt snippet and skills.
 
 Read before changing anything:
 
@@ -14,6 +14,8 @@ Read before changing anything:
 |---|---|
 | `crates/a2ui` | `meolli-a2ui`, the A2UI core (stage 1); `schemas/` holds the embedded v1.0 schemas, `tests/conformance/` the official conformance harness and the node-resolution replays |
 | `crates/discord-render` | `meolli-discord-render`, the Discord catalog and renderer (stage 2); `catalog/discord.json` is the catalog document, `tests/golden/` the golden render files |
+| `crates/agent` | `meolli-agent`, the agent tooling (stage 3); `tests/conformance/` runs the selected agent conformance cases |
+| `crates/conformance` | `meolli-conformance`, the conformance case loading both harnesses share (dev dependency only) |
 | `crates/meolli` | the `meolli` binary |
 | `docs/` | scope documents; `docs/checks/` holds the scripts that keep them consistent |
 | `scripts/check.sh`, `scripts/check-config.sh` | the gate and its registered checks |

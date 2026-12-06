@@ -1,0 +1,667 @@
+[
+ {
+  "suite": "agent/catalog_provider.yaml",
+  "case": "test_file_system_provider_loads_catalog",
+  "action": "provide_catalog"
+ },
+ {
+  "suite": "agent/catalog_provider.yaml",
+  "case": "test_file_system_provider_malformed_json",
+  "action": "provide_catalog"
+ },
+ {
+  "suite": "agent/catalog_provider.yaml",
+  "case": "test_file_system_provider_missing_file",
+  "action": "provide_catalog"
+ },
+ {
+  "suite": "agent/catalog_provider.yaml",
+  "case": "test_no_id_anywhere_is_an_error",
+  "action": "provide_catalog"
+ },
+ {
+  "suite": "agent/catalog_provider.yaml",
+  "case": "test_no_version_anywhere_is_an_error",
+  "action": "provide_catalog"
+ },
+ {
+  "suite": "agent/catalog_provider.yaml",
+  "case": "test_provider_id_agrees_with_document",
+  "action": "provide_catalog"
+ },
+ {
+  "suite": "agent/catalog_provider.yaml",
+  "case": "test_provider_id_conflicts_with_document",
+  "action": "provide_catalog"
+ },
+ {
+  "suite": "agent/catalog_provider.yaml",
+  "case": "test_provider_supplies_what_the_document_omits",
+  "action": "provide_catalog"
+ },
+ {
+  "suite": "agent/catalog_provider.yaml",
+  "case": "test_provider_version_agrees_with_document",
+  "action": "provide_catalog"
+ },
+ {
+  "suite": "agent/catalog_transformer.yaml",
+  "case": "test_component_pruning_empty_allowlist_keeps_nothing",
+  "action": "transform_catalog"
+ },
+ {
+  "suite": "agent/catalog_transformer.yaml",
+  "case": "test_component_pruning_ignores_unknown_name",
+  "action": "transform_catalog"
+ },
+ {
+  "suite": "agent/catalog_transformer.yaml",
+  "case": "test_component_pruning_keeps_allowlist",
+  "action": "transform_catalog"
+ },
+ {
+  "suite": "agent/catalog_transformer.yaml",
+  "case": "test_component_pruning_leaves_functions_alone",
+  "action": "transform_catalog"
+ },
+ {
+  "suite": "agent/catalog_transformer.yaml",
+  "case": "test_component_pruning_null_allowlist_keeps_nothing",
+  "action": "transform_catalog"
+ },
+ {
+  "suite": "agent/catalog_transformer.yaml",
+  "case": "test_component_pruning_repeated_name",
+  "action": "transform_catalog"
+ },
+ {
+  "suite": "agent/catalog_transformer.yaml",
+  "case": "test_function_pruning_empty_allowlist_keeps_nothing",
+  "action": "transform_catalog"
+ },
+ {
+  "suite": "agent/catalog_transformer.yaml",
+  "case": "test_function_pruning_keeps_allowlist",
+  "action": "transform_catalog"
+ },
+ {
+  "suite": "agent/catalog_transformer.yaml",
+  "case": "test_function_pruning_null_allowlist_keeps_nothing",
+  "action": "transform_catalog"
+ },
+ {
+  "suite": "agent/catalog_transformer.yaml",
+  "case": "test_function_pruning_on_catalog_without_functions",
+  "action": "transform_catalog"
+ },
+ {
+  "suite": "agent/catalog_transformer.yaml",
+  "case": "test_function_pruning_unknown_name",
+  "action": "transform_catalog"
+ },
+ {
+  "suite": "agent/catalog_transformer.yaml",
+  "case": "test_no_transformers_keeps_the_whole_catalog",
+  "action": "transform_catalog"
+ },
+ {
+  "suite": "agent/catalog_transformer.yaml",
+  "case": "test_transform_preserves_catalog_identity",
+  "action": "transform_catalog"
+ },
+ {
+  "suite": "agent/catalog_transformer.yaml",
+  "case": "test_transformer_order_does_not_change_the_result",
+  "action": "transform_catalog"
+ },
+ {
+  "suite": "agent/catalog_transformer.yaml",
+  "case": "test_transformers_apply_in_sequence",
+  "action": "transform_catalog"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_call_renderer_function_agent_only_target_compiles",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_call_renderer_function_catalog_not_held_is_a_validation_error",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_call_renderer_function_extra_argument_is_a_validation_error",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_call_renderer_function_nested_agent_only_call_compiles",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_call_renderer_function_nested_call_extra_field_is_a_validation_error",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_call_renderer_function_nested_call_is_accepted",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_call_renderer_function_nested_call_null_args_is_a_validation_error",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_call_renderer_function_nested_call_null_catalog_id_is_a_validation_error",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_call_renderer_function_nested_call_under_non_string_call_key_is_a_validation_error",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_call_renderer_function_nested_index_call_is_a_validation_error",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_call_renderer_function_non_string_path_is_a_validation_error",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_call_renderer_function_on_surface_created_later_is_a_validation_error",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_call_renderer_function_on_surface_deleted_earlier_is_a_validation_error",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_call_renderer_function_on_surface_the_payload_never_names_compiles",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_call_renderer_function_path_with_extra_field_is_a_validation_error",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_call_renderer_function_renderer_only_is_a_validation_error",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_call_renderer_function_the_agent_may_call",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_call_renderer_function_unknown_directive_in_args_is_a_validation_error",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_call_renderer_function_unknown_function_is_a_validation_error",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_crlf_in_prose_handled_uniformly",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_empty_block_is_a_parse_error",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_inline_backticks_stripped",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_malformed_is_a_parse_error",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_message_list",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_missing_version_is_a_validation_error",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_newline_in_cjk_text_kept",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_newline_in_component_and_envelope_identifiers_stripped",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_newline_in_create_surface_data_model_preserved",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_newline_in_data_model_value_preserved",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_newline_in_id_stripped",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_newline_in_key_stripped",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_newline_in_prose_kept",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_number_out_of_range_is_a_parse_error",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_other_protocol_version_is_a_validation_error",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_preserves_typographic_quotes_in_strings",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_single_object_is_wrapped_in_a_list",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_smart_quotes_normalised",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_trailing_commas_removed",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/compiler.yaml",
+  "case": "test_compile_json_unknown_component_is_a_validation_error",
+  "action": "compile"
+ },
+ {
+  "suite": "agent/direct_json/decompiler.yaml",
+  "case": "test_decompile_json_button_with_event_action",
+  "action": "decompile"
+ },
+ {
+  "suite": "agent/direct_json/decompiler.yaml",
+  "case": "test_decompile_json_button_with_function_call_action",
+  "action": "decompile"
+ },
+ {
+  "suite": "agent/direct_json/decompiler.yaml",
+  "case": "test_decompile_json_call_renderer_function",
+  "action": "decompile"
+ },
+ {
+  "suite": "agent/direct_json/decompiler.yaml",
+  "case": "test_decompile_json_catalog_qualified_components",
+  "action": "decompile"
+ },
+ {
+  "suite": "agent/direct_json/decompiler.yaml",
+  "case": "test_decompile_json_data_bindings_and_function_calls",
+  "action": "decompile"
+ },
+ {
+  "suite": "agent/direct_json/decompiler.yaml",
+  "case": "test_decompile_json_delete_surface",
+  "action": "decompile"
+ },
+ {
+  "suite": "agent/direct_json/decompiler.yaml",
+  "case": "test_decompile_json_messages",
+  "action": "decompile"
+ },
+ {
+  "suite": "agent/direct_json/decompiler.yaml",
+  "case": "test_decompile_json_multi_surface_payload",
+  "action": "decompile"
+ },
+ {
+  "suite": "agent/direct_json/decompiler.yaml",
+  "case": "test_decompile_json_nested_template_child_list",
+  "action": "decompile"
+ },
+ {
+  "suite": "agent/direct_json/decompiler.yaml",
+  "case": "test_decompile_json_two_surfaces_in_two_catalogs",
+  "action": "decompile"
+ },
+ {
+  "suite": "agent/direct_json/decompiler.yaml",
+  "case": "test_decompile_json_update_data_model",
+  "action": "decompile"
+ },
+ {
+  "suite": "agent/direct_json/prompt_generator.yaml",
+  "case": "test_direct_json_snippet_is_deterministic",
+  "action": "generate_prompt_snippet"
+ },
+ {
+  "suite": "agent/direct_json/prompt_generator.yaml",
+  "case": "test_direct_json_snippet_names_its_sentinel_tag",
+  "action": "generate_prompt_snippet"
+ },
+ {
+  "suite": "agent/direct_json/prompt_generator.yaml",
+  "case": "test_no_active_catalogs_is_an_error",
+  "action": "generate_prompt_snippet"
+ },
+ {
+  "suite": "agent/direct_json/prompt_generator.yaml",
+  "case": "test_snippet_describes_every_envelope_without_an_allowlist",
+  "action": "generate_prompt_snippet"
+ },
+ {
+  "suite": "agent/direct_json/prompt_generator.yaml",
+  "case": "test_snippet_describes_only_the_allowed_envelopes",
+  "action": "generate_prompt_snippet"
+ },
+ {
+  "suite": "agent/direct_json/prompt_generator.yaml",
+  "case": "test_snippet_names_every_component_of_the_catalog",
+  "action": "generate_prompt_snippet"
+ },
+ {
+  "suite": "agent/direct_json/prompt_generator.yaml",
+  "case": "test_snippet_names_every_function_of_the_catalog",
+  "action": "generate_prompt_snippet"
+ },
+ {
+  "suite": "agent/direct_json/prompt_generator.yaml",
+  "case": "test_snippet_omits_a_pruned_component",
+  "action": "generate_prompt_snippet"
+ },
+ {
+  "suite": "agent/direct_json/prompt_generator.yaml",
+  "case": "test_snippet_omits_a_pruned_function",
+  "action": "generate_prompt_snippet"
+ },
+ {
+  "suite": "agent/direct_json/prompt_generator.yaml",
+  "case": "test_snippet_preserves_supplied_example_order",
+  "action": "generate_prompt_snippet"
+ },
+ {
+  "suite": "agent/direct_json/prompt_generator.yaml",
+  "case": "test_snippet_renders_supplied_examples",
+  "action": "generate_prompt_snippet"
+ },
+ {
+  "suite": "agent/direct_json/prompt_generator.yaml",
+  "case": "test_snippet_without_examples_carries_no_example",
+  "action": "generate_prompt_snippet"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_has_format_content_close_tag_in_prose_is_false",
+  "action": "has_format_content"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_has_format_content_recovered_bare_payload",
+  "action": "has_format_content"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_has_format_content_recovered_fenced_payload",
+  "action": "has_format_content"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_has_format_content_unterminated_block",
+  "action": "has_format_content"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_parse_response_call_renderer_function_renderer_or_agent_succeeds",
+  "action": "parse_response"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_parse_response_compile_failure_surfaces",
+  "action": "parse_response"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_parse_response_express_tags_remain_plain_text",
+  "action": "parse_response"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_parse_response_keeps_text_and_payloads_in_order",
+  "action": "parse_response"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_parse_response_unwrapped_compiles_the_whole_body",
+  "action": "parse_response"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_parse_response_without_tags_is_one_text_part",
+  "action": "parse_response"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_unwrap_attributes_on_open_tag_tolerated",
+  "action": "unwrap"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_unwrap_backtick_in_text_kept",
+  "action": "unwrap"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_unwrap_bare_payload_with_close_tag",
+  "action": "unwrap"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_unwrap_block_with_no_surrounding_text",
+  "action": "unwrap"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_unwrap_close_tag_after_comment_marker_in_string",
+  "action": "unwrap"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_unwrap_close_tag_in_prose_stays_text",
+  "action": "unwrap"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_unwrap_close_tag_inside_a_string_does_not_end_the_block",
+  "action": "unwrap"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_unwrap_close_tag_inside_string_without_open_tag",
+  "action": "unwrap"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_unwrap_closed_fence_before_close_tag",
+  "action": "unwrap"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_unwrap_empty_response_has_no_parts",
+  "action": "unwrap"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_unwrap_fenced_open_with_close_tag",
+  "action": "unwrap"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_unwrap_inline_backticks_in_prose_before_payload_with_close_tag",
+  "action": "unwrap"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_unwrap_inline_code_around_block_stripped",
+  "action": "unwrap"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_unwrap_inline_code_tags_stripped",
+  "action": "unwrap"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_unwrap_markdown_fence_inside_block_stripped",
+  "action": "unwrap"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_unwrap_prose_before_bare_payload_with_close_tag",
+  "action": "unwrap"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_unwrap_prose_with_punctuation_before_payload_with_close_tag",
+  "action": "unwrap"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_unwrap_response_without_tags_is_one_text_part",
+  "action": "unwrap"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_unwrap_stray_close_tag_in_prose_then_recovered_payload",
+  "action": "unwrap"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_unwrap_text_before_between_and_after_blocks",
+  "action": "unwrap"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_unwrap_unterminated_block_is_not_final",
+  "action": "unwrap"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_unwrap_whitespace_only_text_run_dropped",
+  "action": "unwrap"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_wrap_keeps_text_and_blocks_in_order",
+  "action": "wrap"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_wrap_no_parts_is_an_empty_string",
+  "action": "wrap"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_wrap_restores_tags_around_a_raw_part",
+  "action": "wrap"
+ },
+ {
+  "suite": "agent/direct_json/response_parser.yaml",
+  "case": "test_wrap_text_only_parts_are_the_text",
+  "action": "wrap"
+ },
+ {
+  "suite": "agent/request_processor.yaml",
+  "case": "test_create_parser_returns_a_fresh_parser",
+  "action": "create_format"
+ },
+ {
+  "suite": "agent/request_processor.yaml",
+  "case": "test_format_binds_catalogs_to_its_prompt_generator",
+  "action": "create_format"
+ },
+ {
+  "suite": "agent/request_processor.yaml",
+  "case": "test_format_binds_the_transformed_catalogs",
+  "action": "create_format"
+ },
+ {
+  "suite": "agent/request_processor.yaml",
+  "case": "test_format_renders_examples_in_its_prompt",
+  "action": "create_format"
+ },
+ {
+  "suite": "agent/request_processor.yaml",
+  "case": "test_parser_state_is_not_shared_between_parsers",
+  "action": "create_format"
+ },
+ {
+  "suite": "agent/skill.yaml",
+  "case": "test_direct_json_monolithic_skill_equals_prompt_snippet_one_catalog",
+  "action": "monolithic_skill_equals_prompt_snippet"
+ },
+ {
+  "suite": "agent/skill.yaml",
+  "case": "test_direct_json_skill_set",
+  "action": "skill_set"
+ },
+ {
+  "suite": "agent/skill.yaml",
+  "case": "test_export_nested_filename_cleans_only_own_directory",
+  "action": "export_to_directory"
+ },
+ {
+  "suite": "agent/skill.yaml",
+  "case": "test_export_rejects_filename_outside_output_dir",
+  "action": "export_to_directory"
+ },
+ {
+  "suite": "agent/skill.yaml",
+  "case": "test_export_root_level_filename_does_not_wipe_output_dir",
+  "action": "export_to_directory"
+ },
+ {
+  "suite": "agent/skill.yaml",
+  "case": "test_export_wipes_stale_files_and_preserves_siblings",
+  "action": "export_to_directory"
+ }
+]

@@ -17,9 +17,7 @@ unicode-ident = "1"
 
 [dev-dependencies]
 libtest-mimic = "0.8.2"
-regex = "1"
-saphyr = "0.4.1"
-serde = { version = "1", features = ["derive"] }
+meolli-conformance = { path = "../conformance" }
 
 [[test]]
 name = "conformance"

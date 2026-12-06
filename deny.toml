@@ -12,6 +12,10 @@ allow = [
     "MIT-0",
     # foldhash, through jsonschema and saphyr: permissive; altered source must be marked as such.
     "Zlib",
+    # encoding_rs, through saphyr in the test-only meolli-conformance crate: its
+    # "(Apache-2.0 OR MIT) AND BSD-3-Clause" adds BSD-3-Clause for data derived from the WHATWG
+    # Encoding Standard; permissive, keeping the notice.
+    "BSD-3-Clause",
 ]
 
 [bans]

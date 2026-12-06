@@ -1,10 +1,12 @@
 """Apply the conformance rules in docs/a2ui/conformance-rules.yaml to every case in the pinned corpora.
 
 Usage: python3 docs/checks/conformance.py <a2ui checkout> docs [--write-selection PATH]
+       [--write-agent-selection PATH]
 
 With --write-selection, also writes the selected run cases of the core corpus (suites
-under core/) to PATH as a sorted JSON list of {suite, case, action}; the Rust conformance
-harness builds its tests from that file.
+under core/) to PATH as a sorted JSON list of {suite, case, action}; the core's Rust
+conformance harness builds its tests from that file. --write-agent-selection does the same
+for the agent corpus (suites under agent/), read by the agent tooling's harness.
 
 Also checks that every row of the rule table in docs/a2ui/conformance.md equals
 the rule it summarizes, and that every run case containing a function call or a
@@ -19,8 +21,12 @@ whose decision is neither `run` nor `skip`. Needs PyYAML.
 """
 import sys, os, re, glob, json, fnmatch, collections, yaml
 root, docs = sys.argv[1], sys.argv[2]
-selection_path = sys.argv[sys.argv.index('--write-selection') + 1] if '--write-selection' in sys.argv else None
+def option(name):
+    return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else None
+selection_path = option('--write-selection')
+agent_selection_path = option('--write-agent-selection')
 selection = []
+agent_selection = []
 conf = os.path.join(root, 'conformance')
 text = open(os.path.join(docs, "a2ui/conformance.md")).read()
 rules = yaml.safe_load(open(os.path.join(docs, "a2ui/conformance-rules.yaml")))
@@ -103,8 +109,11 @@ for s in suites:
         used[r] += 1; d = rules[r]['decision']; out[d] += 1
         feats = it.get('features') or []
         if d == 'run':
+            entry = {'suite': s, 'case': cid, 'action': str(it.get('action'))}
             if s.startswith('core/'):
-                selection.append({'suite': s, 'case': cid, 'action': str(it.get('action'))})
+                selection.append(entry)
+            elif s.startswith('agent/'):
+                agent_selection.append(entry)
             actions[f"{s.split('/')[0]}:{it.get('action')}"] += 1
             fs = [f for f in files(it) if not f.startswith('/')]
             if not fs: fx['none'] += 1
@@ -138,8 +147,9 @@ unknown = [c for s, c in listed if f'{s}::{c}' not in seen]
 counted = out['run'] + out['skip'] == sum(seen.values()) - len(unmatched)
 failed = (unmatched or any(v > 1 for v in seen.values()) or table_mismatch or unused or unknown or conflicts
           or nofollow or malformed or bad_decisions or not counted)
-if selection_path:
-    with open(selection_path, 'w') as f:
-        json.dump(sorted(selection, key=lambda e: (e['suite'], e['case'])), f, indent=1, ensure_ascii=False)
-        f.write('\n')
+for path, entries in ((selection_path, selection), (agent_selection_path, agent_selection)):
+    if path:
+        with open(path, 'w') as f:
+            json.dump(sorted(entries, key=lambda e: (e['suite'], e['case'])), f, indent=1, ensure_ascii=False)
+            f.write('\n')
 sys.exit(1 if failed else 0)

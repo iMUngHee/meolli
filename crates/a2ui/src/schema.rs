@@ -65,6 +65,19 @@ static AGENT_TO_RENDERER: LazyLock<Value> = LazyLock::new(|| {
         .expect("the embedded agent_to_renderer.json is valid JSON")
 });
 
+/// The v1.0 agent-to-renderer message schema as the specification writes it, keys in file
+/// order, for prompts that show the protocol to a model.
+#[must_use]
+pub fn agent_to_renderer_schema() -> &'static Value {
+    &AGENT_TO_RENDERER
+}
+
+/// The v1.0 common types schema as the specification writes it, keys in file order.
+#[must_use]
+pub fn common_types_schema() -> &'static Value {
+    &COMMON_TYPES
+}
+
 /// The `$id` of the embedded renderer-to-agent message schema.
 const RENDERER_TO_AGENT_ID: &str = "https://a2ui.org/specification/v1_0/renderer_to_agent.json";
 

@@ -36,5 +36,7 @@ pub use processor::{
 };
 pub use queue::{ChangeQueue, Lane};
 pub use resolve::{Binding, InstanceId, Node, NodeAction, NodeState, Prop, Tree};
-pub use schema::{validate_common_type, validate_outbound};
+pub use schema::{
+    agent_to_renderer_schema, common_types_schema, validate_common_type, validate_outbound,
+};
 pub use validation::{DEFAULT_MAX_DEPTH, ROOT_ID, ValidationConfig};

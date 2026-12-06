@@ -1,0 +1,25 @@
+# The agent tooling takes and returns values and does no I/O (ARCHITECTURE.md, "Boundaries";
+# Microsoft Pragmatic Rust Guidelines M-IMPL-IO). These bans make a file, socket, process or
+# environment read in this crate a lint error; the crate that owns that I/O passes the data in.
+disallowed-types = [
+    { path = "std::fs::File", reason = "the agent tooling does no file I/O; take the bytes or a reader from the caller" },
+    { path = "std::fs::OpenOptions", reason = "the agent tooling does no file I/O; take the bytes or a reader from the caller" },
+    { path = "std::net::TcpStream", reason = "the agent tooling does no network I/O; the discord and relay crates own it" },
+    { path = "std::net::TcpListener", reason = "the agent tooling does no network I/O; the discord and relay crates own it" },
+    { path = "std::net::UdpSocket", reason = "the agent tooling does no network I/O; the discord and relay crates own it" },
+    { path = "std::process::Command", reason = "the agent tooling starts no processes" },
+]
+disallowed-methods = [
+    { path = "std::fs::read", reason = "the agent tooling does no file I/O; take the bytes from the caller" },
+    { path = "std::fs::read_to_string", reason = "the agent tooling does no file I/O; take the text from the caller" },
+    { path = "std::fs::write", reason = "the agent tooling does no file I/O; return the bytes to the caller" },
+    { path = "std::fs::read_dir", reason = "the agent tooling does no file I/O" },
+    { path = "std::env::var", reason = "the agent tooling reads no environment; take settings as arguments" },
+    { path = "std::env::var_os", reason = "the agent tooling reads no environment; take settings as arguments" },
+]
+
+# clippy::multiple_crate_versions is on through the `cargo` lint group. These duplicates come
+# from dependencies and cannot be moved from here: jsonschema 0.64 depends on getrandom 0.3
+# (with r-efi 5) while its ahash dependency uses getrandom 0.4 (with r-efi 6), and jsonschema's
+# strum_macros uses syn 2 while serde_derive, clap_derive and thiserror-impl use syn 3.
+allowed-duplicate-crates = ["getrandom", "r-efi", "syn"]

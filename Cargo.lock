@@ -441,11 +441,31 @@ version = "0.1.0"
 dependencies = [
  "jsonschema",
  "libtest-mimic",
+ "meolli-conformance",
+ "serde_json",
+ "unicode-ident",
+]
+
+[[package]]
+name = "meolli-agent"
+version = "0.1.0"
+dependencies = [
+ "libtest-mimic",
+ "meolli-a2ui",
+ "meolli-conformance",
+ "meolli-discord-render",
+ "serde_json",
+]
+
+[[package]]
+name = "meolli-conformance"
+version = "0.1.0"
+dependencies = [
+ "libtest-mimic",
  "regex",
  "saphyr",
  "serde",
  "serde_json",
- "unicode-ident",
 ]
 
 [[package]]

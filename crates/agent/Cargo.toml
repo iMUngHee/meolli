@@ -1,0 +1,25 @@
+[package]
+name = "meolli-agent"
+description = "meolli's agent tooling: catalog providers and pruning, the prompt and skill documents for the direct JSON format, and the offline check. No I/O."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+meolli-a2ui = { path = "../a2ui" }
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[dev-dependencies]
+libtest-mimic = "0.8.2"
+meolli-conformance = { path = "../conformance" }
+meolli-discord-render = { path = "../discord-render" }
+
+[[test]]
+name = "conformance"
+path = "tests/conformance/main.rs"
+harness = false
