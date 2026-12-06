@@ -98,7 +98,7 @@ struct ActiveThreads {
 impl DiscordClient {
     #[must_use]
     pub fn default_agent(&self) -> Option<&str> {
-        self.target.default_agent.as_deref()
+        self.target.default_agent()
     }
 
     #[must_use]
@@ -453,7 +453,7 @@ impl DiscordClient {
         decode_response(response).map_err(|(error, _)| error)
     }
 
-    fn request_json<T: serde::de::DeserializeOwned>(
+    pub(super) fn request_json<T: serde::de::DeserializeOwned>(
         &self,
         method: Method,
         path: &str,

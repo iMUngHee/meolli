@@ -3,6 +3,7 @@
 mod install;
 mod live;
 mod runtime;
+mod setup;
 
 use std::error::Error;
 use std::fs::File;
@@ -53,6 +54,8 @@ enum Skill {
 
 #[derive(Debug, Subcommand)]
 enum Discord {
+    /// Set up the bot, private channel, pager connection and agent skill.
+    Setup(setup::Arguments),
     /// Run Discord events, interactions and durable recovery.
     Serve {
         #[arg(long)]
@@ -124,6 +127,9 @@ fn run(app: App) -> Result<(), Box<dyn Error>> {
             let installed = install::install()?;
             println!("{}", installed.display());
         }
+        App::Discord {
+            command: Discord::Setup(options),
+        } => setup::run(options)?,
         App::Discord {
             command: Discord::Serve { seed, place, agent },
         } => {

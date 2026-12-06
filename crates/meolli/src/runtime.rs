@@ -1,7 +1,7 @@
 //! Runs the durable Discord event consumer and its independent Gateway socket.
 
 mod history;
-mod relay;
+pub(crate) mod relay;
 mod relay_delivery;
 mod surface;
 
@@ -43,13 +43,13 @@ pub(crate) fn serve(
         .with_target(false)
         .try_init()
         .map_err(|_source| "could not initialize Discord service diagnostics")?;
+    let path = state_path()?;
+    let _lock = lock_state(&path)?;
     let (target, token) = crate::live::configuration()?;
     let discord = Arc::new(DiscordClient::new(target, &token)?);
     discord.verify_place(discord.home_channel())?;
     let discovery = discord.gateway_info()?;
     let socket = GatewayConfig::new(&discovery.url, &token)?;
-    let path = state_path()?;
-    let _lock = lock_state(&path)?;
     let mut store = Store::open(&path)?;
     store.recover_callbacks(now_ms()?)?;
     let checkpoint = store.checkpoint()?;
@@ -331,7 +331,7 @@ fn now_ms() -> Result<i64> {
     )?)
 }
 
-fn state_path() -> Result<PathBuf> {
+pub(crate) fn state_path() -> Result<PathBuf> {
     let home = std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
@@ -353,7 +353,7 @@ fn state_path() -> Result<PathBuf> {
     Ok(dir.join("discord.sqlite"))
 }
 
-fn lock_state(path: &Path) -> Result<std::fs::File> {
+pub(crate) fn lock_state(path: &Path) -> Result<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
     #[cfg(unix)]

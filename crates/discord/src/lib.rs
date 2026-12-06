@@ -2,10 +2,12 @@
 
 mod limits;
 mod rest;
+mod setup;
 
 pub mod gateway;
 
 pub use rest::{CallbackOutcome, ChannelKind, GatewayInfo, GatewayLimit, IncomingMessage};
+pub use setup::{Provision, Setup, SetupTarget};
 
 use std::fmt;
 use std::io::Read;
@@ -16,8 +18,8 @@ use std::time::Duration;
 use reqwest::blocking::{Client, Response};
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue, RETRY_AFTER};
 use reqwest::{Method, StatusCode};
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{Value, json};
 
 const API: &str = "https://discord.com/api/v10";
@@ -55,6 +57,12 @@ impl fmt::Display for Snowflake {
     }
 }
 
+impl Serialize for Snowflake {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
 impl Snowflake {
     /// UTC milliseconds embedded in this identifier.
     #[must_use]
@@ -74,7 +82,7 @@ impl Snowflake {
 }
 
 /// The single guild text channel permitted by the manual test tier.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Target {
     guild: Snowflake,
@@ -118,6 +126,12 @@ pub enum Error {
     /// The message is not editable through this test connection.
     #[error("Discord message does not belong to this bot in the configured test channel")]
     NotOwned,
+    /// Discord setup requires user input or a change to the selected target.
+    #[error("{0}")]
+    Setup(&'static str),
+    /// Effective permissions are missing on the selected private channel.
+    #[error("the private channel is missing bot permissions: {0}")]
+    SetupPermissions(String),
     /// The payload does not contain the render marker.
     #[error("Discord payload is missing its send marker")]
     MissingMarker,
@@ -318,25 +332,7 @@ impl DiscordClient {
                 "the channel does not match the configured guild text channel",
             ));
         }
-        if !self.target.allowed_users.contains(&guild.owner_id) {
-            return Err(Error::Privacy(
-                "the guild owner is not in the configured allow list",
-            ));
-        }
-        if !guild.roles.iter().any(|role| role.id == guild.id) {
-            return Err(Error::Privacy(
-                "Discord did not report the guild's everyone role",
-            ));
-        }
-        if guild
-            .roles
-            .iter()
-            .any(|role| role.permissions.0 & ADMINISTRATOR != 0)
-        {
-            return Err(Error::Privacy(
-                "the test guild has a role with ADMINISTRATOR",
-            ));
-        }
+        self.verify_trusted_guild(&guild)?;
         if !everyone_denied {
             return Err(Error::Privacy(
                 "the channel does not deny viewing to everyone",
@@ -357,6 +353,29 @@ impl DiscordClient {
         {
             return Err(Error::Privacy(
                 "the channel grants VIEW_CHANNEL to an unlisted member",
+            ));
+        }
+        Ok(())
+    }
+
+    fn verify_trusted_guild(&self, guild: &Guild) -> Result<(), Error> {
+        if !self.target.allowed_users.contains(&guild.owner_id) {
+            return Err(Error::Privacy(
+                "the guild owner is not in the configured allow list",
+            ));
+        }
+        if !guild.roles.iter().any(|role| role.id == guild.id) {
+            return Err(Error::Privacy(
+                "Discord did not report the guild's everyone role",
+            ));
+        }
+        if guild
+            .roles
+            .iter()
+            .any(|role| role.permissions.0 & ADMINISTRATOR != 0)
+        {
+            return Err(Error::Privacy(
+                "the test guild has a role with ADMINISTRATOR",
             ));
         }
         Ok(())

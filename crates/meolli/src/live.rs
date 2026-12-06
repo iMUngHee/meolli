@@ -146,6 +146,13 @@ fn configured_client() -> Result<DiscordClient, Box<dyn Error>> {
 }
 
 pub(crate) fn configuration() -> Result<(Target, String), Box<dyn Error>> {
+    let (config, token) = configuration_paths()?;
+    let target: Target = serde_json::from_slice(&fs::read(config)?)
+        .map_err(|_source| "invalid Discord configuration")?;
+    Ok((target, read_token(&token)?))
+}
+
+pub(crate) fn configuration_paths() -> Result<(PathBuf, PathBuf), Box<dyn Error>> {
     let config_dir = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
@@ -153,13 +160,10 @@ pub(crate) fn configuration() -> Result<(Target, String), Box<dyn Error>> {
         .join("meolli");
     let config = std::env::var_os("MEOLLI_CONFIG")
         .map_or_else(|| config_dir.join("config.json"), PathBuf::from);
-    let target: Target = serde_json::from_slice(&fs::read(config)?)
-        .map_err(|_source| "invalid Discord test configuration")?;
-    let token = read_token(&config_dir.join("token"))?;
-    Ok((target, token))
+    Ok((config, config_dir.join("token")))
 }
 
-fn read_token(path: &Path) -> Result<String, Box<dyn Error>> {
+pub(crate) fn read_token(path: &Path) -> Result<String, Box<dyn Error>> {
     let file = fs::File::open(path).map_err(|_source| "cannot open the Discord bot token file")?;
     let metadata = file
         .metadata()

@@ -5,6 +5,37 @@ Discord REST after `scripts/check.sh` passes. The manual commands send to one co
 text channel. The bot needs access to the test channel and the permissions listed in
 [the connection scope](connection.md#permissions).
 
+## First setup
+
+Create an application in the [Discord Developer Portal](https://discord.com/developers/applications).
+Enable Message Content Intent on its Bot page and save the bot token in a
+private file. Use the server ID and the pager alias that should receive new
+conversations. The server owner is automatically allowed. Add each additional
+member with `--allow-user MEMBER_ID`.
+
+```sh
+meolli discord setup --guild SERVER_ID --agent PAGER_ALIAS --token-stdin < /path/to/private-bot-token
+```
+
+If the command prints a Discord installation link, open it and approve the
+bot for that server. Run the same command again without `--token-stdin`.
+Setup requests channel and permission management, message deletion, thread
+management, sending, history and reactions. It checks the effective
+permissions when selecting the channel. The bot's authorization omits
+Administrator because that permission bypasses private channel overwrites.
+
+Setup reuses an existing verified configuration or creates a private
+`meolli` channel with its access rules in one request. It saves the
+configuration, pairs the `discord` peer with the local pager store, and
+installs the skill for Claude Code and Codex. Start the service with
+`meolli discord serve`. On a configured machine, `meolli discord setup`
+checks and restores the setup using its saved channel and default alias.
+
+An unresolved channel creation is checked again on each run. If it still
+cannot be found, inspect the selected server before passing
+`--retry-channel-create`. Use the same `MEOLLI_CONFIG` path for setup and
+serve when overriding the default configuration.
+
 ## Local configuration
 
 Put `config.json` in `$XDG_CONFIG_HOME/meolli` or `~/.config/meolli`. It is an object with

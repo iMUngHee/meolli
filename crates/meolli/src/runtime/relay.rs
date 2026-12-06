@@ -20,7 +20,7 @@ use super::{Result, now_ms};
 
 const BATCH: u32 = 8;
 
-pub(super) struct Bridge {
+pub(crate) struct Bridge {
     pager: Pager,
     pair: StorePair,
     identity: RelayIdentity,
@@ -52,7 +52,7 @@ struct Terminal {
 }
 
 impl Bridge {
-    pub(super) fn open(store: &Store, alias: &str) -> Result<Self> {
+    pub(crate) fn open(store: &Store, alias: &str) -> Result<Self> {
         if !valid_alias(alias) {
             return Err("invalid default pager alias".into());
         }
@@ -373,7 +373,7 @@ fn alias_prefix(text: &str) -> Option<&str> {
     valid_alias(prefix).then_some(prefix)
 }
 
-fn valid_alias(alias: &str) -> bool {
+pub(crate) fn valid_alias(alias: &str) -> bool {
     !alias.is_empty()
         && alias.len() <= 128
         && alias
