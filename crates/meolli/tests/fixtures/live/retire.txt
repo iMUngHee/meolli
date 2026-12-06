@@ -1,0 +1,3 @@
+<a2ui-json>
+[{"version": "1.0", "deleteSurface": {"surfaceId": "meolliLiveSmoke"}}]
+</a2ui-json>

@@ -1,0 +1,3 @@
+# The core brings different getrandom and syn versions. Clap, the HTTP client
+# and tempfile also bring Windows bindings from different release series.
+allowed-duplicate-crates = ["getrandom", "r-efi", "syn", "windows-link", "windows-sys"]

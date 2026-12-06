@@ -1,0 +1,3 @@
+<a2ui-json>
+[{"version": "1.0", "updateDataModel": {"surfaceId": "meolliLiveSmoke", "path": "/status", "value": "meolli live test: edited"}}]
+</a2ui-json>

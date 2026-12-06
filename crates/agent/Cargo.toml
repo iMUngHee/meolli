@@ -12,13 +12,13 @@ workspace = true
 
 [dependencies]
 meolli-a2ui = { path = "../a2ui" }
+meolli-discord-render = { path = "../discord-render" }
 regex = "1"
 serde_json = { version = "1", features = ["preserve_order"] }
 
 [dev-dependencies]
 libtest-mimic = "0.8.2"
 meolli-conformance = { path = "../conformance" }
-meolli-discord-render = { path = "../discord-render" }
 
 [[test]]
 name = "conformance"

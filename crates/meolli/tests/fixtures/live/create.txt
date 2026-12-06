@@ -1,0 +1,18 @@
+<a2ui-json>
+[
+  {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "meolliLiveSmoke",
+      "catalogId": "urn:meolli:catalog:discord:v1",
+      "dataModel": {"status": "meolli live test: created"},
+      "components": [
+        {"id": "root", "component": "Message", "children": ["status", "controls"]},
+        {"id": "status", "component": "TextDisplay", "content": {"@path": "/status"}},
+        {"id": "controls", "component": "ActionRow", "children": ["ack"]},
+        {"id": "ack", "component": "Button", "label": "Acknowledge", "action": {"event": {"name": "acknowledge"}}}
+      ]
+    }
+  }
+]
+</a2ui-json>

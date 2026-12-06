@@ -38,6 +38,12 @@ paths = ["crates/conformance/"]
 package = { manager = "cargo", name = "meolli-conformance" }
 description = "Loading and matching of the official A2UI conformance cases for meolli's harnesses; a test-only dependency."
 
+[[module]]
+name = "meolli-discord"
+paths = ["crates/discord/"]
+package = { manager = "cargo", name = "meolli-discord" }
+description = "Discord REST transport; the manual test channel uses it before the Gateway exists."
+
 [[rule]]
 name = "crate-layering"
 kind = "allowed-dependencies"
@@ -47,9 +53,12 @@ reference-site = "first"
 test-site-pattern = '(^|/)tests/|/tests\.rs$'
 allowed = [
   { from = "meolli", to = "meolli-a2ui" },
+  { from = "meolli", to = "meolli-agent" },
+  { from = "meolli", to = "meolli-discord" },
+  { from = "meolli", to = "meolli-discord-render" },
   { from = "meolli-discord-render", to = "meolli-a2ui" },
   { from = "meolli-agent", to = "meolli-a2ui" },
   { from = "meolli-a2ui", to = "meolli-conformance", scope = "test" },
   { from = "meolli-agent", to = "meolli-conformance", scope = "test" },
-  { from = "meolli-agent", to = "meolli-discord-render", scope = "test" },
+  { from = "meolli-agent", to = "meolli-discord-render" },
 ]

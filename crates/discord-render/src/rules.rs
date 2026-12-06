@@ -48,6 +48,23 @@ pub(crate) fn check_tree(root: &Node, send_data_model: bool) -> Vec<Finding> {
     walker.findings
 }
 
+/// Checks a component with only the properties and relationships known from the body.
+pub(crate) fn check_literal_node(node: &Node) -> Vec<Finding> {
+    let mut walker = Walker {
+        findings: Vec::new(),
+        send_data_model: true,
+    };
+    // A button without an action is valid when used as a modal trigger.
+    walker.rules(
+        node,
+        &Scope {
+            trigger: true,
+            ..Scope::default()
+        },
+    );
+    walker.findings
+}
+
 pub(crate) const SELECTS: [&str; 5] = [
     "StringSelect",
     "UserSelect",
@@ -788,7 +805,7 @@ fn is_https(url: &str) -> bool {
 
 /// Whether every `scheme://` in `text` is `https://` and every Markdown link target
 /// `](...)` starts with `https:` (`docs/discord/renderer.md`, "Content policy").
-fn links_use_https(text: &str) -> bool {
+pub(crate) fn links_use_https(text: &str) -> bool {
     let schemes_ok = text.match_indices("://").all(|(at, _)| {
         let scheme: String = text[..at]
             .chars()

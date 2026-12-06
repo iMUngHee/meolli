@@ -1,0 +1,642 @@
+//! Minimal Discord REST for posting and editing in a private test channel.
+
+use std::fmt;
+use std::io::Read;
+use std::num::NonZeroU64;
+use std::str::FromStr;
+use std::thread;
+use std::time::Duration;
+
+use reqwest::blocking::{Client, Response};
+use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue, RETRY_AFTER};
+use reqwest::{Method, StatusCode};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+const API: &str = "https://discord.com/api/v10";
+const VIEW_CHANNEL: u64 = 1 << 10;
+const ADMINISTRATOR: u64 = 1 << 3;
+const MAX_REPLY_BYTES: u64 = 512 * 1024;
+
+/// An ID accepted by Discord's REST routes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct Snowflake(NonZeroU64);
+
+impl FromStr for Snowflake {
+    type Err = Error;
+
+    fn from_str(text: &str) -> Result<Self, Error> {
+        if text.starts_with('0') || !text.bytes().all(|c| c.is_ascii_digit()) {
+            return Err(Error::InvalidId);
+        }
+        text.parse().map(Self).map_err(|_source| Error::InvalidId)
+    }
+}
+
+impl TryFrom<String> for Snowflake {
+    type Error = Error;
+
+    fn try_from(text: String) -> Result<Self, Error> {
+        text.parse()
+    }
+}
+
+impl fmt::Display for Snowflake {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// The single guild text channel permitted by the manual test tier.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Target {
+    guild: Snowflake,
+    channel: Snowflake,
+    allowed_users: Vec<Snowflake>,
+}
+
+/// Discord failures with diagnostic details safe to print.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// A route ID failed validation.
+    #[error("invalid Discord ID")]
+    InvalidId,
+    /// The configured token could not be used as an HTTP header.
+    #[error("invalid Discord bot token")]
+    InvalidToken,
+    /// An HTTP request or client setup failed.
+    #[error("Discord transport failed")]
+    Transport,
+    /// The request may have reached Discord.
+    #[error("Discord create may have succeeded; check the channel before posting again")]
+    UncertainCreate,
+    /// An explicit Discord refusal.
+    #[error("Discord refused the request with HTTP {status} (code {code:?})")]
+    Http {
+        /// HTTP status.
+        status: u16,
+        /// Discord's numerical API error code, when provided.
+        code: Option<u64>,
+    },
+    /// A response was too large or did not have the expected fields.
+    #[error("invalid Discord response")]
+    InvalidResponse,
+    /// The channel's permissions could not be shown to meet the test contract.
+    #[error("Discord test channel privacy check refused the request: {0}")]
+    Privacy(&'static str),
+    /// The message is not editable through this test connection.
+    #[error("Discord message does not belong to this bot in the configured test channel")]
+    NotOwned,
+    /// The payload does not contain the render marker.
+    #[error("Discord payload is missing its send marker")]
+    MissingMarker,
+    /// The edit would change the send marker.
+    #[error("Discord edit would change the message's send marker")]
+    ChangedMarker,
+    /// System randomness was unavailable for the create nonce.
+    #[error("could not create a Discord send nonce")]
+    Nonce,
+}
+
+/// A message created or edited in the configured channel.
+#[derive(Debug)]
+pub struct Receipt {
+    /// The ID returned by Discord.
+    pub id: Snowflake,
+}
+
+/// A previously posted Discord message confirmed to belong to this bot.
+#[derive(Debug)]
+pub struct EditableMessage {
+    id: Snowflake,
+    marker: u32,
+    body: Value,
+}
+
+impl EditableMessage {
+    /// The marker carried by the original first component.
+    #[must_use]
+    pub fn marker(&self) -> u32 {
+        self.marker
+    }
+
+    /// The components and flags from the original message.
+    #[must_use]
+    pub fn body(&self) -> &Value {
+        &self.body
+    }
+}
+
+/// A REST client confined to one test channel.
+#[derive(Debug)]
+pub struct DiscordClient {
+    http: Client,
+    endpoint: String,
+    target: Target,
+}
+
+impl DiscordClient {
+    /// Creates a client using the bot token supplied by its caller.
+    ///
+    /// # Errors
+    ///
+    /// An invalid token or HTTP client setup failure.
+    pub fn new(target: Target, token: &str) -> Result<Self, Error> {
+        Self::at(target, token, API)
+    }
+
+    fn at(target: Target, token: &str, endpoint: &str) -> Result<Self, Error> {
+        if token.trim().is_empty() {
+            return Err(Error::InvalidToken);
+        }
+        let mut auth = HeaderValue::from_str(&format!("Bot {}", token.trim()))
+            .map_err(|_source| Error::InvalidToken)?;
+        auth.set_sensitive(true);
+        let mut headers = HeaderMap::new();
+        headers.insert(AUTHORIZATION, auth);
+        let http = Client::builder()
+            .default_headers(headers)
+            .user_agent(concat!(
+                "DiscordBot (https://github.com/iMUngHee/meolli, ",
+                env!("CARGO_PKG_VERSION"),
+                ")"
+            ))
+            .https_only(endpoint.starts_with("https:"))
+            .no_proxy()
+            .timeout(Duration::from_secs(15))
+            .retry(reqwest::retry::never())
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|_source| Error::Transport)?;
+        Ok(Self {
+            http,
+            endpoint: endpoint.to_owned(),
+            target,
+        })
+    }
+
+    /// Posts a rendered message to the private test channel.
+    ///
+    /// # Errors
+    ///
+    /// A refused privacy check, invalid payload, Discord refusal, or transport error.
+    pub fn post(&self, body: &Value) -> Result<Receipt, Error> {
+        marker(body)?;
+        let mut fields = body.as_object().ok_or(Error::MissingMarker)?.clone();
+        fields.insert("allowed_mentions".into(), mention_settings());
+        fields.insert("nonce".into(), json!(nonce()?));
+        fields.insert("enforce_nonce".into(), json!(true));
+        let path = format!("/channels/{}/messages", self.target.channel);
+        let result = self.mutate(&Method::POST, &path, &Value::Object(fields))?;
+        Ok(Receipt { id: result.id })
+    }
+
+    /// Reads an existing bot-owned message and its marker.
+    ///
+    /// # Errors
+    ///
+    /// When the message does not belong to this bot, lacks its marker or cannot be read.
+    pub fn editable(&self, id: Snowflake) -> Result<EditableMessage, Error> {
+        let actor: User = self.get("/users/@me")?;
+        let current: ExistingMessage =
+            self.get(&format!("/channels/{}/messages/{id}", self.target.channel))?;
+        if current.id != id
+            || current.channel_id != self.target.channel
+            || current.author.id != actor.id
+        {
+            return Err(Error::NotOwned);
+        }
+        let body = json!({"flags": 32768, "components": current.components});
+        let marker = marker(&body)?;
+        Ok(EditableMessage { id, marker, body })
+    }
+
+    /// Edits the verified message, preserving its send marker.
+    ///
+    /// # Errors
+    ///
+    /// A changed marker, refused privacy check, Discord refusal, or transport error.
+    pub fn edit(&self, current: &EditableMessage, body: &Value) -> Result<Receipt, Error> {
+        if marker(body)? != current.marker {
+            return Err(Error::ChangedMarker);
+        }
+        let body = json!({"flags": 32768, "allowed_mentions": mention_settings(), "components": body["components"]});
+        let path = format!("/channels/{}/messages/{}", self.target.channel, current.id);
+        let result = self.mutate(&Method::PATCH, &path, &body)?;
+        if result.id != current.id {
+            return Err(Error::InvalidResponse);
+        }
+        Ok(Receipt { id: result.id })
+    }
+
+    fn verify_private(&self) -> Result<(), Error> {
+        let actor: User = self.get("/users/@me")?;
+        let guild: Guild = self.get(&format!("/guilds/{}", self.target.guild))?;
+        let channel: Channel = self.get(&format!("/channels/{}", self.target.channel))?;
+        let everyone_denied = channel.permission_overwrites.iter().any(|entry| {
+            entry.id == guild.id && entry.kind == 0 && entry.deny.0 & VIEW_CHANNEL != 0
+        });
+        let view_grants = || {
+            channel
+                .permission_overwrites
+                .iter()
+                .filter(|entry| entry.allow.0 & VIEW_CHANNEL != 0)
+        };
+        if guild.id != self.target.guild
+            || channel.id != self.target.channel
+            || channel.guild_id != guild.id
+            || channel.kind != 0
+        {
+            return Err(Error::Privacy(
+                "the channel does not match the configured guild text channel",
+            ));
+        }
+        if !self.target.allowed_users.contains(&guild.owner_id) {
+            return Err(Error::Privacy(
+                "the guild owner is not in the configured allow list",
+            ));
+        }
+        if !guild.roles.iter().any(|role| role.id == guild.id) {
+            return Err(Error::Privacy(
+                "Discord did not report the guild's everyone role",
+            ));
+        }
+        if guild
+            .roles
+            .iter()
+            .any(|role| role.permissions.0 & ADMINISTRATOR != 0)
+        {
+            return Err(Error::Privacy(
+                "the test guild has a role with ADMINISTRATOR",
+            ));
+        }
+        if !everyone_denied {
+            return Err(Error::Privacy(
+                "the channel does not deny viewing to everyone",
+            ));
+        }
+        if channel
+            .permission_overwrites
+            .iter()
+            .any(|entry| !matches!(entry.kind, 0 | 1))
+        {
+            return Err(Error::Privacy("Discord reported an unknown overwrite type"));
+        }
+        if view_grants().any(|entry| entry.kind == 0) {
+            return Err(Error::Privacy("the channel grants VIEW_CHANNEL to a role"));
+        }
+        if view_grants()
+            .any(|entry| entry.id != actor.id && !self.target.allowed_users.contains(&entry.id))
+        {
+            return Err(Error::Privacy(
+                "the channel grants VIEW_CHANNEL to an unlisted member",
+            ));
+        }
+        Ok(())
+    }
+
+    fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, Error> {
+        let response = self
+            .http
+            .get(format!("{}{path}", self.endpoint))
+            .send()
+            .map_err(|_source| Error::Transport)?;
+        decode_response(response).map_err(|(error, _)| error)
+    }
+
+    fn mutate(&self, method: &Method, path: &str, body: &Value) -> Result<MessageRef, Error> {
+        let create = *method == Method::POST;
+        for attempt in 0..=1 {
+            self.verify_private()?;
+            let response = self
+                .http
+                .request(method.clone(), format!("{}{path}", self.endpoint))
+                .json(body)
+                .send()
+                .map_err(|_source| {
+                    if create {
+                        Error::UncertainCreate
+                    } else {
+                        Error::Transport
+                    }
+                })?;
+            let result: MessageRef = match decode_response(response) {
+                Ok(result) => result,
+                Err((_, Some(wait))) if attempt == 0 => {
+                    thread::sleep(wait);
+                    continue;
+                }
+                Err((error, _)) => {
+                    return Err(match error {
+                        Error::Http {
+                            status: 500..=599, ..
+                        }
+                        | Error::InvalidResponse
+                            if create =>
+                        {
+                            Error::UncertainCreate
+                        }
+                        other => other,
+                    });
+                }
+            };
+            if result.channel_id != self.target.channel {
+                return Err(if create {
+                    Error::UncertainCreate
+                } else {
+                    Error::InvalidResponse
+                });
+            }
+            return Ok(result);
+        }
+        unreachable!("the last attempt always returns")
+    }
+}
+
+fn mention_settings() -> Value {
+    json!({"parse": []})
+}
+
+fn marker(body: &Value) -> Result<u32, Error> {
+    body["components"][0]["id"]
+        .as_u64()
+        .filter(|n| (1..=2_147_483_647).contains(n))
+        .and_then(|n| u32::try_from(n).ok())
+        .ok_or(Error::MissingMarker)
+}
+
+fn decode_response<T: DeserializeOwned>(
+    response: Response,
+) -> Result<T, (Error, Option<Duration>)> {
+    let status = response.status();
+    let wait_header = response
+        .headers()
+        .get(RETRY_AFTER)
+        .and_then(|h| h.to_str().ok())
+        .and_then(|s| s.parse::<f64>().ok());
+    let mut reader = response.take(MAX_REPLY_BYTES + 1);
+    let mut data = Vec::new();
+    reader
+        .read_to_end(&mut data)
+        .map_err(|_source| (Error::InvalidResponse, None))?;
+    if data.len() as u64 > MAX_REPLY_BYTES {
+        return Err((Error::InvalidResponse, None));
+    }
+    if status.is_success() {
+        return serde_json::from_slice(&data).map_err(|_source| (Error::InvalidResponse, None));
+    }
+    let refused: Value = serde_json::from_slice(&data).unwrap_or(Value::Null);
+    let wait = if status == StatusCode::TOO_MANY_REQUESTS {
+        refused["retry_after"]
+            .as_f64()
+            .or(wait_header)
+            .filter(|&n| (0.0..=30.0).contains(&n))
+            .and_then(|n| Duration::try_from_secs_f64(n).ok())
+    } else {
+        None
+    };
+    Err((
+        Error::Http {
+            status: status.as_u16(),
+            code: refused["code"].as_u64(),
+        },
+        wait,
+    ))
+}
+
+fn nonce() -> Result<String, Error> {
+    use std::fmt::Write as _;
+    let mut bytes = [0; 12];
+    getrandom::fill(&mut bytes).map_err(|_source| Error::Nonce)?;
+    let mut nonce = String::with_capacity(24);
+    for byte in bytes {
+        write!(nonce, "{byte:02x}").expect("writing to a String cannot fail");
+    }
+    Ok(nonce)
+}
+
+#[derive(Deserialize)]
+struct User {
+    id: Snowflake,
+}
+
+#[derive(Deserialize)]
+struct Guild {
+    id: Snowflake,
+    owner_id: Snowflake,
+    roles: Vec<Role>,
+}
+
+#[derive(Deserialize)]
+struct Role {
+    id: Snowflake,
+    permissions: Permissions,
+}
+
+#[derive(Deserialize)]
+struct Channel {
+    id: Snowflake,
+    guild_id: Snowflake,
+    #[serde(rename = "type")]
+    kind: u8,
+    permission_overwrites: Vec<Overwrite>,
+}
+
+#[derive(Deserialize)]
+struct Overwrite {
+    id: Snowflake,
+    #[serde(rename = "type")]
+    kind: u8,
+    allow: Permissions,
+    deny: Permissions,
+}
+
+#[derive(Deserialize)]
+#[serde(try_from = "String")]
+struct Permissions(u64);
+
+impl TryFrom<String> for Permissions {
+    type Error = std::num::ParseIntError;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        text.parse().map(Self)
+    }
+}
+
+#[derive(Deserialize)]
+struct MessageRef {
+    id: Snowflake,
+    channel_id: Snowflake,
+}
+
+#[derive(Deserialize)]
+struct ExistingMessage {
+    id: Snowflake,
+    channel_id: Snowflake,
+    author: User,
+    components: Vec<Value>,
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::sync::mpsc::{self, Receiver};
+
+    use super::*;
+
+    fn target() -> Target {
+        serde_json::from_value(json!({"guild":"10","channel":"11","allowed_users":["12"]})).unwrap()
+    }
+
+    fn private(guild: &str, deny: &str) -> [(u16, Value); 3] {
+        [
+            (200, json!({"id":"13"})),
+            (
+                200,
+                json!({"id":"10","owner_id":"12","roles":[{"id":"10","permissions":"0"}]}),
+            ),
+            (
+                200,
+                json!({"id":"11","guild_id":guild,"type":0,"permission_overwrites":[
+                    {"id":"10","type":0,"allow":"0","deny":deny},
+                ]}),
+            ),
+        ]
+    }
+
+    fn message() -> Value {
+        json!({"flags":32768,"components":[{"id":7,"type":10,"content":"Hello"}]})
+    }
+
+    fn server(replies: Vec<(u16, Value)>) -> (DiscordClient, Receiver<(String, Value)>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let (sender, received) = mpsc::channel();
+        thread::spawn(move || {
+            for (status, reply) in replies {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut reader = BufReader::new(&mut stream);
+                let mut request = String::new();
+                reader.read_line(&mut request).unwrap();
+                let mut size = 0;
+                for line in reader.by_ref().lines() {
+                    let line = line.unwrap();
+                    if line.is_empty() {
+                        break;
+                    }
+                    if let Some((key, value)) = line.split_once(':')
+                        && key.eq_ignore_ascii_case("content-length")
+                    {
+                        size = value.trim().parse::<usize>().unwrap();
+                    }
+                }
+                let mut body = vec![0; size];
+                reader.read_exact(&mut body).unwrap();
+                let sent = if body.is_empty() {
+                    Value::Null
+                } else {
+                    serde_json::from_slice(&body).unwrap()
+                };
+                sender.send((request, sent)).unwrap();
+                let reply = reply.to_string();
+                write!(stream, "HTTP/1.1 {status} Result\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len()).unwrap();
+            }
+        });
+        (
+            DiscordClient::at(target(), "example-value", &endpoint).unwrap(),
+            received,
+        )
+    }
+
+    #[test]
+    fn post_checks_the_guild_and_does_not_issue_a_request_on_mismatch() {
+        let (client, requests) = server(private("20", "1024").into());
+        assert!(matches!(client.post(&message()), Err(Error::Privacy(_))));
+        let received: Vec<_> = requests.into_iter().collect();
+        assert_eq!(received.len(), 3);
+        assert!(received.iter().all(|(line, _)| line.starts_with("GET ")));
+    }
+
+    #[test]
+    fn a_rate_limit_cannot_reuse_a_stale_privacy_check() {
+        let mut replies = private("10", "1024").to_vec();
+        replies.push((429, json!({"retry_after":0})));
+        replies.extend(private("10", "0"));
+        let (client, requests) = server(replies);
+        assert!(matches!(client.post(&message()), Err(Error::Privacy(_))));
+        let received: Vec<_> = requests.into_iter().collect();
+        let posts: Vec<_> = received
+            .iter()
+            .filter(|(line, _)| line.starts_with("POST "))
+            .collect();
+        assert_eq!(posts.len(), 1);
+        assert_eq!(posts[0].1["enforce_nonce"], true);
+        assert_eq!(posts[0].1["nonce"].as_str().unwrap().len(), 24);
+        assert_eq!(posts[0].1["allowed_mentions"]["parse"], json!([]));
+        assert_eq!(posts[0].1["components"][0]["id"], 7);
+    }
+
+    #[test]
+    fn the_retirement_patch_keeps_the_marker_and_disables_mentions() {
+        let mut replies = vec![
+            (200, json!({"id":"13"})),
+            (
+                200,
+                json!({"id":"20","channel_id":"11","author":{"id":"13"},"components":[
+                    {"type":10,"id":7,"content":"Kept"},
+                    {"type":1,"id":1,"components":[{"type":2,"id":2,"label":"Acknowledge"}]}
+                ]}),
+            ),
+        ];
+        replies.extend(private("10", "1024"));
+        replies.push((200, json!({"id":"20","channel_id":"11"})));
+        let (client, requests) = server(replies);
+        let current = client.editable("20".parse().unwrap()).unwrap();
+        let mut retired = current.body().clone();
+        retired["components"][1]["components"][0]["disabled"] = json!(true);
+        retired["allowed_mentions"] = json!({"parse":["everyone"]});
+        let result = client.edit(&current, &retired).unwrap();
+        assert_eq!(result.id.to_string(), "20");
+        let (line, patch) = requests.into_iter().last().unwrap();
+        assert!(line.starts_with("PATCH /channels/11/messages/20 "));
+        assert_eq!(patch["allowed_mentions"]["parse"], json!([]));
+        assert_eq!(
+            patch["components"][0],
+            json!({"id":7,"type":10,"content":"Kept"})
+        );
+        assert_eq!(patch["components"][1]["components"][0]["disabled"], true);
+    }
+
+    #[test]
+    fn post_confirms_a_created_message_in_the_configured_channel() {
+        let mut replies = private("10", "1024").to_vec();
+        replies.push((200, json!({"id":"20","channel_id":"11"})));
+        let (client, requests) = server(replies);
+        let receipt = client.post(&message()).unwrap();
+        assert_eq!(receipt.id.to_string(), "20");
+        let (route, body) = requests.into_iter().last().unwrap();
+        assert!(route.starts_with("POST /channels/11/messages "));
+        assert_eq!(body["flags"], 32768);
+        assert_eq!(body["components"][0]["content"], "Hello");
+    }
+
+    #[test]
+    fn a_http_error_never_exposes_the_http_body() {
+        let mut replies = private("10", "1024").to_vec();
+        replies.push((
+            403,
+            json!({"code":50013,"message":"example-value response details"}),
+        ));
+        let (client, _requests) = server(replies);
+        let error = client.post(&message()).unwrap_err().to_string();
+        assert!(error.contains("403") && error.contains("50013"));
+        assert!(!error.contains("example-value") && !error.contains("response details"));
+    }
+}

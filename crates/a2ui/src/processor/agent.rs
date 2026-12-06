@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 
 use super::{
     MessageProcessor, Outcome, Surface, check_binding_paths, check_catalog_version,
-    update_data_model, validation,
+    check_update_input, validation,
 };
 use crate::catalog::Caller;
 use crate::schema::pointer_token;
@@ -58,6 +58,7 @@ impl MessageProcessor {
     ) -> Result<(), A2uiError> {
         let mut seen = BTreeSet::new();
         let mut assumed = BTreeSet::new();
+        let mut known_models = BTreeSet::new();
         let mut outcome = Outcome::default();
         for (position, message) in messages.iter().enumerate() {
             let id = target(message);
@@ -104,8 +105,25 @@ impl MessageProcessor {
                 }
                 Message::DeleteSurface { surface_id } => {
                     assumed.remove(surface_id.as_str());
+                    known_models.remove(surface_id.as_str());
                 }
                 _ => {}
+            }
+            if let Message::UpdateDataModel {
+                surface_id,
+                path,
+                value,
+            } = message
+                && assumed.contains(surface_id.as_str())
+                && !known_models.contains(surface_id.as_str())
+            {
+                let path = path.as_deref().unwrap_or("/");
+                if path == "/" || path.is_empty() {
+                    known_models.insert(surface_id.as_str());
+                } else {
+                    check_update_input(path, value).map_err(|e| e.with_surface(surface_id))?;
+                    continue;
+                }
             }
             self.apply(message.clone(), self.config, &mut outcome)
                 .map_err(|failure| failure.first().clone())?;
@@ -154,7 +172,7 @@ impl MessageProcessor {
                     self.update_components(&mut trial, components, self.config)
                 }
                 Message::UpdateDataModel { path, value, .. } => {
-                    update_data_model(&mut trial.data_model, path.as_deref(), value.clone())
+                    check_update_input(path.as_deref().unwrap_or("/"), value)
                 }
                 _ => Ok(()),
             });
@@ -623,5 +641,26 @@ mod tests {
         )
         .unwrap_err();
         assert!(extra.message().contains("extra"));
+    }
+    #[test]
+    fn a_prior_write_does_not_guess_whether_numeric_keys_are_array_indices() {
+        let catalogs = [catalog("c", "Other")];
+        let write = |path, value| {
+            json!({"version": "1.0", "updateDataModel": {
+                "surfaceId": "s", "path": path, "value": value
+            }})
+        };
+        let index = write("/items/0", json!(1));
+        let key = write("/items/meta", json!(2));
+        check(&catalogs, &json!([index, key]), SurfaceMode::AssumeUnknown).unwrap();
+        let replace = write("/", json!({"items": []}));
+        assert!(
+            check(
+                &catalogs,
+                &json!([index, replace, key]),
+                SurfaceMode::AssumeUnknown,
+            )
+            .is_err()
+        );
     }
 }

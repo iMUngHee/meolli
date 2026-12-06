@@ -1,3 +1,156 @@
-//! The meolli command line.
+//! Input, configuration and transport wiring for the meolli commands.
 
-fn main() {}
+mod install;
+mod live;
+
+use std::error::Error;
+use std::fs::File;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+
+use clap::{Parser, Subcommand};
+use meolli_a2ui::A2uiError;
+use meolli_agent::{check_body, error_notice, local_error};
+
+const MAX_BODY: usize = 64 * 1024;
+
+#[derive(Debug, Parser)]
+#[command(version, about = "Compose and send interactive Discord surfaces")]
+struct Arguments {
+    #[command(subcommand)]
+    command: App,
+}
+
+#[derive(Debug, Subcommand)]
+enum App {
+    /// Check a response from a file or standard input.
+    Check { file: Option<PathBuf> },
+    /// Check a response and send it to a pager address.
+    Send {
+        address: String,
+        #[arg(allow_hyphen_values = true)]
+        body: Option<String>,
+    },
+    /// Install the skill that teaches agents how to compose a Discord surface.
+    Skill {
+        #[command(subcommand)]
+        command: Skill,
+    },
+    /// Post or edit a surface in the configured test channel.
+    Discord {
+        #[command(subcommand)]
+        command: Discord,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum Skill {
+    /// Install the generated skill for Claude Code and Codex.
+    Install,
+}
+
+#[derive(Debug, Subcommand)]
+enum Discord {
+    /// Post the body to the private test channel.
+    Post { file: Option<PathBuf> },
+    /// Edit a surface using its preceding bodies in chronological order.
+    Edit {
+        message_id: meolli_discord::Snowflake,
+        file: Option<PathBuf>,
+        #[arg(long, required = true)]
+        previous: Vec<PathBuf>,
+    },
+}
+
+fn main() -> ExitCode {
+    match run(Arguments::parse().command) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            let notice = error
+                .downcast_ref::<A2uiError>()
+                .map_or_else(|| local_error(None, &error.to_string()), error_notice);
+            eprintln!("{notice}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(app: App) -> Result<(), Box<dyn Error>> {
+    match app {
+        App::Check { file } => {
+            check_body(&read_body(file.as_deref())?)?;
+        }
+        App::Send { address, body } => {
+            if address.is_empty() || address.starts_with('-') {
+                return Err("invalid pager address".into());
+            }
+            let body = match body {
+                Some(body) => body,
+                None => read_body(None)?,
+            };
+            check_body(bounded_body(&body)?)?;
+            let sent = Command::new("pager")
+                .args(["send", "--", &address, &body])
+                .status()?;
+            if !sent.success() {
+                return Err(format!("pager send failed ({sent})").into());
+            }
+        }
+        App::Skill {
+            command: Skill::Install,
+        } => {
+            let installed = install::install()?;
+            println!("{}", installed.display());
+        }
+        App::Discord {
+            command: Discord::Post { file },
+        } => {
+            live::post(&read_body(file.as_deref())?)?;
+        }
+        App::Discord {
+            command:
+                Discord::Edit {
+                    message_id,
+                    file,
+                    previous,
+                },
+        } => {
+            live::edit(message_id, &read_body(file.as_deref())?, &previous)?;
+        }
+    }
+    Ok(())
+}
+
+fn read_body(path: Option<&Path>) -> Result<String, Box<dyn Error>> {
+    let mut body = String::new();
+    let limit = u64::try_from(MAX_BODY + 1).expect("the body limit fits in u64");
+    match path {
+        Some(path) if path != Path::new("-") => {
+            File::open(path)?.take(limit).read_to_string(&mut body)?;
+        }
+        _ => {
+            io::stdin().lock().take(limit).read_to_string(&mut body)?;
+        }
+    }
+    bounded_body(&body)?;
+    Ok(body)
+}
+
+fn bounded_body(body: &str) -> Result<&str, Box<dyn Error>> {
+    if body.len() > MAX_BODY {
+        return Err(format!("the response exceeds the {MAX_BODY}-byte pager limit").into());
+    }
+    if body.contains('\0') {
+        return Err("the response contains a NUL character".into());
+    }
+    Ok(body)
+}
+
+fn home() -> Result<PathBuf, Box<dyn Error>> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .ok_or_else(|| "cannot find the user home directory".into())
+}

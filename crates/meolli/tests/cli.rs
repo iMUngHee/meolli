@@ -1,0 +1,193 @@
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+
+use serde_json::{Value, json};
+
+const CLI: &str = env!("CARGO_BIN_EXE_meolli");
+const CATALOG: &str = "urn:meolli:catalog:discord:v1";
+
+fn run(home: &Path, args: &[&str], input: &str) -> Output {
+    let mut command = Command::new(CLI);
+    for key in ["HOME", "PATH"] {
+        Command::env(&mut command, key, home);
+    }
+    for key in ["MEOLLI_CONFIG", "XDG_CONFIG_HOME", "XDG_DATA_HOME"] {
+        Command::env_remove(&mut command, key);
+    }
+    let mut process = command
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    process
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    process.wait_with_output().unwrap()
+}
+
+fn tagged(value: &Value) -> String {
+    format!("<a2ui-json>{value}</a2ui-json>")
+}
+
+fn diagnostic(output: &Output) -> String {
+    String::from_utf8(output.stderr.clone()).unwrap()
+}
+
+#[test]
+fn local_check_handles_text_and_fails_with_a_part_number() {
+    let home = tempfile::tempdir().unwrap();
+    assert!(run(home.path(), &["check"], "Hello").status.success());
+    let bad = run(home.path(), &["check"], "One\n<a2ui-json>[");
+    assert!(!bad.status.success());
+    assert!(diagnostic(&bad).starts_with("meolli error in part 2"));
+    let huge = run(home.path(), &["check"], &"x".repeat(20_001));
+    assert!(!huge.status.success());
+    assert!(diagnostic(&huge).contains("five Discord messages"));
+    assert!(
+        !run(home.path(), &["check"], "[bad](http://example.org)")
+            .status
+            .success()
+    );
+    let file = home.path().join("body.txt");
+    std::fs::write(&file, "Meolli renders prose too").unwrap();
+    assert!(
+        run(home.path(), &["check", file.to_str().unwrap()], "")
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn discord_applies_known_surfaces_per_message() {
+    let home = tempfile::tempdir().unwrap();
+    let create = tagged(&json!({"version":"1.0","createSurface":{
+        "surfaceId":"surface","catalogId": CATALOG,"components":[
+            {"id":"root","component":"Message","children":["caption"]}
+        ]
+    }}));
+    let update = tagged(&json!({"version":"1.0","updateComponents":{
+        "surfaceId":"surface","components":[
+            {"id":"caption","component":"TextDisplay","content":"Hello"}
+        ]
+    }}));
+    let output = run(home.path(), &["check"], &format!("{create}\n{update}"));
+    assert!(!output.status.success());
+    assert!(diagnostic(&output).contains("Dangling reference"));
+}
+
+#[test]
+fn prior_surface_updates_check_only_available_facts() {
+    let home = tempfile::tempdir().unwrap();
+    let text = |content: &str| {
+        tagged(&json!({"version":"1.0","updateComponents":{
+            "surfaceId":"prior","components":[{"id":"caption","component":"TextDisplay","content":content}]
+        }}))
+    };
+    assert!(
+        run(home.path(), &["check"], &text("Hello"))
+            .status
+            .success()
+    );
+    let long = run(home.path(), &["check"], &text(&"x".repeat(4001)));
+    assert!(!long.status.success());
+    assert!(diagnostic(&long).contains("4000 characters"));
+    let writes = tagged(&json!([
+        {"version":"1.0","updateDataModel":{"surfaceId":"prior","path":"/items/0","value":1}},
+        {"version":"1.0","updateDataModel":{"surfaceId":"prior","path":"/items/meta","value":2}}
+    ]));
+    assert!(run(home.path(), &["check"], &writes).status.success());
+    let invalid_path = tagged(&json!({"version":"1.0","updateDataModel":{
+        "surfaceId":"prior","path":"relative","value":1
+    }}));
+    let invalid = run(home.path(), &["check"], &invalid_path);
+    assert!(!invalid.status.success());
+    assert!(diagnostic(&invalid).contains("Invalid path syntax"));
+
+    let trigger = tagged(&json!({"version":"1.0","updateComponents":{
+        "surfaceId":"prior","components":[{"id":"trigger","component":"Button","label":"Open"}]
+    }}));
+    assert!(run(home.path(), &["check"], &trigger).status.success());
+}
+
+#[test]
+fn a_renderer_call_is_refused_for_the_discord_catalog() {
+    let home = tempfile::tempdir().unwrap();
+    let call = tagged(&json!({"version":"1.0","callRendererFunction":{
+        "functionCallId":"call", "callFunction":{"@call":"format","catalogId":CATALOG}
+    }}));
+    let output = run(home.path(), &["check"], &call);
+    assert!(!output.status.success());
+    let error = diagnostic(&output);
+    assert!(error.contains("INVALID_FUNCTION_CALL"));
+    assert!(error.contains("\"functionCallId\":\"call\""));
+}
+
+#[cfg(unix)]
+#[test]
+fn send_keeps_the_body_positional_and_validates_before_running_pager() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let home = tempfile::tempdir().unwrap();
+    let pager = home.path().join("pager");
+    std::fs::write(
+        &pager,
+        "#!/bin/sh\nprintf '%s\\n' \"$@\"\nif [ \"$3\" = refused ]; then exit 7; fi\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&pager, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let valid = run(home.path(), &["send", "home@discord", "hello world"], "");
+    assert!(valid.status.success(), "{}", diagnostic(&valid));
+    assert_eq!(valid.stdout, b"send\n--\nhome@discord\nhello world\n");
+    let flag = run(home.path(), &["send", "home@discord"], "--human");
+    assert!(flag.status.success(), "{}", diagnostic(&flag));
+    assert_eq!(flag.stdout, b"send\n--\nhome@discord\n--human\n");
+    let bad = run(home.path(), &["send", "home@discord"], "<a2ui-json>bad");
+    assert!(!bad.status.success());
+    assert_eq!(bad.stdout, b"");
+    let refused = run(home.path(), &["send", "refused", "Hello"], "");
+    assert!(!refused.status.success());
+    assert!(diagnostic(&refused).contains("pager send failed"));
+}
+
+#[cfg(unix)]
+#[test]
+fn skill_installs_and_reinstalls_without_discord_configuration() {
+    let home = tempfile::tempdir().unwrap();
+    let canonical = home.path().join(".local/share/meolli/skills/meolli");
+    for _ in 0..2 {
+        let out = run(home.path(), &["skill", "install"], "");
+        assert!(out.status.success(), "{}", diagnostic(&out));
+    }
+    let skill = std::fs::read_to_string(canonical.join("SKILL.md")).unwrap();
+    assert!(skill.contains("### Examples:"));
+    assert!(skill.contains("The report is ready for review."));
+    assert!(skill.contains("meolli send <address>"));
+    assert!(skill.contains("letters, digits and underscores"));
+    assert!(!skill.contains("\"File\":"));
+    for relative in [".claude/skills/meolli", ".agents/skills/meolli"] {
+        assert_eq!(
+            std::fs::read_link(home.path().join(relative)).unwrap(),
+            canonical
+        );
+    }
+}
+
+#[test]
+fn skill_install_refuses_an_unmanaged_skill_in_place() {
+    let home = tempfile::tempdir().unwrap();
+    let canonical = home.path().join(".local/share/meolli/skills/meolli");
+    std::fs::create_dir_all(&canonical).unwrap();
+    std::fs::write(canonical.join("SKILL.md"), "custom skill").unwrap();
+    let out = run(home.path(), &["skill", "install"], "");
+    assert!(!out.status.success());
+    assert_eq!(
+        std::fs::read_to_string(canonical.join("SKILL.md")).unwrap(),
+        "custom skill"
+    );
+    assert!(!home.path().join(".claude/skills/meolli").exists());
+}

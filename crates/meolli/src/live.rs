@@ -1,0 +1,180 @@
+//! Runs the opt-in post and edit commands in the configured private test channel.
+
+use std::error::Error;
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use meolli_a2ui::MessageProcessor;
+use meolli_agent::{ResponsePart, check_body};
+use meolli_discord::{DiscordClient, Snowflake, Target};
+use meolli_discord_render::{
+    DiscordCheck, MAX_NODES, RenderContext, SendMarker, processor, render_message,
+    render_plain_text, retire, split_plain_text,
+};
+use serde_json::Value;
+
+pub(crate) fn post(body: &str) -> Result<(), Box<dyn Error>> {
+    let mut state = processor();
+    let parts = apply(&mut state, body)?;
+    let destination = only_surface(&state)?;
+    let surface = destination
+        .map(|id| render(&state, id, marker()?, 0))
+        .transpose()?;
+    let last = parts
+        .iter()
+        .rposition(|part| matches!(part, ResponsePart::Payload(_)));
+    let mut outgoing = Vec::new();
+    for (index, part) in parts.into_iter().enumerate() {
+        match part {
+            ResponsePart::Text(text) => {
+                for part in split_plain_text(text)? {
+                    outgoing.push((None, render_plain_text(part, marker()?)));
+                }
+            }
+            ResponsePart::Payload(_) if last == Some(index) => {
+                if let Some(message) = &surface {
+                    outgoing.push((destination, message.clone()));
+                }
+            }
+            ResponsePart::Payload(_) => {}
+        }
+    }
+    if outgoing.is_empty() {
+        return Err("the response contains no message to post".into());
+    }
+    let client = configured_client()?;
+    for (id, message) in outgoing {
+        let receipt = client.post(&message)?;
+        if let Some(id) = id {
+            println!("surface {id} {}", receipt.id);
+        } else {
+            println!("text {}", receipt.id);
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn edit(
+    message_id: Snowflake,
+    body: &str,
+    previous: &[PathBuf],
+) -> Result<(), Box<dyn Error>> {
+    let mut state = processor();
+    for file in previous {
+        let prior = crate::read_body(Some(file))?;
+        apply(&mut state, &prior)?;
+    }
+    let surface = only_surface(&state)?
+        .ok_or("earlier bodies must define the surface to edit")?
+        .to_owned();
+    apply(&mut state, body)?;
+    let after = only_surface(&state)?;
+    if after.is_some_and(|id| id != surface) {
+        return Err("the edit cannot replace the surface with a different surface".into());
+    }
+    let client = configured_client()?;
+    let existing = client.editable(message_id)?;
+    let message = match after {
+        Some(id) => {
+            let marker =
+                SendMarker::new(existing.marker()).ok_or("the message has no valid send marker")?;
+            let revision = u64::try_from(previous.len())?;
+            render(&state, id, marker, revision)?
+        }
+        None => retire(existing.body()),
+    };
+    let receipt = client.edit(&existing, &message)?;
+    let kind = if after.is_some() {
+        "surface"
+    } else {
+        "retired"
+    };
+    println!("{kind} {surface} {}", receipt.id);
+    Ok(())
+}
+
+fn apply<'a>(
+    state: &mut MessageProcessor<DiscordCheck>,
+    body: &'a str,
+) -> Result<Vec<ResponsePart<'a>>, Box<dyn Error>> {
+    let parts = check_body(body)?;
+    for part in &parts {
+        if let ResponsePart::Payload(payload) = part {
+            for message in payload.messages() {
+                state.process(message).map_err(|failure| failure.error)?;
+            }
+        }
+    }
+    Ok(parts)
+}
+
+fn only_surface(state: &MessageProcessor<DiscordCheck>) -> Result<Option<&str>, Box<dyn Error>> {
+    if state.surfaces().len() > 1 {
+        return Err("the manual Discord command accepts one surface per body".into());
+    }
+    Ok(state.surfaces().keys().next().map(String::as_str))
+}
+
+fn render(
+    state: &MessageProcessor<DiscordCheck>,
+    surface: &str,
+    marker: SendMarker,
+    revision: u64,
+) -> Result<Value, Box<dyn Error>> {
+    let view = state
+        .view(surface)
+        .ok_or("there is no known surface to render")?;
+    Ok(render_message(
+        &view.resolve(MAX_NODES)?,
+        &RenderContext { marker, revision },
+    )
+    .ok_or("the surface needs a Message root before it can be posted")?
+    .body)
+}
+
+fn marker() -> Result<SendMarker, Box<dyn Error>> {
+    let mut bytes = [0; 4];
+    getrandom::fill(&mut bytes).map_err(|_source| "could not generate a send marker")?;
+    let id = (u32::from_le_bytes(bytes) & 0x7fff_ffff).max(1);
+    Ok(SendMarker::new(id).expect("a nonzero 31-bit value is a send marker"))
+}
+
+fn configured_client() -> Result<DiscordClient, Box<dyn Error>> {
+    let config_dir = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or(crate::home()?.join(".config"))
+        .join("meolli");
+    let config = std::env::var_os("MEOLLI_CONFIG")
+        .map_or_else(|| config_dir.join("config.json"), PathBuf::from);
+    let target: Target = serde_json::from_slice(&fs::read(config)?)
+        .map_err(|_source| "invalid Discord test configuration")?;
+    let token = read_token(&config_dir.join("token"))?;
+    Ok(DiscordClient::new(target, &token)?)
+}
+
+fn read_token(path: &Path) -> Result<String, Box<dyn Error>> {
+    let file = fs::File::open(path).map_err(|_source| "cannot open the Discord bot token file")?;
+    let metadata = file
+        .metadata()
+        .map_err(|_source| "cannot inspect the Discord bot token file")?;
+    if !metadata.is_file() || metadata.len() > 4096 {
+        return Err("invalid Discord bot token file".into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        if metadata.permissions().mode() & 0o077 != 0 {
+            return Err("the Discord bot token file should be readable only by its owner".into());
+        }
+    }
+    let mut text = String::new();
+    file.take(4097)
+        .read_to_string(&mut text)
+        .map_err(|_source| "cannot read the Discord bot token file")?;
+    if text.len() > 4096 {
+        return Err("invalid Discord bot token file".into());
+    }
+    Ok(text)
+}

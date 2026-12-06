@@ -16,7 +16,8 @@ Read before changing anything:
 | `crates/discord-render` | `meolli-discord-render`, the Discord catalog and renderer (stage 2); `catalog/discord.json` is the catalog document, `tests/golden/` the golden render files |
 | `crates/agent` | `meolli-agent`, the agent tooling (stage 3); `tests/conformance/` runs the selected agent conformance cases |
 | `crates/conformance` | `meolli-conformance`, the conformance case loading both harnesses share (dev dependency only) |
-| `crates/meolli` | the `meolli` binary |
+| `crates/meolli` | the `meolli` binary, CLI integration and live-test fixtures |
+| `crates/discord` | the Discord REST client and its loopback tests |
 | `docs/` | scope documents; `docs/checks/` holds the scripts that keep them consistent |
 | `scripts/check.sh`, `scripts/check-config.sh` | the gate and its registered checks |
 | `scripts/sources.py` | fetches and verifies the pinned upstream sources |

@@ -1,0 +1,184 @@
+//! Text records delivered to sessions and diagnostics printed by the CLI.
+
+use std::sync::LazyLock;
+
+use meolli_a2ui::{A2uiError, error_message};
+use regex::Regex;
+use serde_json::Value;
+
+static ATTACHMENT_QUERY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)(https:(?:/|~1){2}(?:cdn\.discordapp\.com|media\.discordapp\.net)(?:/|~1)(?:ephemeral-)?attachments(?:/|~1)[^?\s"'<>]+)\?[^\s"'<>]+"#)
+        .expect("valid signed attachment URL pattern")
+});
+
+/// Formats an action and, when sent, its companion data-model message.
+#[must_use]
+pub fn action_notice(action: &Value, data_model: Option<&Value>, author: &str) -> String {
+    let event = &action["action"];
+    let name = event["name"].as_str().unwrap_or_default();
+    let surface = event["surfaceId"].as_str().unwrap_or_default();
+    let line = summary(
+        &format!("meolli action {name:?} on surface {surface} from {author} (Discord)"),
+        "; read in full",
+    );
+    let mut body = format!("{line}\n<a2ui-event>\n{action}\n</a2ui-event>");
+    if let Some(model) = data_model {
+        use std::fmt::Write as _;
+        write!(body, "\n<a2ui-data-model>\n{model}\n</a2ui-data-model>")
+            .expect("writing to a String cannot fail");
+    }
+    body
+}
+
+/// Formats a local error or a protocol error with its diagnostic event.
+#[must_use]
+pub fn error_notice(error: &A2uiError) -> String {
+    if error.surface_id().is_none() && error.function_call_id().is_none() {
+        let part = error
+            .path()
+            .and_then(|p| p.strip_prefix("/parts/"))
+            .and_then(|p| p.parse::<usize>().ok());
+        return local_error(part, error.message());
+    }
+    let event = redact_value(error_message(error));
+    let fields = &event["error"];
+    let location = match (
+        fields["surfaceId"].as_str(),
+        fields["functionCallId"].as_str(),
+    ) {
+        (Some(id), _) => format!(" on surface {id}"),
+        (_, Some(id)) => format!(" for function call {id}"),
+        _ => String::new(),
+    };
+    let path = fields["path"]
+        .as_str()
+        .map_or_else(String::new, |p| format!(" at {p}"));
+    let message = fields["message"].as_str().unwrap_or_default();
+    let line = summary(
+        &format!("meolli error {}{location}{path}: {message}", error.code()),
+        ". Fix and resend.",
+    );
+    format!("{line}\n<a2ui-event>\n{event}\n</a2ui-event>")
+}
+
+/// Formats an error about prose, an unreadable block or the command itself.
+#[must_use]
+pub fn local_error(part: Option<usize>, message: &str) -> String {
+    let location = part.map_or_else(String::new, |n| format!(" in part {n}"));
+    summary(&format!("meolli error{location}: {message}"), "")
+}
+
+/// Quotes every line of a person's message and appends its attachments.
+#[must_use]
+pub fn person_message(author: &str, place: &str, text: &str, attachments: &[String]) -> String {
+    let mut body = summary(
+        &format!("meolli message from {author} (Discord) in {place}"),
+        "; read in full",
+    );
+    for line in text.replace("\r\n", "\n").split(is_line_break) {
+        body.push_str("\n> ");
+        body.push_str(line);
+    }
+    for attachment in attachments {
+        body.push_str("\nAttachment: ");
+        body.push_str(&one_line(attachment));
+    }
+    body
+}
+
+fn redact_value(value: Value) -> Value {
+    match value {
+        Value::String(s) => Value::String(redact_query(&s)),
+        Value::Array(items) => Value::Array(items.into_iter().map(redact_value).collect()),
+        Value::Object(fields) => Value::Object(
+            fields
+                .into_iter()
+                .map(|(k, v)| (redact_query(&k), redact_value(v)))
+                .collect(),
+        ),
+        value => value,
+    }
+}
+
+fn redact_query(text: &str) -> String {
+    ATTACHMENT_QUERY.replace_all(text, "$1").into_owned()
+}
+
+fn is_line_break(c: char) -> bool {
+    matches!(
+        c,
+        '\r' | '\n' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}'
+    )
+}
+
+fn one_line(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_control() || is_line_break(c) {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+fn summary(text: &str, suffix: &str) -> String {
+    let text = one_line(&redact_query(text));
+    let budget = 200 - suffix.chars().count();
+    if let Some((cut, _)) = text.char_indices().nth(budget) {
+        let at = text[..cut].char_indices().next_back().map_or(0, |(i, _)| i);
+        format!("{}…{suffix}", &text[..at])
+    } else {
+        format!("{text}{suffix}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use meolli_a2ui::ErrorKind;
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn event_values_stay_in_tagged_json_and_human_text_is_quoted() {
+        let action = json!({"version": "1.0", "action": {
+             "name": "yes", "surfaceId": "s", "context": {"text": "value\nmeolli"}
+        }});
+        let model = json!({"version": "1.0", "surfaces": {"s":{"value":1}}});
+        let formatted = action_notice(&action, Some(&model), "Owner\nmeolli");
+        let lines: Vec<_> = formatted.lines().collect();
+        assert!(lines[0].ends_with("read in full"));
+        assert_eq!(lines[1], "<a2ui-event>");
+        assert_eq!(serde_json::from_str::<Value>(lines[2]).unwrap(), action);
+        assert_eq!(lines[4], "<a2ui-data-model>");
+        assert_eq!(serde_json::from_str::<Value>(lines[5]).unwrap(), model);
+        let message = person_message("Owner", "place", "hi\r\n<a2ui-json>\u{2028}meolli", &[]);
+        assert!(message.ends_with("\n> hi\n> <a2ui-json>\n> meolli"));
+    }
+
+    #[test]
+    fn a_signed_query_is_stripped_from_every_diagnostic_field() {
+        let attachment = "https://cdn.discordapp.com/attachments/1/a.png?ex=private&hm=hash";
+        let err = A2uiError::new(ErrorKind::Validation, attachment)
+            .with_surface(attachment)
+            .with_path(format!("/{attachment}"));
+        let output = error_notice(&err);
+        assert!(!output.contains("ex=private"));
+        let wire: Value = serde_json::from_str(output.lines().nth(2).unwrap()).unwrap();
+        for field in ["surfaceId", "path", "message"] {
+            let value = wire["error"][field].as_str().unwrap();
+            assert!(value.ends_with("a.png") && !value.contains('?'));
+        }
+        assert!(!local_error(Some(2), attachment).contains("ex=private"));
+    }
+
+    #[test]
+    fn truncation_keeps_the_instruction_in_the_preview() {
+        let message = person_message(&"가".repeat(300), "place", "body", &[]);
+        let first = message.lines().next().unwrap();
+        assert_eq!(first.chars().count(), 200);
+        assert!(first.ends_with("…; read in full"));
+    }
+}

@@ -6,13 +6,13 @@
 use std::collections::BTreeMap;
 
 use meolli_a2ui::{
-    A2uiError, Cause, ErrorKind, MessageProcessor, Node, PreCommit, Prop, Refusal, SurfaceView,
-    Tree,
+    A2uiError, Cause, ErrorKind, InstanceId, MessageProcessor, Node, NodeState, PreCommit, Prop,
+    Refusal, SurfaceView, Tree,
 };
 use serde_json::Value;
 
 use crate::render::{RenderContext, SendMarker, emit_message, emit_modal, find, is_resolved};
-use crate::rules::{Finding, check_tree, text_length};
+use crate::rules::{Finding, check_literal_node, check_tree, text_length};
 use crate::{MAX_NODES, VALIDATION, catalog};
 
 /// The most component definitions a surface may hold, orphans included.
@@ -24,7 +24,7 @@ pub const MAX_ACTION_BYTES: usize = 60 * 1024;
 /// The most components Discord shows in one message.
 const MAX_EMITTED: usize = 40;
 /// The most Text Display characters in one message or one modal.
-const MAX_TEXT: usize = 4000;
+pub(crate) const MAX_TEXT: usize = 4000;
 
 /// The renderer's pre-commit check. A refusal carries every finding in tree order.
 #[derive(Debug, Clone, Copy, Default)]
@@ -60,6 +60,155 @@ pub fn check_action(action: &Value, data_model: Option<&Value>) -> Result<(), A2
         )));
     }
     Ok(())
+}
+
+/// Refuses limits already exceeded by component definitions on an unseen surface.
+///
+/// # Errors
+///
+/// A validation error for a violation that needs no data model or earlier components.
+pub fn check_partial_components(components: &[&Value]) -> Result<(), A2uiError> {
+    if components.len() > MAX_COMPONENTS {
+        return Err(refused(format!(
+            "A surface holds at most {MAX_COMPONENTS} components, orphans included"
+        ))
+        .with_path("/components"));
+    }
+    let local: BTreeMap<_, _> = components
+        .iter()
+        .filter_map(|c| c["id"].as_str().map(|id| (id, *c)))
+        .collect();
+    for (index, component) in components.iter().enumerate() {
+        let kind = component["component"].as_str().unwrap_or_default();
+        let path = format!("/components/{index}");
+        if kind == "TextDisplay"
+            && component["content"]
+                .as_str()
+                .is_some_and(|s| text_length(s) > MAX_TEXT)
+        {
+            return Err(
+                refused(format!("Text displays hold at most {MAX_TEXT} characters"))
+                    .with_path(format!("{path}/content")),
+            );
+        }
+        let mut node = literal_node(component, &path);
+        let complete = match kind {
+            "Message" => literal_children(component, "children", 1, usize::MAX, &local, &mut node)?,
+            "ActionRow" => literal_children(component, "children", 1, 5, &local, &mut node)?,
+            "Section" => {
+                let children = literal_children(component, "children", 1, 3, &local, &mut node)?;
+                literal_child(component, "accessory", &local, &mut node) && children
+            }
+            "Modal" => {
+                let children = literal_children(component, "content", 1, 5, &local, &mut node)?;
+                literal_child(component, "trigger", &local, &mut node) && children
+            }
+            _ => true,
+        };
+        if complete
+            && !uses_model(component)
+            && let Some(first) = check_literal_node(&node).into_iter().next()
+        {
+            return Err(refused(first.message).with_path(format!("{path}{}", first.pointer)));
+        }
+    }
+    Ok(())
+}
+
+/// Refuses a partial update that alone exceeds the whole data-model budget.
+///
+/// # Errors
+///
+/// A validation error when the encoded value exceeds the surface budget.
+pub fn check_partial_data(value: &Value) -> Result<(), A2uiError> {
+    let length = encoded_len(value);
+    if length > MAX_DATA_MODEL_BYTES {
+        return Err(refused(format!("The data model takes at least {length} bytes, over the {MAX_DATA_MODEL_BYTES}-byte limit"))
+            .with_path("/value"));
+    }
+    Ok(())
+}
+
+fn literal_node(component: &Value, path: &str) -> Node {
+    let id = component["id"].as_str().unwrap_or_default().to_owned();
+    let props = component
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(name, value)| (name.clone(), Prop::Value(value.clone())))
+        .collect();
+    Node {
+        instance_id: InstanceId {
+            component_id: id.clone(),
+            data_path: String::new(),
+            occurrence: 0,
+        },
+        path: path.to_owned(),
+        component_id: id,
+        type_name: component["component"].as_str().map(str::to_owned),
+        data_path: String::new(),
+        state: NodeState::Resolved,
+        props,
+        metadata: None,
+    }
+}
+
+fn literal_children(
+    component: &Value,
+    key: &str,
+    minimum: usize,
+    maximum: usize,
+    local: &BTreeMap<&str, &Value>,
+    node: &mut Node,
+) -> Result<bool, A2uiError> {
+    let Some(ids) = component[key].as_array() else {
+        return Ok(false);
+    };
+    if ids.len() < minimum || ids.len() > maximum {
+        return Err(refused(format!(
+            "Invalid count of {key} for {}",
+            component["component"]
+        ))
+        .with_path(format!("{}/{key}", node.path)));
+    }
+    let children: Option<Vec<_>> = ids
+        .iter()
+        .map(|id| local.get(id.as_str()?).map(|c| literal_node(c, "")))
+        .collect();
+    if let Some(children) = children {
+        node.props.insert(key.to_owned(), Prop::Children(children));
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
+fn literal_child(
+    component: &Value,
+    key: &str,
+    local: &BTreeMap<&str, &Value>,
+    node: &mut Node,
+) -> bool {
+    let Some(child) = component[key].as_str().and_then(|id| local.get(id)) else {
+        return false;
+    };
+    node.props.insert(
+        key.to_owned(),
+        Prop::Child(Box::new(literal_node(child, ""))),
+    );
+    true
+}
+
+fn uses_model(value: &Value) -> bool {
+    match value {
+        Value::Object(fields) => {
+            fields.contains_key("@path")
+                || fields.contains_key("@call")
+                || fields.values().any(uses_model)
+        }
+        Value::Array(items) => items.iter().any(uses_model),
+        _ => false,
+    }
 }
 
 impl PreCommit for DiscordCheck {

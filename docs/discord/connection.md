@@ -90,6 +90,8 @@ A callback tells the person their click worked, so whatever the click causes mus
 
 After a restart the same rules apply to what is stored: an entry in **sending** is released, because the request may have reached Discord and an acknowledged click must not be lost; an entry still **pending** was never sent and is discarded once its 3 seconds have passed. The one residual case is an unknown outcome that Discord did not in fact accept: the person may see "interaction failed" while the agent still receives the action.
 
+The stage 3 [manual tier](live.md) exercises the private test channel's post, edit and retirement operations.
+
 ## REST endpoints
 
 | Endpoint | Use |

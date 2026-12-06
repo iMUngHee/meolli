@@ -12,11 +12,13 @@ mod inbound;
 mod interact;
 mod render;
 mod rules;
+mod text;
 
 use meolli_a2ui::{Catalog, CatalogOptions, ValidationConfig};
 
 pub use check::{
-    DiscordCheck, MAX_ACTION_BYTES, MAX_COMPONENTS, MAX_DATA_MODEL_BYTES, check_action, processor,
+    DiscordCheck, MAX_ACTION_BYTES, MAX_COMPONENTS, MAX_DATA_MODEL_BYTES, check_action,
+    check_partial_components, check_partial_data, processor,
 };
 pub use inbound::token;
 pub use interact::{ControlEntry, ModalEntry, Origin, Outbound, Response, click, submit};
@@ -24,6 +26,7 @@ pub use render::{
     Control, RenderContext, Rendered, RenderedModal, SendMarker, render_message, render_modal,
     retire,
 };
+pub use text::{render_plain_text, split_plain_text};
 
 /// The catalog ID of meolli's Discord catalog.
 pub const CATALOG_ID: &str = "urn:meolli:catalog:discord:v1";

@@ -1319,17 +1319,24 @@ fn update_data_model(
     value: Value,
 ) -> Result<(), A2uiError> {
     let path = path.unwrap_or("/");
-    check_write_depth(path, &value).map_err(|e| e.with_path("/path"))?;
-    if let Err(e) = Pointer::parse(path)
-        && !e.message().contains("Forbidden path segment")
-    {
+    check_update_input(path, &value)?;
+    data.set(path, value)
+}
+
+/// Checks what an update proves on its own, without reading the target's data.
+fn check_update_input(path: &str, value: &Value) -> Result<(), A2uiError> {
+    check_write_depth(path, value).map_err(|e| e.with_path("/path"))?;
+    if let Err(e) = Pointer::parse(path) {
+        if e.message().contains("Forbidden path segment") {
+            return Err(e);
+        }
         return Err(A2uiError::new(
             ErrorKind::Validation,
             format!("Invalid path syntax '{path}': {}", e.message()),
         )
         .with_path("/path"));
     }
-    data.set(path, value)
+    Ok(())
 }
 
 #[cfg(test)]

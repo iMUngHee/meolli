@@ -1,0 +1,2 @@
+# Different derive dependencies require these versions of syn.
+allowed-duplicate-crates = ["syn"]

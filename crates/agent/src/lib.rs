@@ -4,18 +4,25 @@
 
 mod blocks;
 mod catalog;
+mod check;
+mod discord;
 mod format;
 mod lenient_json;
 mod prompt;
 mod pyjson;
 mod response;
 mod skill;
+mod text;
 
 pub use blocks::{CLOSE_TAG, OPEN_TAG, RawPart, has_format_content, unwrap, wrap};
 pub use catalog::{Transformer, provide, provide_document, transform};
+pub use check::check_body;
+pub use discord::{MANAGED_SKILL, discord_catalog, discord_skill};
 pub use format::DirectJsonFormat;
 pub use prompt::prompt_snippet;
 pub use response::{DirectJsonParser, DirectJsonPayload, ResponsePart, ResponseSyntax, decompile};
 pub use skill::{
     ExportError, ExportPlan, Skill, SkillFiles, SkillSet, monolithic_skill, skill_set,
 };
+
+pub use text::{action_notice, error_notice, local_error, person_message};

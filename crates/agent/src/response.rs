@@ -82,10 +82,12 @@ impl<'a> DirectJsonParser<'a> {
         };
         let parts = raw
             .into_iter()
-            .map(|part| match part {
+            .enumerate()
+            .map(|(index, part)| match part {
                 RawPart::Text(text) => Ok(ResponsePart::Text(text)),
                 RawPart::Block { content, is_final } => read_block(content, is_final)
-                    .map(|wire| ResponsePart::Payload(DirectJsonPayload(wire))),
+                    .map(|wire| ResponsePart::Payload(DirectJsonPayload(wire)))
+                    .map_err(|e| e.with_path(format!("/parts/{}", index + 1))),
             })
             .collect::<Result<Vec<_>, _>>()?;
         let wire = parts.iter().flat_map(|part| match part {
