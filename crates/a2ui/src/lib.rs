@@ -28,11 +28,12 @@ pub use catalog::{
 pub use data_model::{DataModel, MAX_LIST_INDEX};
 pub use error::{A2uiError, ErrorDetail, ErrorKind};
 pub use identifier::is_identifier;
-pub use message::{MAX_DEPTH, Message, PROTOCOL_VERSION, parse_payload};
+pub use message::{MAX_DEPTH, Message, PROTOCOL_VERSION, parse_messages, parse_payload};
 pub use pointer::{Pointer, resolve as resolve_path};
 pub use processor::{
     AcceptAll, Cause, MessageProcessor, Outcome, PreCommit, Preview, Refusal, Rejection,
-    StoredComponent, Surface, SurfaceView, check_catalog_version, error_message, select_catalog,
+    StoredComponent, Surface, SurfaceMode, SurfaceView, check_catalog_version, error_message,
+    select_catalog, validate_agent_payload,
 };
 pub use queue::{ChangeQueue, Lane};
 pub use resolve::{Binding, InstanceId, Node, NodeAction, NodeState, Prop, Tree};

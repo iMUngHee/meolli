@@ -454,6 +454,7 @@ dependencies = [
  "meolli-a2ui",
  "meolli-conformance",
  "meolli-discord-render",
+ "regex",
  "serde_json",
 ]
 

@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 meolli-a2ui = { path = "../a2ui" }
+regex = "1"
 serde_json = { version = "1", features = ["preserve_order"] }
 
 [dev-dependencies]

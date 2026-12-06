@@ -84,7 +84,19 @@ pub enum Message {
 pub fn parse_payload(payload: &Value) -> Result<Vec<Message>, A2uiError> {
     let mut flat = Vec::new();
     flatten(payload, 0, &mut flat)?;
-    flat.iter()
+    parse_messages(flat)
+}
+
+/// Parses a flat sequence of v1.0 wire messages, as a Direct JSON block carries.
+///
+/// # Errors
+///
+/// As in [`parse_payload`], with indices in the original message sequence.
+pub fn parse_messages<'a>(
+    messages: impl IntoIterator<Item = &'a Value>,
+) -> Result<Vec<Message>, A2uiError> {
+    messages
+        .into_iter()
         .enumerate()
         .map(|(i, m)| parse_message(m).map_err(|e| in_context(e, m, i)))
         .collect()

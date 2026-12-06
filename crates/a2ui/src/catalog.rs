@@ -1,7 +1,7 @@
 //! Catalogs: JSON documents that define the components and functions a surface may use.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use jsonschema::Validator;
 use serde_json::{Map, Value};
@@ -63,6 +63,11 @@ impl AllowedCallers {
             Self::RendererOrAgent => "rendererOrAgent",
         }
     }
+}
+
+pub(crate) enum Caller {
+    Agent,
+    Renderer,
 }
 
 /// Options for [`Catalog::from_json`].
@@ -136,8 +141,11 @@ impl Function {
 /// constants, external references (only the common types), user-activation metadata and
 /// component metadata. When `$defs.anyComponent` or `$defs.anyFunction` lists its entries,
 /// only those entries are loaded.
+#[derive(Debug, Clone)]
+pub struct Catalog(Arc<CatalogData>);
+
 #[derive(Debug)]
-pub struct Catalog {
+struct CatalogData {
     id: String,
     protocol_version: Option<String>,
     document: Value,
@@ -412,58 +420,61 @@ impl Catalog {
 
         let mut document = document.clone();
         document["catalogId"] = Value::String(id.clone());
-        Ok(Self {
+        Ok(Self(Arc::new(CatalogData {
             id,
             protocol_version,
             document,
             schema,
             components,
             functions,
-        })
+        })))
     }
 
     /// The catalog ID.
     #[must_use]
     pub fn id(&self) -> &str {
-        &self.id
+        &self.0.id
     }
 
     /// The protocol version the catalog declares, or `None` for a catalog written before
     /// v1.0, which may not serve a v1.0 surface.
     #[must_use]
     pub fn protocol_version(&self) -> Option<&str> {
-        self.protocol_version.as_deref()
+        self.0.protocol_version.as_deref()
     }
 
     /// The loaded components, by name.
     #[must_use]
     pub fn components(&self) -> &BTreeMap<String, Component> {
-        &self.components
+        &self.0.components
     }
 
     /// The loaded functions, by name.
     #[must_use]
     pub fn functions(&self) -> &BTreeMap<String, Function> {
-        &self.functions
+        &self.0.functions
     }
 
     /// Whether the catalog, with the common types it uses copied in, uses references and
     /// all of them resolve within it.
     #[must_use]
     pub fn is_self_contained(&self) -> bool {
-        schema::is_self_contained(self.schema.doc())
+        schema::is_self_contained(self.0.schema.doc())
     }
 
     /// The catalog document: the source document with its loaded entries and catalog ID.
     #[must_use]
     pub fn to_json(&self) -> Value {
-        let mut out = self.document.clone();
+        let mut out = self.0.document.clone();
         for (key, loaded) in [
             (
                 "components",
-                self.components.keys().collect::<BTreeSet<_>>(),
+                self.0.components.keys().collect::<BTreeSet<_>>(),
             ),
-            ("functions", self.functions.keys().collect::<BTreeSet<_>>()),
+            (
+                "functions",
+                self.0.functions.keys().collect::<BTreeSet<_>>(),
+            ),
         ] {
             if let Some(Value::Object(entries)) = out.get_mut(key) {
                 entries.retain(|name, _| loaded.contains(name));
@@ -475,14 +486,15 @@ impl Catalog {
     /// Whether the catalog defines the component type `name`.
     #[must_use]
     pub fn has_component(&self, name: &str) -> bool {
-        self.components.contains_key(name)
+        self.0.components.contains_key(name)
     }
 
     /// The schema the component type `name` declares for `property`, at its top level or
     /// in any `allOf`, `anyOf` or `oneOf` branch.
     #[must_use]
     pub fn property_schema(&self, name: &str, property: &str) -> Option<&Value> {
-        self.components
+        self.0
+            .components
             .get(name)
             .and_then(|c| find_property(&c.definition, property))
     }
@@ -496,7 +508,7 @@ impl Catalog {
     /// Whether the component type `name` composes the common `Checkable` mixin.
     #[must_use]
     pub fn is_checkable(&self, name: &str) -> bool {
-        self.components.get(name).is_some_and(|c| {
+        self.0.components.get(name).is_some_and(|c| {
             schema_parts(&c.definition).any(|part| {
                 part.get("$ref")
                     .and_then(Value::as_str)
@@ -517,13 +529,13 @@ impl Catalog {
         type_name: &str,
         instance: &Value,
     ) -> Result<(), A2uiError> {
-        let Some(component) = self.components.get(type_name) else {
-            return Err(unknown_component(type_name, &self.id));
+        let Some(component) = self.0.components.get(type_name) else {
+            return Err(unknown_component(type_name, &self.0.id));
         };
         let pointer = format!("/components/{}", pointer_token(type_name));
         let validator = component
             .validator
-            .get_or_init(|| schema::compile(self.schema.doc(), &pointer))
+            .get_or_init(|| schema::compile(self.0.schema.doc(), &pointer))
             .as_ref()
             .map_err(Clone::clone)?;
         schema::check(
@@ -544,28 +556,45 @@ impl Catalog {
         call: &Map<String, Value>,
         allow_unknown: bool,
     ) -> Result<(), A2uiError> {
+        self.check_call_for(call, allow_unknown, Caller::Renderer)
+    }
+
+    pub(crate) fn check_call_for(
+        &self,
+        call: &Map<String, Value>,
+        allow_unknown: bool,
+        caller: Caller,
+    ) -> Result<(), A2uiError> {
         let name = call
             .get("@call")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        let Some(function) = self.functions.get(name) else {
+        let Some(function) = self.0.functions.get(name) else {
             if allow_unknown {
                 return Ok(());
             }
             return Err(validation_error(format!(
                 "Unrecognized function '{name}' in catalog '{}'",
-                self.id
+                self.0.id
             )));
         };
-        if function.allowed_callers == AllowedCallers::AgentOnly {
-            return Err(validation_error(format!(
-                "Function '{name}' is agentOnly; a renderer cannot call it"
-            )));
+        match (caller, function.allowed_callers) {
+            (Caller::Renderer, AllowedCallers::AgentOnly) => {
+                return Err(validation_error(format!(
+                    "Function '{name}' is agentOnly; a renderer cannot call it"
+                )));
+            }
+            (Caller::Agent, AllowedCallers::RendererOnly) => {
+                return Err(validation_error(format!(
+                    "Function '{name}' is rendererOnly; an agent cannot call it"
+                )));
+            }
+            _ => {}
         }
         let pointer = format!("/functions/{}", pointer_token(name));
         let validator = function
             .validator
-            .get_or_init(|| schema::compile(self.schema.doc(), &pointer))
+            .get_or_init(|| schema::compile(self.0.schema.doc(), &pointer))
             .as_ref()
             .map_err(Clone::clone)?;
         let mut envelope = call.clone();
@@ -634,10 +663,10 @@ impl Catalog {
     ///
     /// A [`ErrorKind::Catalog`] error when the schema walk cannot finish.
     pub(crate) fn slots(&self, type_name: &str, instance: &Value) -> Result<Vec<Found>, A2uiError> {
-        if !self.components.contains_key(type_name) {
+        if !self.0.components.contains_key(type_name) {
             return Ok(Vec::new());
         }
-        let mut found = self.schema.find(
+        let mut found = self.0.schema.find(
             &format!("/components/{}", pointer_token(type_name)),
             instance,
         )?;
@@ -671,7 +700,7 @@ impl Catalog {
         for (path, call) in function_calls(instance) {
             let in_this_catalog = check_call_shape(call)
                 .map_err(|e| e.within(&path))?
-                .is_none_or(|id| id == self.id);
+                .is_none_or(|id| id == self.0.id);
             if in_this_catalog && !is_system_call(call) {
                 self.check_call(call, false).map_err(|e| e.within(&path))?;
             }

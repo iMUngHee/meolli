@@ -16,7 +16,7 @@ mod support;
 use std::sync::Arc;
 
 use libtest_mimic::{Arguments, Trial};
-use meolli_conformance::{Handler, Repo, Unhandled, case_trials, coverage, failing};
+use meolli_conformance::{Handler, Repo, case_trials, coverage, failing};
 
 const SELECTION: &str = include_str!("selection.json");
 
@@ -42,7 +42,7 @@ fn trials() -> Vec<Trial> {
         Err(message) => return vec![failing("conformance::setup", message)],
     };
     let mut trials = replays::trials(&repo);
-    let (cases, problems) = case_trials(&repo, SELECTION, handler, Unhandled::Problem);
+    let (cases, problems) = case_trials(&repo, SELECTION, handler);
     trials.extend(cases);
     trials.push(coverage("conformance::coverage", problems));
     trials

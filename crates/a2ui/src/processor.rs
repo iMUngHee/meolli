@@ -1,5 +1,9 @@
 //! The message processor: applies agent payloads to surfaces after validating them.
 
+mod agent;
+
+pub use agent::{SurfaceMode, validate_agent_payload};
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -817,12 +821,26 @@ impl<H: PreCommit> MessageProcessor<H> {
                 .map_err(|e| e.within(&format!("/components/{index}")))?;
             candidate.insert(id.to_owned(), stored);
         }
+        let graph = self.component_graph(&candidate, batch)?;
+        check_composition(&graph, &surface.id)?;
+        if let Some(config) = config {
+            check_topology(&graph, config)?;
+        }
+        surface.components = candidate;
+        Ok(())
+    }
+
+    fn component_graph(
+        &self,
+        components: &BTreeMap<String, StoredComponent>,
+        batch: &[Value],
+    ) -> Result<BTreeMap<String, GraphNode>, A2uiError> {
         let batch_ids: BTreeMap<&str, usize> = batch
             .iter()
             .enumerate()
             .filter_map(|(i, c)| c.get("id").and_then(Value::as_str).map(|id| (id, i)))
             .collect();
-        let graph: BTreeMap<String, GraphNode> = candidate
+        components
             .iter()
             .map(|(id, stored)| -> Result<(String, GraphNode), A2uiError> {
                 let catalog = self.catalogs.get(&stored.catalog_id);
@@ -839,13 +857,7 @@ impl<H: PreCommit> MessageProcessor<H> {
                 };
                 Ok((id.clone(), node))
             })
-            .collect::<Result<_, _>>()?;
-        check_composition(&graph, &surface.id)?;
-        if let Some(config) = config {
-            check_topology(&graph, config)?;
-        }
-        surface.components = candidate;
-        Ok(())
+            .collect()
     }
 
     /// Splits a component into envelope and properties, resolves its catalog and validates

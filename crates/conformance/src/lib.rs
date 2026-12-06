@@ -278,16 +278,6 @@ struct Selected {
     action: String,
 }
 
-/// What a harness does with a selected case whose action it has no handler for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Unhandled {
-    /// Report it as a problem of the coverage test.
-    Problem,
-    /// Register the case as an ignored test; the inventory check decides whether that is
-    /// allowed.
-    Ignore,
-}
-
 /// A failing trial carrying `message`.
 #[must_use]
 pub fn failing(name: &str, message: String) -> Trial {
@@ -327,13 +317,12 @@ fn load_suites<'a>(
 ///
 /// Each runs the handler of its action. Also returns the problems the coverage test
 /// reports: a case selected twice, missing from its suite, with another action than the
-/// suite says, or, with [`Unhandled::Problem`], without a handler.
+/// suite says, or without a handler.
 #[must_use]
 pub fn case_trials(
     repo: &Arc<Repo>,
     selection: &str,
     handler: fn(&str) -> Option<Handler>,
-    unhandled: Unhandled,
 ) -> (Vec<Trial>, Vec<String>) {
     let selected: Vec<Selected> = match serde_json::from_str(selection) {
         Ok(s) => s,
@@ -370,21 +359,15 @@ pub fn case_trials(
             ));
             continue;
         }
-        match (handler(&entry.action), unhandled) {
-            (Some(run), _) => {
-                let case = (*case).clone();
-                let repo = Arc::clone(repo);
-                trials.push(Trial::test(name.clone(), move || {
-                    run(&case, &repo, &name).map_err(Into::into)
-                }));
-            }
-            (None, Unhandled::Ignore) => {
-                trials.push(Trial::test(name, || Ok(())).with_ignored_flag(true));
-            }
-            (None, Unhandled::Problem) => {
-                problems.push(format!("{name}: action {} has no handler", entry.action));
-            }
-        }
+        let Some(run) = handler(&entry.action) else {
+            problems.push(format!("{name}: action {} has no handler", entry.action));
+            continue;
+        };
+        let case = (*case).clone();
+        let repo = Arc::clone(repo);
+        trials.push(Trial::test(name.clone(), move || {
+            run(&case, &repo, &name).map_err(Into::into)
+        }));
     }
     (trials, problems)
 }

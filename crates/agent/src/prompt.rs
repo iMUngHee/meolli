@@ -15,10 +15,7 @@ use serde_json::{Map, Value};
 use crate::catalog::document;
 use crate::pyjson::{compact, indented};
 
-/// The tag that opens a direct JSON block.
-pub const OPEN_TAG: &str = "<a2ui-json>";
-/// The tag that closes a direct JSON block.
-pub const CLOSE_TAG: &str = "</a2ui-json>";
+use crate::blocks::{CLOSE_TAG, OPEN_TAG};
 
 const SCHEMA_BLOCK_START: &str = "---BEGIN A2UI JSON SCHEMA---";
 const SCHEMA_BLOCK_END: &str = "---END A2UI JSON SCHEMA---";
