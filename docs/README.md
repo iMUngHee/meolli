@@ -160,6 +160,8 @@ Amended 2026-12-06, at stage 2b: the renderer exists (`crates/discord-render/src
 
 Amended 2026-12-06, at stage 2c: the Discord check exists (`crates/discord-render/src/check.rs`, `rules.rs`). In `discord/catalog.md`, the slot rules gain "Dynamic values" (every dynamic value the renderer reads must resolve to its type, so a committed surface never renders a message Discord refuses), and the error-reporting row says where a refusal points when the offending component is not in the refused message, sits below a data binding, or is a message-wide limit.
 
+Amended 2026-12-06, at stage 2d: interactions are handled (`crates/discord-render/src/interact.rs`, `inbound.rs`). In `discord/catalog.md`, a select inside a modal has no action of its own and the Discord check refuses one; in `discord/renderer.md`, the stale-form notice lists the values literally under the labels the form had when it opened, split over the callback and ephemeral follow-ups; `discord/connection.md` uses the follow-up webhook for those follow-ups.
+
 Cross-document points checked by reading: run-case counts per stage in [roadmap.md](roadmap.md) (303 core and 133 agent) add up to the 436 run cases; the `File` decision is the same in the catalog, renderer, agent and out-of-scope sections; catalog derivation is skipped in conformance and not implemented in the core; the reaction permission appears in both the connection and relay documents.
 
 ### Fresh-session verification (2026-12-05)

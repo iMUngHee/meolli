@@ -326,6 +326,66 @@ fn an_action_resolves_its_context_when_dispatched() {
 }
 
 #[test]
+fn several_writes_commit_together_or_not_at_all() {
+    let rows = json!([{"id": "root", "component": "Text", "text": "x"}]);
+    let mut p = MessageProcessor::new(vec![catalog()], None)
+        .unwrap()
+        .with_pre_commit(|candidate: &SurfaceView<'_>| {
+            if candidate.surface().data_model().get("/b").unwrap() == Some(&json!("no")) {
+                Err(A2uiError::new(ErrorKind::Validation, "refused").into())
+            } else {
+                Ok(())
+            }
+        });
+    p.process(&create(&rows, &json!({}))).unwrap();
+    let before = p.surfaces()["s"].clone();
+    let refused = vec![("/a".to_owned(), json!(1)), ("/b".to_owned(), json!("no"))];
+    p.write_all("s", &refused).unwrap_err();
+    p.preview("s", &refused).unwrap_err();
+    assert_eq!(p.surfaces()["s"], before);
+    p.write_all(
+        "s",
+        &[("/a".to_owned(), json!(1)), ("/b".to_owned(), json!(2))],
+    )
+    .unwrap();
+    let data = p.surfaces()["s"].data_model();
+    assert_eq!(data.get("/a").unwrap(), Some(&json!(1)));
+    assert_eq!(data.get("/b").unwrap(), Some(&json!(2)));
+}
+
+#[test]
+fn a_preview_shows_and_dispatches_the_writes_without_committing_them() {
+    let mut p = MessageProcessor::new(vec![catalog()], None).unwrap();
+    let components = json!([
+        {"id": "root", "component": "Button", "child": "label",
+            "action": {"event": {"name": "go", "context": {"v": {"@path": "/v"}}}}},
+        {"id": "label", "component": "Text", "text": {"@path": "/v"}}
+    ]);
+    p.process(&create(&components, &json!({"v": "old"})))
+        .unwrap();
+    let action = action_of(&p, "");
+    let writes = [("/v".to_owned(), json!("new"))];
+    let preview = p.preview("s", &writes).unwrap();
+    let tree = preview.view().resolve(400).unwrap();
+    let label = &find(tree.root.as_ref().unwrap(), "/child").props["text"];
+    assert!(matches!(label, Prop::Binding(b) if b.value == json!("new")));
+    let sent = preview.dispatch(&action, None, &at()).unwrap();
+    assert_eq!(sent["action"]["context"], json!({"v": "new"}));
+    assert_eq!(
+        p.surfaces()["s"].data_model().get("/v").unwrap(),
+        Some(&json!("old"))
+    );
+
+    let other = json!({"version": "1.0", "createSurface": {"surfaceId": "t", "catalogId": "c", "components": components}});
+    p.process(&other).unwrap();
+    let preview = p.preview("t", &[]).unwrap();
+    assert_eq!(
+        preview.dispatch(&action, None, &at()).unwrap_err().kind(),
+        ErrorKind::Integrity
+    );
+}
+
+#[test]
 fn deep_writes_are_refused_before_anything_is_created() {
     let mut p = MessageProcessor::new(vec![catalog()], None).unwrap();
     p.process(&create(

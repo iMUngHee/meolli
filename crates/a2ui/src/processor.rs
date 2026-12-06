@@ -264,6 +264,59 @@ pub struct SurfaceView<'a> {
     cause: Option<Cause<'a>>,
 }
 
+/// Person input applied to a copy of a surface that passed every check but is not
+/// committed; see [`MessageProcessor::preview`].
+#[derive(Debug)]
+pub struct Preview<'a> {
+    surface: Surface,
+    catalogs: &'a BTreeMap<String, Arc<Catalog>>,
+}
+
+impl Preview<'_> {
+    /// The written surface, to resolve and render.
+    #[must_use]
+    pub fn view(&self) -> SurfaceView<'_> {
+        SurfaceView {
+            surface: &self.surface,
+            catalogs: self.catalogs,
+            cause: None,
+        }
+    }
+
+    /// As [`MessageProcessor::dispatch`], with the context resolved against the written
+    /// data.
+    ///
+    /// # Errors
+    ///
+    /// An [`ErrorKind::Integrity`] error for an action of another surface, or what
+    /// [`dispatch_action`](crate::dispatch_action) refuses.
+    pub fn dispatch(
+        &self,
+        action: &NodeAction,
+        metadata: Option<&Value>,
+        at: &Timestamp,
+    ) -> Result<Value, A2uiError> {
+        if action.surface_id() != self.surface.id {
+            return Err(integrity(format!(
+                "The action belongs to surface '{}', not '{}'",
+                action.surface_id(),
+                self.surface.id
+            )));
+        }
+        crate::action::dispatch_action(
+            action.action(),
+            &ActionSource {
+                surface_id: action.surface_id(),
+                component_id: action.component_id(),
+                data_path: action.data_path(),
+            },
+            &self.surface.data_model,
+            metadata,
+            at,
+        )
+    }
+}
+
 /// What produced a candidate surface state, so a pre-commit check can point its errors
 /// into the refused message.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -435,15 +488,54 @@ impl<H: PreCommit> MessageProcessor<H> {
     /// A [`Refusal`] for an unknown surface, a pointer the data model refuses, a write
     /// deeper than 50 levels, or a refusal by the pre-commit check; the surface is unchanged.
     pub fn write(&mut self, surface_id: &str, pointer: &str, value: Value) -> Result<(), Refusal> {
-        let mut candidate = self.existing(surface_id)?.clone();
-        check_write_depth(pointer, &value).map_err(|e| e.with_surface(surface_id))?;
-        candidate
-            .data_model
-            .set(pointer, value)
-            .map_err(|e| e.with_surface(surface_id))?;
-        self.check_candidate(&candidate, Cause::Write)?;
+        self.write_all(surface_id, &[(pointer.to_owned(), value)])
+    }
+
+    /// Writes several inputs to a surface at once, such as a submitted form: all are applied
+    /// to one candidate in order and the pre-commit check sees them together, so either
+    /// every write is committed or none is.
+    ///
+    /// # Errors
+    ///
+    /// As [`write`](Self::write), for any of the writes; the surface is unchanged.
+    pub fn write_all(
+        &mut self,
+        surface_id: &str,
+        writes: &[(String, Value)],
+    ) -> Result<(), Refusal> {
+        let candidate = self.written(surface_id, writes)?;
         self.surfaces.insert(surface_id.to_owned(), candidate);
         Ok(())
+    }
+
+    /// The surface as [`write_all`](Self::write_all) would leave it, checked but not
+    /// committed, so a caller can answer a person with the result before committing it.
+    ///
+    /// # Errors
+    ///
+    /// As [`write_all`](Self::write_all).
+    pub fn preview(
+        &self,
+        surface_id: &str,
+        writes: &[(String, Value)],
+    ) -> Result<Preview<'_>, Refusal> {
+        Ok(Preview {
+            surface: self.written(surface_id, writes)?,
+            catalogs: &self.catalogs,
+        })
+    }
+
+    fn written(&self, surface_id: &str, writes: &[(String, Value)]) -> Result<Surface, Refusal> {
+        let mut candidate = self.existing(surface_id)?.clone();
+        for (pointer, value) in writes {
+            check_write_depth(pointer, value).map_err(|e| e.with_surface(surface_id))?;
+            candidate
+                .data_model
+                .set(pointer, value.clone())
+                .map_err(|e| e.with_surface(surface_id))?;
+        }
+        self.check_candidate(&candidate, Cause::Write)?;
+        Ok(candidate)
     }
 
     /// The renderer-to-agent `action` message for a resolved action a person invoked at

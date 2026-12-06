@@ -99,7 +99,7 @@ All changes to one surface, whether from the agent (pager records) or from peopl
 | Click whose `custom_id` revision equals the current revision | Applied normally. |
 | Click whose revision is older (the person clicked before an edit reached Discord) | No write and no action. Answered with callback type 7 carrying the current render, so the person sees what changed and clicks again. |
 | Modal submit from the opener, on the source message, with the surface still at the revision it had when the modal opened | Applied. |
-| Modal submit after any accepted change to the surface, from another person, or after expiry | No write and no action. Answered with an ephemeral notice that the screen changed while the form was open, plus the submitted values as text so nothing typed is lost. A busy surface (such as a progress board) can make this frequent; agents keep forms on surfaces they do not update while a form may be open. |
+| Modal submit after any accepted change to the surface, from another person, or after expiry | No write and no action. Answered with an ephemeral notice that the screen changed while the form was open, plus the submitted values as text so nothing typed is lost: `label: value` lines under the labels the form had when it opened, shown literally (Markdown characters escaped), split over the callback and ephemeral follow-up messages of at most 4000 characters each. A busy surface (such as a progress board) can make this frequent; agents keep forms on surfaces they do not update while a form may be open. |
 | Click on a deleted surface or unknown token | The ephemeral "screen has ended" notice from [Message lifecycle](#message-lifecycle). |
 
 ## Content policy

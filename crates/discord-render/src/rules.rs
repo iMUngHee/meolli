@@ -48,7 +48,7 @@ pub(crate) fn check_tree(root: &Node, send_data_model: bool) -> Vec<Finding> {
     walker.findings
 }
 
-const SELECTS: [&str; 5] = [
+pub(crate) const SELECTS: [&str; 5] = [
     "StringSelect",
     "UserSelect",
     "RoleSelect",
@@ -399,6 +399,13 @@ impl Walker {
     fn select(&mut self, node: &Node, scope: &Scope) {
         if scope.modal_reads.is_some() && node.props.contains_key("disabled") {
             self.find(node, "/disabled", "A select in a modal cannot be disabled");
+        }
+        if scope.modal_reads.is_some() && node.props.contains_key("action") {
+            self.find(
+                node,
+                "/action",
+                "A select in a modal has no action of its own: the modal's action reports the submit",
+            );
         }
         self.text_limit(node, "placeholder", false, 150);
         let (min, max) = self.minimums(node, 1);

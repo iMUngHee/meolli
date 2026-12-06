@@ -1,0 +1,667 @@
+//! Interactions offline: clicks, select changes, modal opening and submits, stale clicks
+//! after a list reorder and a modal opened before an agent update
+//! (`docs/discord/renderer.md`, "Stale interactions"; `docs/roadmap.md`, stage 2).
+//!
+//! `Session` plays the caller: it keeps the token tables, bumps the revision on every
+//! accepted change and commits a response's writes with `write_all`.
+
+use std::collections::BTreeMap;
+
+use meolli_a2ui::{MessageProcessor, Timestamp};
+use meolli_discord_render::{
+    CATALOG_ID, ControlEntry, DiscordCheck, MAX_NODES, ModalEntry, Origin, RenderContext, Response,
+    SendMarker, click, processor, render_message, submit, token,
+};
+use serde_json::{Value, json};
+
+const SURFACE: &str = "s";
+const MESSAGE: &str = "message-1";
+
+struct Session {
+    p: MessageProcessor<DiscordCheck>,
+    revision: u64,
+    controls: BTreeMap<String, ControlEntry>,
+    modals: BTreeMap<String, ModalEntry>,
+    body: Value,
+    interactions: u64,
+    now_ms: u64,
+    at: Timestamp,
+}
+
+impl Session {
+    fn new(data: &Value, components: &Value) -> Self {
+        Self::create(&json!({"version": "1.0", "createSurface": {
+            "surfaceId": SURFACE, "catalogId": CATALOG_ID, "dataModel": data, "components": components
+        }}))
+    }
+
+    fn create(payload: &Value) -> Self {
+        let mut session = Self {
+            p: processor(),
+            revision: 0,
+            controls: BTreeMap::new(),
+            modals: BTreeMap::new(),
+            body: Value::Null,
+            interactions: 0,
+            now_ms: 1_000_000,
+            at: Timestamp::parse("2026-12-06T10:00:00Z").unwrap(),
+        };
+        session.agent(payload);
+        session
+    }
+
+    fn current(&self) -> RenderContext {
+        RenderContext {
+            marker: SendMarker::new(7).unwrap(),
+            revision: self.revision,
+        }
+    }
+
+    /// An accepted agent message: the revision grows and the message is rendered again.
+    fn agent(&mut self, payload: &Value) {
+        self.p.process(payload).unwrap();
+        self.revision += 1;
+        self.render();
+    }
+
+    fn render(&mut self) {
+        let Some(view) = self.p.view(SURFACE) else {
+            return;
+        };
+        let tree = view.resolve(MAX_NODES).unwrap();
+        let rendered = render_message(&tree, &self.current()).unwrap();
+        self.remember(&rendered.controls);
+        self.body = rendered.body;
+    }
+
+    fn remember(&mut self, controls: &[meolli_discord_render::Control]) {
+        for control in controls {
+            self.controls.insert(
+                control.custom_id.clone(),
+                ControlEntry {
+                    surface_id: SURFACE.to_owned(),
+                    revision: self.revision,
+                    path: control.path.clone(),
+                },
+            );
+        }
+    }
+
+    fn origin(&mut self, user: &'static str) -> (String, &'static str) {
+        self.interactions += 1;
+        (format!("i{}", self.interactions), user)
+    }
+
+    fn click(&mut self, custom_id: &str, extra: &Value) -> Response {
+        self.click_as("u1", custom_id, extra)
+    }
+
+    fn click_as(&mut self, user: &'static str, custom_id: &str, extra: &Value) -> Response {
+        let mut data = json!({"custom_id": custom_id});
+        data.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let (id, user) = self.origin(user);
+        let origin = Origin {
+            interaction_id: &id,
+            user_id: user,
+            message_id: MESSAGE,
+            at: &self.at,
+            now_ms: self.now_ms,
+        };
+        let found = token(&data)
+            .and_then(|t| self.controls.get(t))
+            .map(|entry| (entry, self.current()));
+        let response = click(&self.p, found, &data, &origin);
+        if let Some(opened) = &response.opened {
+            let custom_id = response.callback["data"]["custom_id"].as_str().unwrap();
+            self.modals.insert(custom_id.to_owned(), opened.clone());
+        }
+        response
+    }
+
+    fn submit(&mut self, user: &'static str, message: &str, data: &Value) -> Response {
+        let (id, user) = self.origin(user);
+        let origin = Origin {
+            interaction_id: &id,
+            user_id: user,
+            message_id: message,
+            at: &self.at,
+            now_ms: self.now_ms,
+        };
+        let found = token(data)
+            .and_then(|t| self.modals.get(t))
+            .map(|entry| (entry, self.current()));
+        submit(&self.p, found, data, &origin)
+    }
+
+    /// The caller after a successful callback: the writes are committed and the type 7
+    /// body's controls are stored under the new revision.
+    fn commit(&mut self, response: &Response) {
+        assert_ne!(response.writes, []);
+        self.p.write_all(SURFACE, &response.writes).unwrap();
+        self.revision += 1;
+        self.remember(&response.controls);
+        self.body = response.callback["data"].clone();
+    }
+
+    fn data(&self, pointer: &str) -> Value {
+        self.p
+            .view(SURFACE)
+            .unwrap()
+            .surface()
+            .data_model()
+            .get(pointer)
+            .unwrap()
+            .cloned()
+            .unwrap_or(Value::Null)
+    }
+}
+
+/// The `custom_id`s of a body in order.
+fn tokens(body: &Value) -> Vec<String> {
+    fn walk(component: &Value, out: &mut Vec<String>) {
+        if let Some(id) = component.get("custom_id").and_then(Value::as_str) {
+            out.push(id.to_owned());
+        }
+        for key in ["components", "accessory", "component"] {
+            match component.get(key) {
+                Some(Value::Array(items)) => items.iter().for_each(|c| walk(c, out)),
+                Some(child @ Value::Object(_)) => walk(child, out),
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for component in body["components"].as_array().into_iter().flatten() {
+        walk(component, &mut out);
+    }
+    out
+}
+
+fn assert_controls_match(response: &Response) {
+    let ids: Vec<String> = response
+        .controls
+        .iter()
+        .map(|c| c.custom_id.clone())
+        .collect();
+    assert_eq!(ids, tokens(&response.callback["data"]));
+}
+
+fn notice_text(response: &Response) -> String {
+    let mut parts = vec![&response.callback["data"]];
+    parts.extend(response.followups.iter());
+    parts
+        .iter()
+        .map(|body| {
+            body["components"][0]["content"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn assert_notice(response: &Response, fragment: &str) {
+    assert_eq!(response.callback["type"], 4, "{}", response.callback);
+    assert_eq!(response.callback["data"]["flags"], 64 | 32768);
+    assert_eq!(
+        response.callback["data"]["allowed_mentions"],
+        json!({"parse": []})
+    );
+    assert!(
+        notice_text(response).contains(fragment),
+        "{}",
+        notice_text(response)
+    );
+    assert!(response.writes.is_empty() && response.outbound.is_none() && response.opened.is_none());
+}
+
+fn unescape(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            if let Some(next) = chars.next() {
+                out.push(next);
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn list() -> Session {
+    Session::new(
+        &json!({"items": [{"name": "A"}, {"name": "B"}, {"name": "C"}]}),
+        &json!([
+            {"id": "root", "component": "Message", "children": ["list"]},
+            {"id": "list", "component": "Container", "children": {"componentId": "item", "path": "/items"}},
+            {"id": "item", "component": "ActionRow", "children": ["choose"]},
+            {"id": "choose", "component": "Button", "label": {"@path": "name"},
+             "action": {"event": {"name": "choose", "context": {"name": {"@path": "name"}}}}}
+        ]),
+    )
+}
+
+#[test]
+fn a_list_reorder_makes_an_old_click_stale() {
+    let mut s = list();
+    let first = tokens(&s.body)[0].clone();
+    s.agent(
+        &json!({"version": "1.0", "updateDataModel": {"surfaceId": SURFACE, "path": "/items",
+        "value": [{"name": "C"}, {"name": "A"}, {"name": "B"}]}}),
+    );
+
+    let stale = s.click(&first, &json!({"component_type": 2}));
+    assert_eq!(stale.callback["type"], 7);
+    assert_eq!(stale.callback["data"], s.body, "the current render");
+    assert!(stale.writes.is_empty() && stale.outbound.is_none());
+    assert_controls_match(&stale);
+
+    let routed = stale.controls[0].custom_id.clone();
+    let fresh = s.click(&routed, &json!({"component_type": 2}));
+    assert_eq!(fresh.callback, json!({"type": 6}));
+    let action = &fresh.outbound.unwrap().action;
+    assert_eq!(action["action"]["name"], "choose");
+    assert_eq!(action["action"]["context"], json!({"name": "C"}));
+}
+
+fn form(extra_data: &Value, send_data_model: bool) -> Session {
+    let mut data =
+        json!({"name": "", "kind": null, "tags": [], "agree": false, "files": [], "note": ""});
+    data.as_object_mut()
+        .unwrap()
+        .extend(extra_data.as_object().unwrap().clone());
+    Session::create(&json!({"version": "1.0", "createSurface": {
+        "surfaceId": SURFACE, "catalogId": CATALOG_ID, "sendDataModel": send_data_model, "dataModel": data,
+        "components": [
+            {"id": "root", "component": "Message", "children": ["row", "shown"]},
+            {"id": "shown", "component": "TextDisplay", "content": {"@path": "/name"}},
+            {"id": "row", "component": "ActionRow", "children": ["form"]},
+            {"id": "form", "component": "Modal", "title": "Details", "trigger": "open",
+             "content": ["nameLabel", "kindLabel", "tagLabel", "agreeLabel", "fileLabel"],
+             "action": {"event": {"name": "details", "context": {
+                 "name": {"@path": "/name"}, "kind": {"@path": "/kind"}, "tags": {"@path": "/tags"},
+                 "agree": {"@path": "/agree"}, "files": {"@path": "/files"}}}}},
+            {"id": "open", "component": "Button", "label": "Details"},
+            {"id": "nameLabel", "component": "Label", "label": "Name", "child": "name"},
+            {"id": "name", "component": "TextInput", "value": {"@path": "/name"}},
+            {"id": "kindLabel", "component": "Label", "label": "Kind", "child": "kind"},
+            {"id": "kind", "component": "RadioGroup", "required": false,
+             "options": [{"value": "patch", "label": "Patch"}, {"value": "minor", "label": "Minor"}], "value": {"@path": "/kind"}},
+            {"id": "tagLabel", "component": "Label", "label": "Tags", "child": "tags"},
+            {"id": "tags", "component": "CheckboxGroup", "minValues": 0, "required": false,
+             "options": [{"value": "docs", "label": "Docs"}, {"value": "ops", "label": "Ops"}], "value": {"@path": "/tags"}},
+            {"id": "agreeLabel", "component": "Label", "label": "Agree", "child": "agree"},
+            {"id": "agree", "component": "Checkbox", "value": {"@path": "/agree"}},
+            {"id": "fileLabel", "component": "Label", "label": "Files", "child": "files"},
+            {"id": "files", "component": "FileUpload", "minValues": 0, "required": false, "value": {"@path": "/files"}}
+        ]
+    }}))
+}
+
+fn open_form(s: &mut Session) -> String {
+    let trigger = tokens(&s.body)[0].clone();
+    let opened = s.click(&trigger, &json!({"component_type": 2}));
+    assert_eq!(opened.callback["type"], 9);
+    let entry = opened.opened.as_ref().unwrap();
+    assert_eq!(
+        (
+            entry.revision,
+            entry.opener_id.as_str(),
+            entry.message_id.as_str()
+        ),
+        (s.revision, "u1", MESSAGE)
+    );
+    assert_eq!(entry.labels[0], ("2".to_owned(), "Name".to_owned()));
+    opened.callback["data"]["custom_id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn answers(custom_id: &str, name: &str) -> Value {
+    json!({"custom_id": custom_id, "components": [
+        {"type": 18, "id": 1, "component": {"type": 4, "id": 2, "custom_id": "2", "value": name}},
+        {"type": 18, "id": 3, "component": {"type": 21, "id": 4, "custom_id": "4", "value": "minor"}},
+        {"type": 18, "id": 5, "component": {"type": 22, "id": 6, "custom_id": "6", "values": ["docs", "ops"]}},
+        {"type": 18, "id": 7, "component": {"type": 23, "id": 8, "custom_id": "8", "value": true}},
+        {"type": 18, "id": 9, "component": {"type": 19, "id": 10, "custom_id": "10", "values": ["99"]}}
+    ], "resolved": {"attachments": {"99": {
+        "id": "99", "filename": "shot.png", "url": "https://cdn.discordapp.com/attachments/1/99/shot.png", "size": 10
+    }}}})
+}
+
+#[test]
+fn a_modal_opened_before_an_agent_update_is_refused_on_submit() {
+    let mut s = form(&json!({}), false);
+    let modal = open_form(&mut s);
+    s.agent(&json!({"version": "1.0", "updateDataModel": {"surfaceId": SURFACE, "path": "/note", "value": "busy"}}));
+    let response = s.submit("u1", MESSAGE, &answers(&modal, "Ada"));
+    assert_notice(&response, "The screen changed while the form was open.");
+    let text = unescape(&notice_text(&response));
+    assert!(
+        text.contains("Name: Ada") && text.contains("Files: shot.png"),
+        "{text}"
+    );
+    assert_eq!(s.data("/name"), json!(""));
+}
+
+#[test]
+fn a_submit_writes_every_input_then_sends_the_modal_action() {
+    let mut s = form(&json!({}), false);
+    let modal = open_form(&mut s);
+    let response = s.submit("u1", MESSAGE, &answers(&modal, "Ada"));
+    assert_eq!(response.callback["type"], 7);
+    let files = json!([{"id": "99", "filename": "shot.png", "url": "https://cdn.discordapp.com/attachments/1/99/shot.png",
+        "contentType": null, "size": 10}]);
+    assert_eq!(
+        response.writes,
+        [
+            ("/name".to_owned(), json!("Ada")),
+            ("/kind".to_owned(), json!("minor")),
+            ("/tags".to_owned(), json!(["docs", "ops"])),
+            ("/agree".to_owned(), json!(true)),
+            ("/files".to_owned(), files.clone()),
+        ]
+    );
+    let outbound = response.outbound.clone().unwrap();
+    assert_eq!(outbound.action["action"]["context"]["name"], "Ada");
+    assert_eq!(outbound.action["action"]["context"]["files"], files);
+    assert_eq!(outbound.data_model, None);
+    assert_eq!(
+        s.data("/name"),
+        json!(""),
+        "nothing is committed before the caller answers"
+    );
+    assert_controls_match(&response);
+
+    s.commit(&response);
+    let tree = s.p.view(SURFACE).unwrap().resolve(MAX_NODES).unwrap();
+    assert_eq!(
+        render_message(&tree, &s.current()).unwrap().body,
+        response.callback["data"]
+    );
+    let routed = response.controls[0].custom_id.clone();
+    assert_eq!(
+        s.click(&routed, &json!({"component_type": 2})).callback["type"],
+        9
+    );
+}
+
+#[test]
+fn stale_submits_are_refused_with_the_values() {
+    let mut s = form(&json!({}), false);
+    let modal = open_form(&mut s);
+    let other = s.submit("u2", MESSAGE, &answers(&modal, "Ada"));
+    assert_notice(&other, "changed while the form was open");
+    let elsewhere = s.submit("u1", "message-2", &answers(&modal, "Ada"));
+    assert_notice(&elsewhere, "changed while the form was open");
+    s.now_ms += 15 * 60 * 1000 + 1;
+    let late = s.submit("u1", MESSAGE, &answers(&modal, "Ada"));
+    assert_notice(&late, "changed while the form was open");
+    let unknown = s.submit("u1", MESSAGE, &answers("m.unknown", "Ada"));
+    assert_notice(&unknown, "This screen has ended.");
+    assert!(unescape(&notice_text(&unknown)).contains("Field 2: Ada"));
+
+    s.now_ms -= 15 * 60 * 1000 + 1;
+    s.now_ms += 15 * 60 * 1000;
+    let in_time = s.submit("u1", MESSAGE, &answers(&modal, "Ada"));
+    assert_eq!(
+        in_time.callback["type"], 7,
+        "fifteen minutes to the millisecond still counts"
+    );
+    s.now_ms -= 15 * 60 * 1000;
+
+    let mut missing = answers(&modal, "Ada");
+    missing["resolved"]["attachments"] = json!({});
+    assert_notice(
+        &s.submit("u1", MESSAGE, &missing),
+        "That input could not be applied.",
+    );
+}
+
+#[test]
+fn controls_of_a_deleted_surface_have_ended() {
+    let mut s = list();
+    let first = tokens(&s.body)[0].clone();
+    s.p.process(&json!({"version": "1.0", "deleteSurface": {"surfaceId": SURFACE}}))
+        .unwrap();
+    assert_notice(&s.click(&first, &json!({})), "This screen has ended.");
+    assert_notice(&s.click("unknown", &json!({})), "This screen has ended.");
+}
+
+fn selects() -> Session {
+    Session::new(
+        &json!({"pick": [], "who": []}),
+        &json!([
+            {"id": "root", "component": "Message", "children": ["pickRow", "whoRow"]},
+            {"id": "pickRow", "component": "ActionRow", "children": ["pick"]},
+            {"id": "pick", "component": "StringSelect", "options": [{"label": "A", "value": "a"}, {"label": "B", "value": "b"}],
+             "value": {"@path": "/pick"}, "action": {"event": {"name": "picked", "context": {"pick": {"@path": "/pick"}}}}},
+            {"id": "whoRow", "component": "ActionRow", "children": ["who"]},
+            {"id": "who", "component": "MentionableSelect", "maxValues": 2, "value": {"@path": "/who"}}
+        ]),
+    )
+}
+
+#[test]
+fn a_select_change_writes_then_sends_its_action() {
+    let mut s = selects();
+    let pick = tokens(&s.body)[0].clone();
+    let response = s.click(&pick, &json!({"component_type": 3, "values": ["b"]}));
+    assert_eq!(response.callback["type"], 7);
+    assert_eq!(response.writes, [("/pick".to_owned(), json!(["b"]))]);
+    assert_eq!(
+        response.outbound.as_ref().unwrap().action["action"]["context"],
+        json!({"pick": ["b"]})
+    );
+    let option_b = &response.callback["data"]["components"][0]["components"][0]["options"][1];
+    assert_eq!(option_b["default"], true);
+    assert_controls_match(&response);
+    s.commit(&response);
+    let routed = response.controls[0].custom_id.clone();
+    let again = s.click(&routed, &json!({"component_type": 3, "values": ["a"]}));
+    assert_eq!(
+        again.writes,
+        [("/pick".to_owned(), json!(["a"]))],
+        "applied, not stale"
+    );
+}
+
+#[test]
+fn a_mentionable_selection_is_typed_by_what_discord_resolved() {
+    let mut s = selects();
+    let who = tokens(&s.body)[1].clone();
+    let response = s.click(
+        &who,
+        &json!({"component_type": 7, "values": ["1", "2"],
+        "resolved": {"users": {"1": {}}, "roles": {"2": {}}}}),
+    );
+    assert_eq!(
+        response.writes,
+        [(
+            "/who".to_owned(),
+            json!([{"id": "1", "type": "user"}, {"id": "2", "type": "role"}])
+        )]
+    );
+    assert!(response.outbound.is_none());
+    let unresolved = s.click(&who, &json!({"component_type": 7, "values": ["3"]}));
+    assert_notice(&unresolved, "That input could not be applied.");
+}
+
+#[test]
+fn refused_input_writes_nothing() {
+    // The written name also labels the modal's first field, where Discord allows 45
+    // characters, so a long name is refused by the Discord check on the preview.
+    let mut s = form(&json!({}), false);
+    let payload = json!([{"id": "nameLabel", "component": "Label", "label": {"@path": "/name"}, "child": "name"}]);
+    s.p.process(&json!({"version": "1.0", "updateDataModel": {"surfaceId": SURFACE, "path": "/name", "value": "Name"}})).unwrap();
+    s.agent(&json!({"version": "1.0", "updateComponents": {"surfaceId": SURFACE, "components": payload}}));
+    let modal = open_form(&mut s);
+    let before = s.data("");
+    let response = s.submit("u1", MESSAGE, &answers(&modal, &"x".repeat(46)));
+    assert_notice(&response, "That input could not be applied.");
+    assert_eq!(s.data(""), before);
+}
+
+#[test]
+fn a_failed_dispatch_writes_nothing() {
+    let mut s = Session::new(
+        &json!({"n": 5}),
+        &json!([
+            {"id": "root", "component": "Message", "children": ["row"]},
+            {"id": "row", "component": "ActionRow", "children": ["go"]},
+            {"id": "go", "component": "Button", "label": "Go", "action": {"event": {"name": "go", "userMessage": {"@path": "/n"}}}}
+        ]),
+    );
+    let go = tokens(&s.body)[0].clone();
+    assert_notice(
+        &s.click(&go, &json!({"component_type": 2})),
+        "That input could not be applied.",
+    );
+}
+
+#[test]
+fn an_action_with_its_data_model_over_the_budget_writes_nothing() {
+    let mut s = form(&json!({"big": "x".repeat(31_000)}), true);
+    let mut payload = s.p.view(SURFACE).unwrap().surface().components()["form"]
+        .instance()
+        .clone();
+    payload["action"]["event"]["context"]["big"] = json!({"@path": "/big"});
+    s.agent(&json!({"version": "1.0", "updateComponents": {"surfaceId": SURFACE, "components": [payload]}}));
+    let modal = open_form(&mut s);
+    let before = s.data("");
+    let response = s.submit("u1", MESSAGE, &answers(&modal, "Ada"));
+    assert_notice(&response, "That input is too large.");
+    assert_eq!(s.data(""), before);
+}
+
+#[test]
+fn uploads_reach_the_agent_through_the_data_model() {
+    let mut s = form(&json!({}), true);
+    let mut payload = s.p.view(SURFACE).unwrap().surface().components()["form"]
+        .instance()
+        .clone();
+    payload["action"]["event"]["context"] = json!({"name": {"@path": "/name"}});
+    s.agent(&json!({"version": "1.0", "updateComponents": {"surfaceId": SURFACE, "components": [payload]}}));
+    let modal = open_form(&mut s);
+    let response = s.submit("u1", MESSAGE, &answers(&modal, "Ada"));
+    let outbound = response.outbound.unwrap();
+    assert!(outbound.action["action"]["context"].get("files").is_none());
+    let block = outbound.data_model.unwrap();
+    assert_eq!(
+        block["surfaces"][SURFACE]["files"][0]["filename"],
+        "shot.png"
+    );
+}
+
+#[test]
+fn stale_values_are_kept_whole_and_literal_across_messages() {
+    let mut s = form(&json!({}), false);
+    let modal = open_form(&mut s);
+    // The agent replaces the form; the labels stored at opening still name the values.
+    s.agent(
+        &json!({"version": "1.0", "updateComponents": {"surfaceId": SURFACE, "components": [
+            {"id": "root", "component": "Message", "children": ["shown"]}
+        ]}}),
+    );
+    let tricky = format!("**x** http://localhost:3000 {}", "*".repeat(3900));
+    let long = "y".repeat(4000);
+    let mut data = answers(&modal, &tricky);
+    data["components"][0]["component"]["value"] = json!(tricky);
+    data["components"].as_array_mut().unwrap().insert(
+        1,
+        json!({"type": 18, "id": 11, "component": {"type": 4, "id": 12, "custom_id": "12", "value": long}}),
+    );
+    let response = s.submit("u1", MESSAGE, &data);
+    assert_notice(&response, "changed while the form was open");
+    assert_ne!(response.followups, Vec::<Value>::new());
+    let mut bodies = vec![response.callback["data"].clone()];
+    bodies.extend(response.followups.iter().cloned());
+    for body in &bodies {
+        assert_eq!(body["flags"], 64 | 32768);
+        let content = body["components"][0]["content"].as_str().unwrap();
+        assert!(content.chars().count() <= 4000);
+        let trailing = content.chars().rev().take_while(|c| *c == '\\').count();
+        assert_eq!(trailing % 2, 0, "no message ends inside an escape");
+        assert!(
+            !content.contains("://") && !content.contains("**"),
+            "shown literally"
+        );
+    }
+    // A line split over messages continues in the next one, so the parts join without a
+    // separator.
+    let joined: String = bodies
+        .iter()
+        .map(|body| body["components"][0]["content"].as_str().unwrap())
+        .collect();
+    let text = unescape(&joined);
+    assert!(
+        text.contains(&format!("Name: {tricky}")),
+        "the value survives whole"
+    );
+    assert!(text.contains(&format!("Field 12: {long}")));
+}
+
+#[test]
+fn a_select_inside_a_modal_is_written_on_submit() {
+    let mut s = Session::new(
+        &json!({"area": [], "note": ""}),
+        &json!([
+            {"id": "root", "component": "Message", "children": ["row"]},
+            {"id": "row", "component": "ActionRow", "children": ["form"]},
+            {"id": "form", "component": "Modal", "title": "Area", "trigger": "open", "content": ["areaLabel", "noteLabel"],
+             "action": {"event": {"name": "area", "context": {"area": {"@path": "/area"}}}}},
+            {"id": "open", "component": "Button", "label": "Area"},
+            {"id": "areaLabel", "component": "Label", "label": "Area", "child": "area"},
+            {"id": "area", "component": "StringSelect", "options": [{"label": "X", "value": "x"}, {"label": "Y", "value": "y"}],
+             "value": {"@path": "/area"}},
+            {"id": "noteLabel", "component": "Label", "label": "Note", "child": "note"},
+            {"id": "note", "component": "TextInput", "value": {"@path": "/note"}}
+        ]),
+    );
+    let trigger = tokens(&s.body)[0].clone();
+    let opened = s.click(&trigger, &json!({"component_type": 2}));
+    let modal = opened.callback["data"]["custom_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let submitted = |area: Value, note: Value| {
+        json!({"custom_id": modal, "components": [
+            {"type": 18, "id": 1, "component": area},
+            {"type": 18, "id": 3, "component": note}
+        ]})
+    };
+    let good = s.submit(
+        "u1",
+        MESSAGE,
+        &submitted(
+            json!({"type": 3, "id": 2, "custom_id": "2", "values": ["y"]}),
+            json!({"type": 4, "id": 4, "custom_id": "4", "value": "ok"}),
+        ),
+    );
+    assert_eq!(
+        good.writes,
+        [
+            ("/area".to_owned(), json!(["y"])),
+            ("/note".to_owned(), json!("ok"))
+        ]
+    );
+    assert_eq!(
+        good.outbound.unwrap().action["action"]["context"],
+        json!({"area": ["y"]})
+    );
+    let mismatched = s.submit(
+        "u1",
+        MESSAGE,
+        &submitted(
+            json!({"type": 3, "id": 2, "custom_id": "2", "values": ["y"]}),
+            json!({"type": 3, "id": 4, "custom_id": "4", "values": ["ok"]}),
+        ),
+    );
+    assert_notice(&mismatched, "That input could not be applied.");
+}

@@ -56,7 +56,7 @@ Every input binds its current value to the data model through a `value` property
 Actions use the A2UI `Action` type (`common_types.json#/$defs/Action`):
 
 - `Button.action`: dispatched on click. Required for every non-link button except a `Modal.trigger`, which opens its modal instead.
-- Select `action` (optional): dispatched after the new selection is written.
+- Select `action` (optional): dispatched after the new selection is written. A select inside a modal has no action of its own: the submit is one interaction, and `Modal.action`, whose context can read every input, reports it.
 - `Modal.action` (required): dispatched after all submitted values are written, so its context can read them.
 
 ## Slot rules and Discord limits
@@ -72,7 +72,7 @@ Slot rules:
 - `Modal.trigger`: one non-link `Button` with no `action`. `Modal.content`: 1-5 `Label` or `TextDisplay` (`developers/interactions/receiving-and-responding.mdx:322`).
 - `Label.child`: exactly one input.
 - `Message.children`: at least one emitted component. A Components V2 message may carry only `components` and needs at least one field (`resources/message.mdx:1135`, `1137`), and its first component carries the send marker ([connection.md](connection.md#idempotent-sends)).
-- Context rules: `disabled` is rejected on selects inside a modal; `required` is ignored on selects in a message.
+- Context rules: `disabled` and `action` are rejected on selects inside a modal; `required` is ignored on selects in a message.
 - Minimums: `minValues: 0` on a select, `FileUpload` or `CheckboxGroup` requires `required: false` (reference.mdx:308, 2118, 2329), and `minValues` may not exceed `maxValues`. For entity selects, a non-empty bound selection must have between `minValues` and `maxValues` entries, because Discord's range applies to the `default_values` array (reference.mdx:613); an empty selection sends no `default_values`.
 - Forwarding uploads: a `FileUpload`'s bound path must be read by its `Modal.action` context or the surface must set `sendDataModel`; otherwise the uploaded files could never reach the agent.
 - Bound values: a value bound to an input must have the type in [Input values and actions](#input-values-and-actions) (or be absent, meaning nothing selected); a default that names an option not in `options`, or a mistyped value, is a `VALIDATION_FAILED` at the property's binding.

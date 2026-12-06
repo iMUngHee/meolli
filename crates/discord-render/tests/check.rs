@@ -25,6 +25,7 @@ const RULES: &[&str] = &[
     "button.link-url",
     "button.url-non-link",
     "context.disabled",
+    "context.select-action",
     "min.zero-required",
     "min.above-max",
     "defaults.entity-count",
@@ -467,6 +468,14 @@ fn cases() -> Vec<Case> {
             labelled(string_select(&json!({"disabled": true}))),
             "/components/5/disabled",
             "cannot be disabled",
+        ),
+        refuse(
+            "context.select-action",
+            labelled(string_select(
+                &json!({"action": {"event": {"name": "picked"}}}),
+            )),
+            "/components/5/action",
+            "no action of its own",
         ),
         refuse(
             "min.zero-required",

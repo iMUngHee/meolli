@@ -106,8 +106,9 @@ After a restart the same rules apply to what is stored: an entry in **sending** 
 | `POST /channels/{id}/threads` | Start a thread without a message; `type` must be 11 explicitly because the default is a private thread (resources/channel.mdx:669-689). |
 | `POST /users/@me/channels` | Open the DM channel with an allowed person. |
 | `POST /interactions/{id}/{token}/callback` | Interaction responses. |
+| `POST /webhooks/{application_id}/{token}` | Ephemeral follow-up messages carrying the rest of a stale-form notice when the submitted values pass 4000 characters ([renderer.md](renderer.md#stale-interactions); interactions/receiving-and-responding.mdx:419-477). |
 
-Not used in the first version: follow-up webhooks, edits of the original interaction response, slash commands, file uploads.
+Not used in the first version: other follow-up uses, edits of the original interaction response, slash commands, file uploads.
 
 ## Rate limits
 
