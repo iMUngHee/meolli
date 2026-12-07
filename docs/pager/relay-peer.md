@@ -73,7 +73,7 @@ Each person's message, action and error becomes one record:
 | `hop` | `0` |
 | `body` | the formats in [agent.md](../a2ui/agent.md#text-formats-sent-to-the-session); at most 64 KiB (`internal/deliver/hop.go:53`) |
 
-**Bodies are read in full with `msg_list`.** pager's hook injects at most 280 characters of each body into the session (`internal/deliver/lease.go:43`, `internal/deliver/deliver.go:115-120`) and marks it truncated; the full body stays in the session's inbox. Every body therefore starts with one self-contained summary line of at most 200 characters, and the skill document tells the session to read the full message with `msg_list` (or `pager ls`) whenever it is marked truncated, before acting on an action or error ([agent.md](../a2ui/agent.md#text-formats-sent-to-the-session)).
+**Bodies are read in full with `msg_list`.** pager's hook injects at most 280 characters of each body into the session (`internal/deliver/lease.go:43`, `internal/deliver/deliver.go:115-120`) and marks it truncated; the full body stays in the session's inbox. Every body therefore starts with one self-contained summary line of at most 200 characters, and the skill document tells the session to read the full message with `msg_list` whenever it is marked truncated, before acting on an action or error ([agent.md](../a2ui/agent.md#text-formats-sent-to-the-session)).
 
 The record is stored before it is sent. meolli runs `relay in --peer discord`, feeds pending records in sequence order, and reads one result line per record. Each result line is checked before use: `kind` is `result`, `store` is pager's store ID, and `link` and `origin_id` match a pending record; any other line stops the round as a protocol problem.
 

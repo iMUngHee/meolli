@@ -64,6 +64,7 @@ Every decision is made against the pinned sources below. The machine-readable co
 |---|---|---|---|
 | A2UI official repository | https://github.com/a2ui-project/a2ui | commit `53a931343970b374ee4a213ef036282afd5f27b4` (2026-12-04) | Apache-2.0 |
 | Discord API documentation source | https://github.com/discord/discord-api-docs | commit `bb6484953b729f0ce67e80caa5509e9ec25796ae` (2026-12-04) | CC BY-SA 4.0 |
+| Discord OpenAPI | https://github.com/discord/discord-api-spec | commit `654230017d4f5ee3e6a59a769ffc40cf61001e3f` (2026-11-24) | MIT |
 | pager (the owner's inter-session messaging tool) | https://github.com/iMUngHee/pager | commit `3babf92dc0bada9248584b51eee0d125ff6ea156` (2026-11-17) | MIT |
 
 Read on 2026-12-05; the Discord documentation pin moved on 2026-12-06 (review record).
@@ -95,7 +96,7 @@ The Discord documentation is CC BY-SA 4.0, so this repository does not copy long
 
 ## Updating the baseline
 
-All three sources move: A2UI's specification, blueprints and conformance change weekly, Discord adds components and fields, and pager is the owner's own tool and may be reworked. The scope stays pinned so every decision is reproducible, and drift is detected instead of ignored.
+The pinned sources move: A2UI's specification, blueprints and conformance change weekly, Discord adds components and fields, and pager is the owner's own tool and may be reworked. The scope stays pinned so every decision is reproducible, and drift is detected instead of ignored.
 
 1. **Detect.** `python3 docs/checks/upstream.py a2ui=<checkout> discord=<checkout> pager=<checkout>` fetches each source and compares the pinned commit with the remote default branch. It lists commits, changed files under the watched paths with the documents they affect, and source-specific changes: new or removed feature IDs and conformance cases and cases whose content changed (A2UI), new or removed component types and fields and change-log entries since the pin (Discord), and changes to the relay protocol version, record and result fields, the relay section of `docs/reference.md`, and new releases (pager). It exits 1 when anything moved. It runs when a stage plan starts and when the owner reports an upstream change ([AGENTS.md](../AGENTS.md#commands)); `python3 scripts/sources.py path <name>` gives each checkout from the shared cache.
 2. **Choose the target.** A2UI: a commit an official SDK release tag points to. Discord: the newest commit, after reading the change-log entries the report lists. pager: the newest release, after checking whether it changes the relay protocol.

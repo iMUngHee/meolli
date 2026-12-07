@@ -50,9 +50,10 @@ scope_catalog() {
 
 # The conformance harness reads the pinned A2UI checkout named by MEOLLI_A2UI.
 rust_tests() {
-	local a2ui
+	local a2ui openapi
 	a2ui=$(source_path a2ui) || return 1
-	MEOLLI_A2UI=$a2ui cargo nextest run --locked --offline --workspace
+	openapi=$(source_path discord-openapi) || return 1
+	MEOLLI_A2UI=$a2ui MEOLLI_DISCORD_OPENAPI=$openapi cargo nextest run --locked --offline --workspace
 }
 
 index_flags() {
