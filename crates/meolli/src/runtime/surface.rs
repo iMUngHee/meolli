@@ -22,6 +22,9 @@ use serde_json::{Value, json};
 use super::backoff::Backoff;
 use super::{Result, now_ms, refused};
 
+/// How long a message whose request got no answer may take to appear in the history.
+const APPEARS_MS: i64 = 3_000;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Saved {
     snapshot: Option<Value>,
@@ -61,6 +64,8 @@ enum Step {
         message: Snowflake,
         marker: u32,
         revision: u64,
+        /// The message carries the session's name, not the bot's.
+        spoken: bool,
         body: Value,
     },
 }
@@ -189,10 +194,11 @@ impl Surfaces {
                     message,
                     marker,
                     revision,
+                    spoken,
                     body,
                 } => {
                     let place = scope.place.parse()?;
-                    let result = edit(discord, place, message, marker, &body);
+                    let result = edit(discord, place, message, (marker, spoken), &body);
                     self.finish_edit(store, scope, (marker, revision), result)
                 }
             };
@@ -233,7 +239,11 @@ impl Surfaces {
         let Some(body) = saved.rendered.clone() else {
             return Ok(None);
         };
+        let spoken = store
+            .send(saved.marker)?
+            .is_some_and(|send| send.speaker.is_some());
         let step = Step::Edit {
+            spoken,
             message: message.parse()?,
             marker: saved.marker,
             revision: saved.revision,
@@ -444,16 +454,23 @@ fn edit(
     discord: &DiscordClient,
     place: Snowflake,
     message: Snowflake,
-    marker: u32,
+    (marker, spoken): (u32, bool),
     body: &Value,
 ) -> std::result::Result<(), DiscordError> {
-    match discord.edit_in(place, message, marker, body) {
+    let edit = || {
+        if spoken {
+            discord.edit_spoken(place, message, marker, body)
+        } else {
+            discord.edit_in(place, message, marker, body)
+        }
+    };
+    match edit() {
         Err(DiscordError::Http {
             code: Some(ARCHIVED_THREAD),
             ..
         }) => {
             discord.unarchive_thread(place)?;
-            discord.edit_in(place, message, marker, body)?;
+            edit()?;
         }
         result => {
             result?;
@@ -507,7 +524,7 @@ fn prepare(
     if latest.is_some() && saved.marker == 0 {
         let nonce = meolli_discord::nonce()?;
         saved.marker = store
-            .reserve_send(&nonce, &scope.place, &nonce, now_ms()?)?
+            .reserve_send(&nonce, &scope.place, &nonce, now_ms()?, Some(&scope.owner))?
             .marker;
     }
     saved.snapshot = latest;
@@ -611,6 +628,9 @@ pub(super) fn confirm(
     discord: &DiscordClient,
     send: &PendingSend,
 ) -> Result<Option<Snowflake>> {
+    if let Some(speaker) = &send.speaker {
+        return confirm_spoken(store, discord, send, speaker);
+    }
     let place = send.place.parse()?;
     let now = now_ms()?;
     let mut untouched = send.attempted_ms.is_none();
@@ -620,7 +640,7 @@ pub(super) fn confirm(
     // A clock set back gives a negative age, which says nothing about the real one.
     let age = now.saturating_sub(send.attempted_ms.unwrap_or(now));
     if (0..60_000).contains(&age) {
-        let body = serde_json::from_str(send.body.as_deref().ok_or("missing staged body")?)?;
+        let body = staged_body(send)?;
         for _ in 0..2 {
             match discord.post_in(place, &body, &send.nonce) {
                 Ok(receipt) => return Ok(Some(receipt.id)),
@@ -635,6 +655,56 @@ pub(super) fn confirm(
             }
         }
     }
+    search(discord, send, place)
+}
+
+/// Posts under a session's name, at most once: without a nonce, Discord would show a repeated
+/// request as a second message.
+fn confirm_spoken(
+    store: &Store,
+    discord: &DiscordClient,
+    send: &PendingSend,
+    speaker: &str,
+) -> Result<Option<Snowflake>> {
+    let place = send.place.parse()?;
+    let now = now_ms()?;
+    if send.attempted_ms.is_none() {
+        store.set_send_attempt(send.marker, Some(now))?;
+        match discord.speak_in(place, &staged_body(send)?, speaker) {
+            Ok(receipt) => return Ok(Some(receipt.id)),
+            Err(DiscordError::UncertainCreate) => {}
+            Err(error) if error.is_refusal() => {
+                tracing::debug!(reason = %error, speaker, "the bot posts for a session");
+                store.drop_speaker(send.marker)?;
+                let mut send = send.clone();
+                send.speaker = None;
+                return confirm(store, discord, &send);
+            }
+            Err(error) => {
+                store.set_send_attempt(send.marker, None)?;
+                return Err(error.into());
+            }
+        }
+    }
+    let found = search(discord, send, place)?;
+    let age = now.saturating_sub(send.attempted_ms.unwrap_or(now));
+    if found.is_none() && (0..APPEARS_MS).contains(&age) {
+        return Err(DiscordError::UncertainCreate.into());
+    }
+    Ok(found)
+}
+
+fn staged_body(send: &PendingSend) -> Result<Value> {
+    Ok(serde_json::from_str(
+        send.body.as_deref().ok_or("missing staged body")?,
+    )?)
+}
+
+fn search(
+    discord: &DiscordClient,
+    send: &PendingSend,
+    place: Snowflake,
+) -> Result<Option<Snowflake>> {
     match find_message(discord, send, place) {
         Err(error) if refused(error.as_ref()) => {
             tracing::warn!(reason = %error, "Discord history is not readable");
@@ -651,16 +721,24 @@ fn find_message(
 ) -> Result<Option<Snowflake>> {
     discord.verify_place(place)?;
     let bot = discord.bot_id()?;
+    let hook = if send.speaker.is_some() {
+        discord.hook_id()?
+    } else {
+        None
+    };
     let mut cursor = Snowflake::after_time(u64::try_from(send.created_ms)?);
     loop {
         let page = discord.history(place, cursor)?;
         if let Some(found) = page.iter().find(|message| {
-            message.author.id == bot
-                && message
-                    .components
-                    .first()
-                    .and_then(|component| component["id"].as_u64())
-                    == Some(u64::from(send.marker))
+            let own = match message.webhook_id {
+                Some(id) => Some(id) == hook,
+                None => message.author.id == bot,
+            };
+            own && message
+                .components
+                .first()
+                .and_then(|component| component["id"].as_u64())
+                == Some(u64::from(send.marker))
         }) {
             return Ok(Some(found.id));
         }

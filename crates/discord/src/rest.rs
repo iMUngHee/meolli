@@ -312,6 +312,21 @@ impl DiscordClient {
         Ok(thread.id)
     }
 
+    /// Puts a thread among those a person follows, so that Discord shows and announces it.
+    ///
+    /// # Errors
+    /// A privacy refusal, a Discord rejection or a transport failure.
+    pub fn follow_thread(&self, thread: Snowflake, person: Snowflake) -> Result<(), Error> {
+        self.verify_place(thread)?;
+        let _: Value = self.request(
+            &Method::PUT,
+            &format!("/channels/{thread}/thread-members/{person}"),
+            &[],
+            None,
+        )?;
+        Ok(())
+    }
+
     /// Opens the DM place for a configured person.
     ///
     /// # Errors

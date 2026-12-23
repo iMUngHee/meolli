@@ -263,7 +263,8 @@ impl Bridge {
             };
             match choice {
                 Choice::Known(receiver) => (receiver, None),
-                Choice::Changed(receiver, text) => (receiver, Some(notice(text))),
+                // Smaller than what the session itself says.
+                Choice::Changed(receiver, text) => (receiver, Some(notice(format!("-# {text}")))),
                 Choice::Nobody(text) => {
                     store.refuse_record(&queued.origin, &notice(text))?;
                     return Ok(());
@@ -373,7 +374,7 @@ impl Bridge {
                 ),
                 // A session that got another name still runs, and may be the one chosen here.
                 (Some(old), None) => format!(
-                    "pager no longer lists a session named {old}. {receives} from here on and may not have seen the earlier messages."
+                    "No session is called {old} any more. {receives} from here on and may not have seen the earlier messages."
                 ),
             },
         ))

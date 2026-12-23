@@ -24,6 +24,13 @@ pub const GUILD: u64 = 10;
 pub const HOME: u64 = 11;
 pub const PERSON: u64 = 12;
 pub const BOT: u64 = 13;
+/// The webhook under whose token sessions post.
+pub const HOOK: u64 = 15;
+/// The emoji that serves as every session's avatar.
+pub const FACE: u64 = 16;
+const HOOK_TOKEN: &str = "hook-token";
+/// Where sessions post. Their edits go to `/messages/{id}` below it.
+pub const SPOKEN: &str = "/webhooks/15/hook-token";
 /// A guild channel the service does not serve.
 pub const ELSEWHERE: u64 = 14;
 /// Added to a person's ID, this gives the ID of their direct message channel with the bot.
@@ -127,6 +134,8 @@ struct Guild {
     archived: BTreeSet<u64>,
     messages: BTreeMap<u64, BTreeMap<u64, Value>>,
     public: bool,
+    /// Whether the home channel has the webhook.
+    hook: bool,
     /// Another role (type 0) or member (type 1) that may view the home channel.
     viewer: Option<(u8, u64)>,
     /// How many more sessions Discord allows today.
@@ -148,6 +157,7 @@ impl Default for Guild {
             archived: BTreeSet::new(),
             messages: BTreeMap::new(),
             public: false,
+            hook: false,
             viewer: None,
             identifies: 900,
             interactions: BTreeMap::new(),
@@ -262,6 +272,11 @@ impl World {
     /// Archives a thread without telling the service.
     pub fn archive_thread(&self, id: u64) {
         self.state().archived.insert(id);
+    }
+
+    /// Deletes the webhook without telling the service.
+    pub fn delete_hook(&self) {
+        self.state().hook = false;
     }
 
     /// Sets how many more sessions Discord allows today.
@@ -416,6 +431,19 @@ impl World {
             .flatten()
             .filter(|(_, message)| message["author"]["bot"] == true)
             .map(|(id, message)| (*id, message["components"].clone()))
+            .collect()
+    }
+
+    /// The names over the bot's and the sessions' messages in a place, oldest first.
+    #[must_use]
+    pub fn speakers(&self, place: u64) -> Vec<String> {
+        self.state()
+            .messages
+            .get(&place)
+            .into_iter()
+            .flatten()
+            .filter(|(_, message)| message["author"]["bot"] == true)
+            .filter_map(|(_, message)| message["author"]["username"].as_str().map(str::to_owned))
             .collect()
     }
 
@@ -628,17 +656,18 @@ impl Guild {
                 ok(Value::Array(page))
             }
             ("POST", ["channels", place, "messages"]) if self.serves(number(place)) => {
-                self.post(number(place), body)
+                let author = json!({"id":BOT.to_string(),"username":"meolli","bot":true});
+                self.post(number(place), &author, body)
             }
             ("GET" | "PATCH", ["channels", place, "messages", id]) => {
-                let Some(message) = self
-                    .messages
-                    .get_mut(&number(place))
-                    .and_then(|messages| messages.get_mut(&number(id)))
-                else {
+                let Some(message) = self.message(number(place), number(id)) else {
                     return refuse(404, 10_008);
                 };
                 if method == Method::PATCH {
+                    // Nobody but the author may edit a message.
+                    if !message["webhook_id"].is_null() {
+                        return refuse(403, 50_005);
+                    }
                     message["components"] = body["components"].clone();
                 }
                 ok(message.clone())
@@ -658,7 +687,8 @@ impl Guild {
                 let found = messages.remove(&number(id));
                 found.map_or_else(|| refuse(404, 10_008), |_| empty())
             }
-            ("PUT" | "DELETE", ["channels", _, "messages", _, "reactions", ..]) => empty(),
+            ("PUT" | "DELETE", ["channels", _, "messages", _, "reactions", ..])
+            | ("PUT", ["channels", _, "thread-members", _]) => empty(),
             ("POST", ["interactions", id, _, "callback"]) => {
                 if body["type"] == 7
                     && let Some((place, message)) = self.interactions.get(&number(id))
@@ -671,12 +701,57 @@ impl Guild {
                 }
                 empty()
             }
+            _ => self.answer_hook(method, &parts, query, body),
+        }
+    }
+
+    /// The requests with which sessions speak under their own names.
+    fn answer_hook(
+        &mut self,
+        method: &Method,
+        parts: &[&str],
+        query: &str,
+        body: &Value,
+    ) -> Answer {
+        match (method.as_str(), parts) {
+            ("GET", ["applications", "@me"]) => ok(json!({"id":BOT.to_string(),"flags":0})),
+            ("GET", ["applications", _, "emojis"]) => {
+                ok(json!({"items":[{"id":FACE.to_string(),"name":"meolli_teal"}]}))
+            }
+            ("GET", ["channels", _, "webhooks"]) => {
+                ok(Value::Array(self.hook.then(hook).into_iter().collect()))
+            }
+            ("POST", ["channels", _, "webhooks"]) => {
+                self.hook = true;
+                ok(hook())
+            }
+            (_, ["webhooks", _, token, ..]) if *token == HOOK_TOKEN && !self.hook => {
+                refuse(404, 10_015)
+            }
+            ("POST", ["webhooks", _, token]) if *token == HOOK_TOKEN => {
+                let author = json!({"id":HOOK.to_string(),"username":body["username"],"bot":true});
+                self.post(hook_place(query), &author, body)
+            }
+            ("PATCH", ["webhooks", _, token, "messages", id]) if *token == HOOK_TOKEN => {
+                match self.message(hook_place(query), id.parse().unwrap_or(0)) {
+                    Some(message) if !message["webhook_id"].is_null() => {
+                        message["components"] = body["components"].clone();
+                        ok(message.clone())
+                    }
+                    _ => refuse(404, 10_008),
+                }
+            }
+            // A follow-up to an interaction.
             ("POST", ["webhooks", ..]) => ok(json!({})),
             _ => refuse(404, 0),
         }
     }
 
-    fn post(&mut self, place: u64, body: &Value) -> Answer {
+    fn message(&mut self, place: u64, id: u64) -> Option<&mut Value> {
+        self.messages.get_mut(&place)?.get_mut(&id)
+    }
+
+    fn post(&mut self, place: u64, author: &Value, body: &Value) -> Answer {
         self.archived.remove(&place);
         let nonce = body["nonce"].clone();
         let id = self
@@ -684,11 +759,13 @@ impl Guild {
             .get(&place)
             .into_iter()
             .flatten()
-            .find_map(|(id, message)| (message["nonce"] == nonce).then_some(*id));
+            .find_map(|(id, message)| {
+                (!nonce.is_null() && message["nonce"] == nonce).then_some(*id)
+            });
+        let hook = (author["username"] != "meolli").then(|| author["id"].clone());
         let id = id.unwrap_or_else(|| self.id(Duration::ZERO));
         let message = json!({"id":id.to_string(),"channel_id":place.to_string(),"nonce":nonce,
-            "author":{"id":BOT.to_string(),"username":"meolli","bot":true},
-            "components":body["components"]});
+            "author":author,"webhook_id":hook,"components":body["components"]});
         self.messages
             .entry(place)
             .or_default()
@@ -696,6 +773,19 @@ impl Guild {
             .or_insert_with(|| message.clone());
         ok(message)
     }
+}
+
+fn hook() -> Value {
+    json!({"id":HOOK.to_string(),"type":1,"token":HOOK_TOKEN,"user":{"id":BOT.to_string()}})
+}
+
+/// Where a request to the webhook posts or edits.
+fn hook_place(query: &str) -> u64 {
+    query
+        .split('&')
+        .find_map(|field| field.strip_prefix("thread_id="))
+        .and_then(|id| id.parse().ok())
+        .unwrap_or(HOME)
 }
 
 fn thread(id: u64) -> Value {

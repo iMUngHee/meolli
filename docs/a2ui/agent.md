@@ -175,6 +175,8 @@ A message or action that the session's own user wrote in the session's open room
 meolli room: your user wrote this in the room you opened.
 ```
 
+For an action the line says `pressed` instead of `wrote`, because the values in it may come from other people.
+
 Which pager fields carry the sender and the reply address is in [relay-peer.md](../pager/relay-peer.md).
 
 ## Hypotheses

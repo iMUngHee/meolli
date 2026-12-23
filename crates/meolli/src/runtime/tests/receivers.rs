@@ -63,7 +63,7 @@ fn a_thread_keeps_its_session_until_that_ends() {
     harness.until("the thread names the new session", || {
         harness.shows(
             thread,
-            "agent has ended. helper in project receives this conversation from here on \
+            "-# agent has ended. helper in project receives this conversation from here on \
              and has not seen the earlier messages.",
         )
     });
@@ -81,7 +81,7 @@ fn a_session_that_lost_its_name_is_not_called_ended() {
     harness.until("the thread names the session", || {
         harness.shows(
             thread,
-            "pager no longer lists a session named agent. renamed in project receives this \
+            "-# No session is called agent any more. renamed in project receives this \
              conversation from here on and may not have seen the earlier messages.",
         )
     });

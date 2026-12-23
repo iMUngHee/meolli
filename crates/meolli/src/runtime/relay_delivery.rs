@@ -168,8 +168,11 @@ fn deliver_text(
             "relay-text:{}:{}:{part}:{index}",
             delivery.position.source_store, delivery.position.origin
         );
-        let calls = calls.filter(|_| index == 0);
-        match send_calling(discord, store, delivery.place, &origin, chunk, calls) {
+        let voice = Voice {
+            speaker: delivery.from.filter(|from| is_alias(from)),
+            calls: calls.filter(|_| index == 0),
+        };
+        match send_as(discord, store, delivery.place, &origin, chunk, voice) {
             Ok(Some(_)) => {}
             Ok(None) => notice(
                 store,
@@ -192,8 +195,8 @@ fn deliver_text(
     Ok(())
 }
 
-/// Posts a text once per origin and returns its message, or None when Discord may or may not
-/// have posted it.
+/// Posts a text of meolli's own once per origin and returns its message, or None when Discord
+/// may or may not have posted it.
 pub(super) fn send_text(
     discord: &DiscordClient,
     store: &mut Store,
@@ -201,23 +204,39 @@ pub(super) fn send_text(
     origin: &str,
     text: &str,
 ) -> Result<Option<Snowflake>> {
-    send_calling(discord, store, place, origin, text, None)
+    let message = send_as(discord, store, place, origin, text, Voice::default())?;
+    // The post brought the thread back.
+    if store
+        .room(&place.to_string())?
+        .is_some_and(|room| room.closed)
+        && let Err(error) = discord.archive_thread(place)
+    {
+        tracing::warn!(reason = %error, "Discord keeps showing a closed room");
+    }
+    Ok(message)
 }
 
-/// Posts a text that may notify one person whom it mentions.
-fn send_calling(
+/// In whose name a text appears, and whom it notifies.
+#[derive(Default, Clone, Copy)]
+struct Voice<'a> {
+    speaker: Option<&'a str>,
+    calls: Option<Snowflake>,
+}
+
+fn send_as(
     discord: &DiscordClient,
     store: &mut Store,
     place: Snowflake,
     origin: &str,
     text: &str,
-    person: Option<Snowflake>,
+    voice: Voice<'_>,
 ) -> Result<Option<Snowflake>> {
     let send = store.reserve_send(
         origin,
         &place.to_string(),
         &meolli_discord::nonce()?,
         now_ms()?,
+        voice.speaker,
     )?;
     if let Some(message) = &send.message {
         return Ok(Some(message.parse()?));
@@ -228,7 +247,7 @@ fn send_calling(
     let marker = SendMarker::new(send.marker).ok_or("invalid send marker")?;
     if send.body.is_none() {
         let mut body = render_plain_text(text, marker);
-        if let Some(person) = person {
+        if let Some(person) = voice.calls {
             body["allowed_mentions"] = json!({"users":[person.to_string()]});
         }
         store.stage_send(send.marker, &body, None)?;
@@ -284,7 +303,7 @@ pub(super) fn show_reply(
         }
     }
     if state.desired == "rejected" {
-        // Text in a closed room would bring its thread back.
+        // Nobody looks into a closed room any more.
         let thread = state.address.trim_start_matches('c');
         let closed = store.room(thread)?.is_some_and(|room| room.closed);
         let (destination, message) = if closed {

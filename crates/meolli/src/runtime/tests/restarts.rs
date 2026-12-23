@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use meolli_discord_fake::world::{Fault, HOME};
+use meolli_discord_fake::world::{Fault, HOME, SPOKEN};
 use meolli_store::Store;
 
 use super::{AGENT, Harness, create, now_ms, update};
@@ -35,21 +35,22 @@ impl Harness {
 fn killed_while_posting(waited: Duration) {
     let mut harness = Harness::started();
     harness.world.clear_seen();
-    let route = format!("/channels/{HOME}/messages");
     harness
         .world
-        .fault(Fault::slow("POST", &route, Duration::from_millis(700)));
+        .fault(Fault::slow("POST", SPOKEN, Duration::from_millis(700)));
     let body = format!("Before.\n{}\nAfter.", create("board"));
     let seq = harness.mail(AGENT, "home", &body);
     harness.until("the surface is on its way", || {
-        harness.requests("POST", &route) == 2
+        harness.requests("POST", SPOKEN) == 2
     });
     harness.remember();
     // Discord takes the request that is on its way, and the old process gets no further.
     harness.world.heal();
-    harness
-        .world
-        .fault(Fault::refuse("POST", &route, 403, 50_013));
+    for route in [SPOKEN, "/channels/"] {
+        harness
+            .world
+            .fault(Fault::refuse("POST", route, 403, 50_013));
+    }
     harness.until("Discord has the surface", || {
         harness.shows(HOME, "board is open")
     });
@@ -82,7 +83,7 @@ fn killed_while_posting(waited: Duration) {
 }
 
 #[test]
-fn a_surface_on_its_way_at_a_kill_is_sent_again_under_its_nonce() {
+fn a_surface_on_its_way_at_a_kill_is_found() {
     killed_while_posting(Duration::ZERO);
 }
 

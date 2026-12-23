@@ -98,6 +98,11 @@ The stage 3 [manual tier](live.md) exercises the private test channel's post, ed
 |---|---|
 | `GET /gateway/bot` | Gateway URL and Identify budget. |
 | `POST /channels/{id}/messages` | Post a surface or text message (`flags` with `IS_COMPONENTS_V2`, `allowed_mentions` with empty `parse`, `nonce` and `enforce_nonce`, and the send marker below). |
+| `GET` and `POST /channels/{id}/webhooks` | Find or create the one webhook of the served channel that posts under the sessions' names ([Who speaks](#who-speaks); resources/webhook.mdx:120-147). |
+| `POST /webhooks/{webhook_id}/{token}` and `PATCH .../messages/{id}` | Post and edit a session's messages, with `wait=true` and the `thread_id` (resources/webhook.mdx:206-260, 300-347). |
+| `GET /applications/{id}/emojis` | Find the sessions' avatars (resources/emoji.mdx:176-201). |
+| `PUT /channels/{id}/thread-members/{user}` | Make the owner follow a new room, so that Discord shows and announces it (resources/channel.mdx:751-754). |
+| `DELETE /channels/{id}/messages/{id}` | Remove the card of a room whose thread Discord refused. |
 | Interaction callbacks of types 4 and 7 | Carry `allowed_mentions` with empty `parse` in their message data; types 6 and 9 carry no message data and no mention settings (interactions/receiving-and-responding.mdx:286-322). |
 | `PATCH /channels/{id}/messages/{id}` | Edit a surface message. Only the bot can edit its messages; `IS_COMPONENTS_V2` can be set but never removed, which matches meolli never turning a surface back into plain text (resources/message.mdx:163, 1217, 1241). Every edit carries `allowed_mentions` with empty `parse`, because an edit without it re-parses mentions with the defaults (resources/message.mdx:1219). |
 | `GET /channels/{id}` | Startup check of served channels' `permission_overwrites`. |
@@ -123,6 +128,15 @@ Not used in the first version: other follow-up uses, edits of the original inter
 - Messages older than an hour have a separate edit budget (error 30046, topics/opcodes-and-status-codes.mdx:228). On 30046 meolli keeps the newest state pending and retries with backoff.
 - Editing in an archived thread fails (topics/threads.mdx:59; error 50083). Posting a message unarchives an unlocked thread; meolli unarchives a served thread before editing a surface in it.
 
+## Who speaks
+
+What a session writes appears under its pager alias with an avatar; what meolli itself says appears under the bot. Discord allows this per message through a webhook (`username`, `avatar_url`), and a webhook that belongs to the bot's application may carry every component (resources/webhook.mdx:232-252).
+
+- **One webhook** in the served channel serves all sessions and threads. meolli finds it by its creator and creates it when it is missing. Its token grants posting in the channel to anyone who has it, so meolli reads it from Discord at each start and neither stores nor logs it.
+- **The avatar** is one of the application's emojis, chosen by the alias, because Discord takes an avatar only as an address and an emoji's address does not expire. Without the emojis the webhook's own avatar shows.
+- **The bot speaks instead** in DMs, without the `MANAGE_WEBHOOKS` permission, and whenever Discord refuses the webhook or the name. The stored send records who posted, because only the author can edit a message.
+- **meolli's own remarks** that need no action, such as who receives a conversation, are small text (`-#`). What a person has to know, such as a message that nobody received, has the normal size.
+
 ## Idempotent sends
 
 A send can be interrupted after Discord created the message but before meolli recorded it. Every outbound message therefore carries a **send marker**: a nonzero 31-bit integer taken from a persisted counter that is never reused, stored with the send before the request, and placed as the `id` of the message's first component. A component `id` is any 32-bit integer unique within the message, and `0` is treated as empty and replaced (components/reference.mdx:65-75), hence nonzero. The marker stays the first component's `id` through every later edit and the retirement edit, so it always identifies the message. Text-only messages are sent as one Text Display for the same reason ([relay-peer.md](../pager/relay-peer.md#records-meolli-reads-pager-to-discord)).
@@ -133,7 +147,8 @@ When a stored send has no recorded result:
 
 - **No request can have reached Discord:** post it, however long ago it was stored. An outage delays a send and never drops it.
 - **Within a minute of the first request:** resend with the same `nonce` and `enforce_nonce: true`; Discord returns the existing message instead of creating a second one (resources/message.mdx:1120, 1131). The window is documented only as "the past few minutes".
-- **Later:** search the channel's history from the moment of the send: page forward with `after` set to a snowflake generated from the send's timestamp (`(timestamp_ms - 1420070400000) << 22`, `developers/reference.mdx:167-176`) up to the newest message, for a message authored by the bot whose first component `id` equals the marker. If found, adopt it. The same search follows when Discord refuses a request made after one without an answer.
+- **Sent through the webhook:** never resend, because a webhook has no nonce. Search as below, for 3 seconds after the request, in case the message appears late.
+- **Later:** search the channel's history from the moment of the send: page forward with `after` set to a snowflake generated from the send's timestamp (`(timestamp_ms - 1420070400000) << 22`, `developers/reference.mdx:167-176`) up to the newest message, for a message of the bot, or of the webhook if the send went through it, whose first component `id` equals the marker. If found, adopt it. The same search follows when Discord refuses a request made after one without an answer.
 - **Not found, or history unreadable:** meolli does not resend. A missing marker does not prove the send failed (a person may have deleted the message), and resending could duplicate it. The send is marked **uncertain** and the sender receives an error saying the message may or may not have been posted. A duplicate is never created silently. A surface given up this way ends together with that error and the end of its send, in one transaction, so a restart cannot post it.
 
 ## Permissions
@@ -158,7 +173,7 @@ The pager side of each round trip (relay records, ack timing, resends) is in [re
 ### 2. An agent shows a surface
 
 1. The core accepts `createSurface` (and possibly later messages) from the surface's owner, and the surface first has a root.
-2. The renderer builds the message; meolli stores the send (nonce, marker) and posts it with `IS_COMPONENTS_V2`, empty `allowed_mentions.parse` and `enforce_nonce`.
+2. The renderer builds the message; meolli stores the send (nonce, marker) and posts it under the session's name with `IS_COMPONENTS_V2` and empty `allowed_mentions.parse`.
 3. Discord answers with the message ID, which is stored with the surface; the `MESSAGE_CREATE` echo is ignored.
 4. Later `updateComponents` and `updateDataModel` edit the same message (coalesced, newest state wins, render revision incremented). `deleteSurface` edits it once more with controls disabled ([renderer.md](renderer.md#message-lifecycle)).
 5. A click on a control of a deleted surface gets the ephemeral "screen has ended" notice and nothing else; a click on an older render gets the current render ([renderer.md](renderer.md#stale-interactions)).

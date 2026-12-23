@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use meolli_discord::DiscordClient;
 use meolli_discord::gateway::GatewayConfig;
-use meolli_discord_fake::world::{ELSEWHERE, Fault, GUILD, HOME, PERSON, World, direct};
+use meolli_discord_fake::world::{ELSEWHERE, Fault, GUILD, HOME, PERSON, SPOKEN, World, direct};
 use meolli_discord_render::{SendMarker, render_plain_text};
 use meolli_relay::Pager;
 use meolli_store::Store;
@@ -22,6 +22,7 @@ mod contracts;
 mod receivers;
 mod restarts;
 mod rooms;
+mod speakers;
 
 const PAGER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 /// The session that was active last.
@@ -526,7 +527,7 @@ fn a_refused_edit_does_not_block_other_mail_or_a_restart() {
     let message = harness.surface("board");
     harness.world.fault(Fault::refuse(
         "PATCH",
-        format!("/channels/{HOME}/messages/{message}"),
+        format!("{SPOKEN}/messages/{message}"),
         400,
         50_035,
     ));
@@ -557,7 +558,7 @@ fn a_failing_edit_does_not_hold_back_mail() {
     let message = harness.surface("board");
     harness.world.fault(Fault::refuse(
         "PATCH",
-        format!("/channels/{HOME}/messages/{message}"),
+        format!("{SPOKEN}/messages/{message}"),
         503,
         0,
     ));
@@ -576,7 +577,7 @@ fn a_delayed_surface_stays_before_the_text_after_it() {
     // The first attempt to post the surface gives up after four of these.
     harness
         .world
-        .fault(Fault::refuse("POST", format!("/channels/{HOME}/messages"), 429, 0).times(4));
+        .fault(Fault::refuse("POST", SPOKEN, 429, 0).times(4));
     let body = format!("{}text after the board", create("board"));
     let seq = harness.mail(AGENT, "home", &body);
     harness.delivered(seq);
@@ -588,12 +589,7 @@ fn a_delayed_surface_stays_before_the_text_after_it() {
 #[test]
 fn an_unconfirmed_surface_is_reported_to_its_owner() {
     let harness = Harness::started();
-    harness.world.fault(Fault::refuse(
-        "POST",
-        format!("/channels/{HOME}/messages"),
-        502,
-        0,
-    ));
+    harness.world.fault(Fault::refuse("POST", SPOKEN, 502, 0));
     let seq = harness.mail(AGENT, "home", &create("board"));
     harness.delivered(seq);
     harness.until("the owner learns about the uncertain create", || {
@@ -666,7 +662,7 @@ fn a_click_is_answered_while_discord_and_pager_are_slow() {
     let harness = Harness::started();
     let message = harness.surface("board");
     let control = harness.control(message);
-    let route = format!("/channels/{HOME}/messages/{message}");
+    let route = format!("{SPOKEN}/messages/{message}");
     harness
         .world
         .fault(Fault::slow("GET", "/", Duration::from_secs(1)));
@@ -707,7 +703,7 @@ fn a_choice_waits_for_a_short_edit_and_then_sets_the_message() {
     let harness = Harness::started();
     harness.delivered(harness.mail(AGENT, "home", &chooser("form")));
     let message = harness.find(HOME, "form is open").unwrap();
-    let route = format!("/channels/{HOME}/messages/{message}");
+    let route = format!("{SPOKEN}/messages/{message}");
     harness.world.fault(Fault::slow(
         "PATCH",
         route.clone(),
@@ -743,7 +739,7 @@ fn a_choice_during_a_long_edit_is_shown_by_a_later_edit() {
     let harness = Harness::started();
     harness.delivered(harness.mail(AGENT, "home", &chooser("form")));
     let message = harness.find(HOME, "form is open").unwrap();
-    let route = format!("/channels/{HOME}/messages/{message}");
+    let route = format!("{SPOKEN}/messages/{message}");
     harness
         .world
         .fault(Fault::slow("PATCH", route.clone(), Duration::from_secs(4)).times(1));
@@ -1025,7 +1021,7 @@ fn only_a_send_that_may_have_reached_discord_is_searched_for() {
     let long_ago = now_ms().unwrap() - 120_000;
     let mut send = |origin: &str| {
         let send = store
-            .reserve_send(origin, &HOME.to_string(), origin, long_ago)
+            .reserve_send(origin, &HOME.to_string(), origin, long_ago, None)
             .unwrap();
         let marker = SendMarker::new(send.marker).unwrap();
         store
@@ -1083,12 +1079,7 @@ fn only_a_send_that_may_have_reached_discord_is_searched_for() {
 #[test]
 fn a_surface_that_was_given_up_is_not_posted_after_a_restart() {
     let mut harness = Harness::started();
-    harness.world.fault(Fault::refuse(
-        "POST",
-        format!("/channels/{HOME}/messages"),
-        429,
-        0,
-    ));
+    harness.world.fault(Fault::refuse("POST", SPOKEN, 429, 0));
     let seq = harness.mail(AGENT, "home", &create("board"));
     let state = harness.path("discord.sqlite");
     harness.until("the surface is stored", || {

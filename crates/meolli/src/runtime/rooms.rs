@@ -146,6 +146,14 @@ fn enter(
     if store.room(&place.to_string())?.is_some() {
         return Ok(Destination::Refused(CLOSED.into()));
     }
+    if let Some(user) = discord.dm_owner() {
+        match discord.follow_thread(place, user) {
+            Err(error) if error.is_refusal() => {
+                tracing::warn!(reason = %error, "Discord did not add the user to a room");
+            }
+            followed => followed?,
+        }
+    }
     let record = Record {
         origin: format!("{origin}:address"),
         place: place.to_string(),

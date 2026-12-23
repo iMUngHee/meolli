@@ -3,6 +3,7 @@
 mod limits;
 mod rest;
 mod setup;
+mod webhook;
 
 pub mod gateway;
 
@@ -214,6 +215,9 @@ pub struct DiscordClient {
     bot: OnceLock<Snowflake>,
     /// Threads seen under the served channel. A thread never changes its parent.
     threads: Mutex<HashSet<Snowflake>>,
+    /// The webhook that posts under the sessions' names, once found.
+    hook: Mutex<Option<webhook::Hook>>,
+    faces: OnceLock<Vec<Snowflake>>,
 }
 
 impl DiscordClient {
@@ -265,6 +269,8 @@ impl DiscordClient {
             target,
             bot: OnceLock::new(),
             threads: Mutex::default(),
+            hook: Mutex::default(),
+            faces: OnceLock::new(),
         })
     }
 
@@ -310,7 +316,7 @@ impl DiscordClient {
         fields.insert("nonce".into(), json!(nonce));
         fields.insert("enforce_nonce".into(), json!(true));
         let path = format!("/channels/{place}/messages");
-        let result = self.mutate(place, &Method::POST, &path, &Value::Object(fields))?;
+        let result = self.mutate(place, &Method::POST, &path, &[], &Value::Object(fields))?;
         Ok(Receipt { id: result.id })
     }
 
@@ -370,9 +376,20 @@ impl DiscordClient {
         if marker(body)? != sent {
             return Err(Error::ChangedMarker);
         }
-        let body = json!({"flags": 32768, "allowed_mentions": mention_settings(), "components": body["components"]});
         let path = format!("/channels/{place}/messages/{id}");
-        let result = self.mutate(place, &Method::PATCH, &path, &body)?;
+        self.edit_at(place, id, &path, &[], body)
+    }
+
+    fn edit_at(
+        &self,
+        place: Snowflake,
+        id: Snowflake,
+        path: &str,
+        query: &[(&str, String)],
+        body: &Value,
+    ) -> Result<Receipt, Error> {
+        let body = json!({"flags": 32768, "allowed_mentions": mention_settings(), "components": body["components"]});
+        let result = self.mutate(place, &Method::PATCH, path, query, &body)?;
         if result.id != id {
             return Err(Error::InvalidResponse);
         }
@@ -471,13 +488,16 @@ impl DiscordClient {
         place: Snowflake,
         method: &Method,
         path: &str,
+        query: &[(&str, String)],
         body: &Value,
     ) -> Result<MessageRef, Error> {
         let create = *method == Method::POST;
         let mut sent = false;
-        let result = self.limited(method, path, &[], Some(body), || {
+        let result = self.limited(method, path, query, Some(body), || {
             sent = false;
-            self.verify_place(place)?;
+            if self.verify_place(place)? == ChannelKind::DirectMessage && is_webhook(path) {
+                return Err(Error::Privacy("a webhook cannot post in a direct message"));
+            }
             sent = true;
             Ok(())
         });
@@ -514,7 +534,13 @@ impl DiscordClient {
         for attempt in 0..=3 {
             self.limits.wait(method, path);
             before()?;
-            let mut request = self.http.request(method.clone(), url.clone());
+            // A webhook's token in the path is all the authorization it takes.
+            let http = if is_webhook(path) {
+                &self.callbacks
+            } else {
+                &self.http
+            };
+            let mut request = http.request(method.clone(), url.clone());
             if let Some(body) = body {
                 request = request.json(body);
             }
@@ -534,6 +560,10 @@ impl DiscordClient {
         }
         unreachable!("the last attempt always returns")
     }
+}
+
+fn is_webhook(path: &str) -> bool {
+    path.starts_with("/webhooks/")
 }
 
 fn mention_settings() -> Value {

@@ -15,6 +15,8 @@ pub struct PendingSend {
     pub body: Option<String>,
     pub message: Option<String>,
     pub uncertain: bool,
+    /// The session in whose name it is posted. None for the bot itself.
+    pub speaker: Option<String>,
 }
 
 impl Store {
@@ -26,7 +28,7 @@ impl Store {
         Ok(self
             .connection
             .query_row(
-                "SELECT marker, origin, place, nonce, created_ms, attempted_ms, body, message, uncertain
+                "SELECT marker, origin, place, nonce, created_ms, attempted_ms, body, message, uncertain, speaker
              FROM sends WHERE marker = ?1",
                 [marker],
                 read_send,
@@ -44,13 +46,14 @@ impl Store {
         place: &str,
         nonce: &str,
         created_ms: i64,
+        speaker: Option<&str>,
     ) -> Result<PendingSend, Error> {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let existing = transaction
             .query_row(
-                "SELECT marker, origin, place, nonce, created_ms, attempted_ms, body, message, uncertain
+                "SELECT marker, origin, place, nonce, created_ms, attempted_ms, body, message, uncertain, speaker
              FROM sends WHERE origin = ?1",
                 [origin],
                 read_send,
@@ -60,9 +63,10 @@ impl Store {
             existing
         } else {
             transaction.query_row(
-                "INSERT INTO sends (origin, place, nonce, created_ms) VALUES (?1, ?2, ?3, ?4)
-                 RETURNING marker, origin, place, nonce, created_ms, attempted_ms, body, message, uncertain",
-                params![origin, place, nonce, created_ms],
+                "INSERT INTO sends (origin, place, nonce, created_ms, speaker)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 RETURNING marker, origin, place, nonce, created_ms, attempted_ms, body, message, uncertain, speaker",
+                params![origin, place, nonce, created_ms, speaker],
                 read_send,
             )?
         };
@@ -102,6 +106,19 @@ impl Store {
         self.connection.execute(
             "UPDATE sends SET attempted_ms = ?1 WHERE marker = ?2 AND message IS NULL",
             params![attempted_ms, marker],
+        )?;
+        Ok(())
+    }
+
+    /// Leaves a message that Discord turned down under its session's name to the bot.
+    ///
+    /// # Errors
+    /// A SQLite write failure.
+    pub fn drop_speaker(&self, marker: u32) -> Result<(), Error> {
+        self.connection.execute(
+            "UPDATE sends SET speaker = NULL, attempted_ms = NULL
+             WHERE marker = ?1 AND message IS NULL",
+            [marker],
         )?;
         Ok(())
     }
@@ -183,5 +200,6 @@ fn read_send(row: &Row<'_>) -> rusqlite::Result<PendingSend> {
         body: row.get(6)?,
         message: row.get(7)?,
         uncertain: row.get(8)?,
+        speaker: row.get(9)?,
     })
 }

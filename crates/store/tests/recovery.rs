@@ -135,7 +135,7 @@ fn send_marker_nonce_and_first_body_survive_a_restart() {
     let db = directory.path().join("state.sqlite");
     let mut store = Store::open(&db).unwrap();
     let initial = store
-        .reserve_send("origin", "14", "known-nonce", 101)
+        .reserve_send("origin", "14", "known-nonce", 101, None)
         .unwrap();
     store
         .stage_send(initial.marker, &json!({"test": "first"}), None)
@@ -143,7 +143,7 @@ fn send_marker_nonce_and_first_body_survive_a_restart() {
     drop(store);
     let mut store = Store::open(&db).unwrap();
     let saved = store
-        .reserve_send("origin", "14", "fresh-nonce", 222)
+        .reserve_send("origin", "14", "fresh-nonce", 222, None)
         .unwrap();
     assert_eq!(saved.marker, initial.marker);
     assert_eq!(saved.nonce, "known-nonce");
@@ -257,7 +257,7 @@ fn a_version_three_database_keeps_its_messages_and_sends() {
     assert_eq!(store.arrivals(&[], 10).unwrap(), []);
     let mut attempted = |origin| {
         store
-            .reserve_send(origin, "14", "unused", 999)
+            .reserve_send(origin, "14", "unused", 999, None)
             .unwrap()
             .attempted_ms
     };

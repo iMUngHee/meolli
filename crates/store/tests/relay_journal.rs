@@ -94,7 +94,9 @@ fn saved_projection_and_part_survive_restart_together() {
     let mut store = Store::open(&path).unwrap();
     let position = position("link", 1, 100);
     store.begin_incoming(&position, "body").unwrap();
-    let reserved = store.reserve_send("surface", "123", "nonce", 0).unwrap();
+    let reserved = store
+        .reserve_send("surface", "123", "nonce", 0, None)
+        .unwrap();
     let surface = SurfaceKey {
         owner: "agent".into(),
         place: "123".into(),

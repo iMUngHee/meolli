@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use meolli_discord_fake::world::{Fault, HOME, PERSON, direct};
+use meolli_discord_fake::world::{Fault, HOME, PERSON, SPOKEN, direct};
 use serde_json::{Value, json};
 
 use super::{AGENT, HELPER, Harness, create, update};
@@ -200,7 +200,7 @@ fn a_burst_of_edits_stays_between_meolli_and_discord() {
     let harness = Harness::started();
     let message = harness.surface("board");
     let before = harness.inbox().len();
-    let route = format!("/channels/{HOME}/messages/{message}");
+    let route = format!("{SPOKEN}/messages/{message}");
     harness
         .world
         .fault(Fault::refuse("PATCH", &route, 429, 0).times(6));
@@ -302,7 +302,6 @@ fn mail_offered_again_on_a_new_link_is_not_repeated() {
             == 2
     });
     harness.settle();
-    let edits = format!("/channels/{HOME}/messages/");
-    assert_eq!(harness.requests("PATCH", &edits), 0);
+    assert_eq!(harness.requests("PATCH", SPOKEN), 0);
     assert_eq!(harness.world.posts(HOME).len(), 3);
 }

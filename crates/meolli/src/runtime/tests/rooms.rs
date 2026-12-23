@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use meolli_discord_fake::world::{Fault, HOME, PERSON};
+use meolli_discord_fake::world::{Fault, HOME, PERSON, SPOKEN};
 use meolli_store::{ReplyState, Store};
 use serde_json::json;
 
@@ -72,7 +72,7 @@ fn a_session_opens_one_room_and_learns_its_address() {
     assert!(
         mentions[0]
             .target
-            .starts_with(&format!("/channels/{room}/"))
+            .starts_with(&format!("{SPOKEN}?thread_id={room}&"))
     );
     harness.until("the session learns the address", || {
         harness.received(&format!("meolli room: open at c{room}@discord"))
@@ -122,6 +122,7 @@ fn a_closed_room_stays_closed() {
     });
     harness.settle();
     assert!(!harness.received("> are you there"));
+    assert!(harness.world.archived().contains(&room));
     let next = harness.room(AGENT, "the next time");
     assert_ne!(next, room);
     harness.refused(harness.mail(AGENT, &format!("back-c{room}"), "a stale goodbye"));
@@ -218,8 +219,9 @@ fn a_room_that_closed_before_its_first_words_does_not_hold_back_mail() {
     let opening = harness.mail(AGENT, "away", "opening words");
     harness.until("the card is posted", || harness.shows(HOME, "Write in the"));
     let room = harness.find(HOME, "Write in the").unwrap();
-    let posts = format!("/channels/{room}/messages");
-    harness.world.fault(Fault::refuse("POST", posts, 429, 0));
+    for route in [SPOKEN, &format!("/channels/{room}/messages")] {
+        harness.world.fault(Fault::refuse("POST", route, 429, 0));
+    }
     harness.until("the room is open", || {
         harness.world.threads().contains(&room)
     });

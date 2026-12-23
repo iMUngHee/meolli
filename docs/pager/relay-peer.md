@@ -133,8 +133,8 @@ A record is answered `rejected` only when its address cannot be used: an unknown
 |---|---|
 | Before any part is done | Processes it normally. |
 | Some parts done | Skips the parts journaled as done and continues with the next. |
-| A Discord send stored without a result, within the nonce window ("the past few minutes") | Resends with the same `nonce` and `enforce_nonce`; Discord returns the existing message (resources/message.mdx:1131 in the Discord source). |
-| A Discord send stored without a result, after the nonce window | Searches the channel history from the send's time for its marker ([connection.md](../discord/connection.md#idempotent-sends)); adopts the message if found; otherwise marks the send uncertain (no resend, error to the sender), because a missing marker does not prove the send failed. |
+| A Discord send stored without a result, within the nonce window ("the past few minutes") | Sent by the bot: resends with the same `nonce` and `enforce_nonce`; Discord returns the existing message (resources/message.mdx:1131 in the Discord source). |
+| A Discord send stored without a result, after the nonce window or through the webhook | Searches the channel history from the send's time for its marker ([connection.md](../discord/connection.md#idempotent-sends)); adopts the message if found; otherwise marks the send uncertain (no resend, error to the sender), because a missing marker does not prove the send failed. |
 | All parts done, `relay ack` not yet run | Answers `imported` without doing anything again. |
 | After a Discord callback, before releasing the action | The pending interaction entry is released or discarded by the rules in [connection.md](../discord/connection.md#recording-before-answering). |
 
