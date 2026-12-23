@@ -37,26 +37,29 @@ Any other name is answered with a `rejected` result, which pager turns into a bo
 
 - **A person's message in the home channel** starts a public thread from that message, named after its first line; the thread is the conversation from then on. A message already in a served thread or DM stays where it is. Served channels are private ([connection.md](../discord/connection.md#access-control)).
 - **The relay `from` is the place**, `c<thread or channel ID>`, so the receiving session sees `relayed from peer discord — reply to c123@discord` and its reply lands in the same thread (`internal/deliver/display.go:65-69`). The person's display name goes in `label`, which is display only.
-- **Which session receives a person's message** (the relay `to`, a local pager alias) is chosen in this order:
-  1. an alias named at the start of the message (`guni: ...`);
-  2. the alias bound to the thread;
-  3. the channel's configured default alias.
-  
-  The thread is bound to the alias that last sent text into it. This binding routes people's messages only; it never decides where a surface's actions go.
-- **A word before a colon that is no alias** (`https://...`, `TODO: ...`): pager rejects the alias, and meolli sends the same message once more, under a new sequence, to the alias it would have had without the prefix.
-- **No usable alias:** pager answers `rejected` with the live names (`internal/relay/relay.go:540-552`), and meolli posts them in the thread so the person can address one.
+- **Which session receives a person's message** (the relay `to`, a local pager alias) is chosen from the sessions `pager who` lists, in this order:
+  1. a session named at the start of the message (`guni: ...`);
+  2. the session bound to the thread, unless it has ended;
+  3. the session a person wrote to last, if it still runs;
+  4. the running session that was active last.
+
+  In cases 3 and 4 meolli binds the thread to the session and names it in the thread. When it takes over from an ended session, the notice adds that it has not seen the earlier messages. `pager who` shows only the newest alias of a session, so a renamed session leaves its threads too; the notice then says that pager no longer lists the old name. Afterwards the thread is bound to the alias that last sent text into it. This binding routes people's messages only; it never decides where a surface's actions go. There is no list of sessions to maintain: a session takes part as long as pager lists it under an alias.
+- **Whether a session runs** follows pager's own rule (`internal/presence/presence.go:32-47`): a Claude Code session by its host process, a Codex session by its loaded thread. pager cannot prove that a Codex session has ended, so a thread keeps such a session until pager stops listing it, 12 hours after its last activity.
+- **A word before a colon that names no listed session** (`https://...`, `TODO: ...`) is plain text.
+- **Nobody to receive it:** when the named session has ended, or no session runs, meolli sends nothing to pager and says so in the thread. pager would accept mail for the alias of an ended session, and nobody would read it.
+- **The list is a table for people** (`internal/deliver/list.go:347`); pager has no machine-readable form of it. If its format changes, meolli stops the relay and says so in the home channel instead of guessing a receiver.
 
 ## Surface ownership
 
 A surface belongs to the session that created it, not to the thread.
 
 - **Surface key.** meolli keys a surface by (owner, place, surface ID). Two sessions, or one session in two threads, may use the same surface ID without colliding; agents never see the key.
-- **Owner.** The `from` of the record whose `createSurface` was accepted, recorded once and never changed. In the first version only aliases listed in meolli's configuration may own surfaces. pager exports the sender's current alias or, failing that, its session ID (`internal/relay/relay.go:248-263`), while an action can only be delivered to an alias (`internal/relay/relay.go:527-549`); a `from` that is not a configured alias therefore cannot own a surface, and its A2UI parts are rejected with a notice in the place (there is no address that would reach it).
+- **Owner.** The `from` of the record whose `createSurface` was accepted, recorded once and never changed. Every session with an alias may own surfaces. pager exports the sender's current alias or, failing that, its session ID (`internal/relay/relay.go:248-263`), while an action can only be delivered to an alias (`internal/relay/relay.go:527-549`); a `from` that is a session ID therefore cannot own a surface, and its A2UI parts are rejected with a notice in the place (there is no address that would reach it).
 - **Who may change it.** `updateComponents`, `updateDataModel` and `deleteSurface` are accepted only from records whose `from` equals the owner. From anyone else they produce an error to that sender saying which session owns the surface; nothing changes.
 - **Where its events go.** Actions and errors for a surface are written with `to` set to the owner, whatever the thread is currently bound to.
 - **No reply address.** A record without `from` (a send with no session has no reply address, `internal/relay/relay.go:248-251`) cannot own or change a surface: its A2UI parts are rejected and, since there is no one to tell, meolli posts a short notice in the place. Its text parts are still posted.
 - **Owner gone.** If pager answers an action record with `rejected` because the owner alias no longer exists, meolli disables the surface's controls and tells the person in the thread that the session that made it is gone.
-- **Alias reassignment (first-version constraint).** pager lets an alias move to another session (`pager claim`). meolli cannot see this through the relay contract, so a surface's events then reach the new holder of the alias, which also passes the ownership check. The configured surface-owning aliases are therefore operated as non-reassignable: the owner does not claim them for other sessions. A stable session identifier in relay records, which would make this enforceable, is listed in [requests.md](requests.md).
+- **Alias reassignment (first-version constraint).** pager lets an alias move to another session (`pager claim`). meolli cannot see this through the relay contract, so a surface's events then reach the new holder of the alias, which also passes the ownership check. An alias with open surfaces is therefore operated as non-reassignable: the owner does not claim it for another session. A stable session identifier in relay records, which would make this enforceable, is listed in [requests.md](requests.md).
 
 ## Records meolli writes (Discord to pager)
 
@@ -81,7 +84,7 @@ The record is stored before it is sent. meolli runs `relay in --peer discord`, f
 | Result | meolli does |
 |---|---|
 | `imported`, `duplicate` | Marks the record done. |
-| `rejected` | Unless the alias came from a prefix ([Conversations](#conversations-and-agent-routing)), marks it done and tells the person in Discord why (unknown alias with live names, oversized body); for an action to a missing owner, see [Surface ownership](#surface-ownership). |
+| `rejected` | Marks it done and tells the person in Discord why (unknown alias with live names, oversized body); for an action to a missing owner, see [Surface ownership](#surface-ownership). |
 | `deferred` | Keeps it and the records after it; retries after `retry_after_ms`, otherwise after a backoff of 1 s doubling to 60 s. |
 | `refused` | Stops the relay and reports a configuration problem (wrong store, unknown link, unsupported version) in the log and once in the home channel; a person must fix pairing. |
 

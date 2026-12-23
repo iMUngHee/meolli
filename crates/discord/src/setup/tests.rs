@@ -60,7 +60,6 @@ fn client(endpoint: &str, existing: bool) -> DiscordClient {
 fn client_for(endpoint: &str, existing: bool, guild: Option<Snowflake>) -> DiscordClient {
     let requested = SetupTarget {
         guild,
-        default_agent: Some("owner".into()),
         allowed_users: vec![],
     };
     let saved = existing.then(|| {
@@ -113,7 +112,6 @@ async fn accepted_create_with_lost_reply_reuses_private_channel() {
         assert_eq!(body["permission_overwrites"][2]["id"], "12");
         let target = create.create().unwrap();
         assert_eq!(target.channel_id().to_string(), "14");
-        assert_eq!(target.default_agent(), Some("owner"));
         let Setup::Ready(reused) = client(&endpoint, true).inspect_setup(true).unwrap() else {
             panic!("expected verified existing channel");
         };
@@ -280,4 +278,13 @@ async fn a_refused_intent_change_names_the_manual_step() {
     .unwrap();
     server.verify().unwrap();
     assert!(error.to_string().contains("Bot page"));
+}
+
+#[test]
+fn a_configuration_that_names_agents_still_loads() {
+    let target: Target = serde_json::from_str(
+        r#"{"guild":"10","channel":"14","allowed_users":["11"],"default_agent":"owner","allowed_agents":["helper"]}"#,
+    )
+    .unwrap();
+    assert_eq!(target.channel_id().to_string(), "14");
 }

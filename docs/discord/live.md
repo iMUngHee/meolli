@@ -8,11 +8,10 @@ text channel. The bot needs access to the test channel and the permissions liste
 ## First setup
 
 Create an application in the [Discord Developer Portal](https://discord.com/developers/applications)
-and save its bot token in a private file. Then run setup with the pager alias
-that should receive new conversations:
+and save its bot token in a private file. Then run setup:
 
 ```sh
-meolli discord setup --agent PAGER_ALIAS --token-stdin < /path/to/private-bot-token
+meolli discord setup --token-stdin < /path/to/private-bot-token
 ```
 
 If the command prints a link, open it, pick the server and approve the bot.
@@ -42,7 +41,7 @@ so run setup again after moving it. `--no-service` leaves the service out.
 Elsewhere start the connection with `meolli discord serve`.
 
 On a configured machine, `meolli discord setup` checks and restores the setup
-using its saved channel and default alias.
+using its saved channel.
 
 An unresolved channel creation is checked again on each run. If it still
 cannot be found, inspect the selected server before passing
@@ -109,8 +108,9 @@ target/debug/meolli discord serve --seed crates/meolli/tests/fixtures/live/retir
 Use an existing message in the configured channel for `MESSAGE_ID`. The
 thread command returns `THREAD_ID`. Run one service at a time against the
 same state. The second seed changes the existing thread message and the
-last seed disables its active controls. Seeded surfaces have the
-`local-preview` owner until pager routing is enabled.
+last seed disables its active controls. Seeded surfaces belong to
+`local-preview`, which receives no clicks; `--agent PAGER_ALIAS` names another
+owner.
 
 Use `meolli discord delete MESSAGE_ID --place THREAD_ID` for an explicit
 message deletion. The place defaults to the configured channel and is

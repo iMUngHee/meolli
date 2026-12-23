@@ -99,21 +99,6 @@ struct ActiveThreads {
 
 impl DiscordClient {
     #[must_use]
-    pub fn default_agent(&self) -> Option<&str> {
-        self.target.default_agent()
-    }
-
-    #[must_use]
-    pub fn agent_allowed(&self, alias: &str) -> bool {
-        self.target.default_agent.as_deref() == Some(alias)
-            || self
-                .target
-                .allowed_agents
-                .iter()
-                .any(|value| value == alias)
-    }
-
-    #[must_use]
     pub fn dm_owner(&self) -> Option<Snowflake> {
         self.target.allowed_users.first().copied()
     }

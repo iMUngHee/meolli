@@ -1,6 +1,7 @@
-//! Typed transport for the pinned pager relay CLI.
+//! Typed transport for the pinned pager relay CLI and its session list.
 
 mod process;
+mod roster;
 mod wire;
 
 use std::io::ErrorKind;
@@ -10,6 +11,7 @@ use std::time::Duration;
 
 use process::{Execution, Exit, Input, ReadEnd};
 
+pub use roster::{Presence, Session};
 pub use wire::{
     Header, IncomingRecord, Kind, Link, MAX_BATCH, MAX_BODY_BYTES, Metadata, Origin, Record,
     RelayResult, Status, StoreId, StorePair, Version,
@@ -135,6 +137,22 @@ impl Pager {
         })?;
         execution.require_complete()?;
         id.ok_or(RelayError::Protocol)
+    }
+
+    /// Lists the sessions that ran recently or still run, the most recently active first.
+    ///
+    /// # Errors
+    ///
+    /// The process failed or its table has an unknown format.
+    pub fn sessions(&self) -> Result<Vec<Session>, RelayError> {
+        let mut table = roster::Table::default();
+        let execution = self.finite(&["who"], &[], |line| table.read(line))?;
+        execution.require_complete()?;
+        if table.complete() {
+            Ok(table.sessions)
+        } else {
+            Err(RelayError::Protocol)
+        }
     }
 
     /// Pairs the fixed Discord peer with the expected meolli store.
@@ -411,7 +429,8 @@ impl Execution {
     fn require_complete(&self) -> Result<(), RelayError> {
         match self.end() {
             End::Complete => Ok(()),
-            End::Refused | End::Cut => Err(RelayError::Protocol),
+            End::Refused => Err(RelayError::Protocol),
+            End::Cut => Err(RelayError::Io(ErrorKind::UnexpectedEof)),
             End::TimedOut => Err(RelayError::Timeout),
             End::Retry | End::Deferred => {
                 let code = match self.exit {

@@ -19,7 +19,7 @@ Read before changing anything:
 | `crates/meolli` | the `meolli` binary, the Discord service in `src/runtime/` with its tests, CLI integration and live-test fixtures |
 | `crates/discord` | the Discord REST client, Gateway and its loopback tests |
 | `crates/store` | durable Discord checkpoints, records and surface state in SQLite |
-| `crates/relay` | the typed interface to `pager relay` |
+| `crates/relay` | the typed interface to `pager relay` and `pager who` |
 | `crates/discord-fake` | the Discord test servers (dev dependency only) |
 | `docs/` | scope documents; `docs/checks/` holds the scripts that keep them consistent |
 | `scripts/check.sh`, `scripts/check-config.sh` | the gate and its registered checks |

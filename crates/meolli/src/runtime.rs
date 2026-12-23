@@ -54,11 +54,11 @@ struct Endpoints {
     socket: GatewayConfig,
     state: PathBuf,
     pager: Pager,
-    agent: Option<String>,
 }
 
 /// A surface body to publish before the service starts taking events.
 struct Seed {
+    owner: String,
     place: Snowflake,
     body: String,
 }
@@ -82,18 +82,17 @@ pub(crate) fn serve(
     let seed = seed
         .map(|file| {
             Ok::<_, Box<dyn Error>>(Seed {
+                owner: agent.unwrap_or("local-preview").to_owned(),
                 place: place.unwrap_or_else(|| discord.home_channel()),
                 body: crate::read_body(Some(file))?,
             })
         })
         .transpose()?;
-    let agent = agent.or_else(|| discord.default_agent()).map(str::to_owned);
     let endpoints = Endpoints {
         discord,
         socket,
         state,
         pager: relay::installed(),
-        agent,
     };
     run(endpoints, seed, async {
         let _ = tokio::signal::ctrl_c().await;
@@ -113,15 +112,9 @@ fn run(
     let surfaces = Arc::new(Surfaces::load(&store)?);
     let access = Arc::new(Access::default());
     let (nudge, nudges) = Nudge::channel();
-    let relay = endpoints
-        .agent
-        .as_deref()
-        .map(|alias| relay::Bridge::open(&store, endpoints.pager, alias))
-        .transpose()?
-        .map(|relay| relay.nudging(nudge.clone()));
+    let relay = relay::Bridge::open(&store, endpoints.pager)?.nudging(nudge.clone());
     if let Some(seed) = seed {
-        let owner = endpoints.agent.as_deref().unwrap_or("local-preview");
-        surfaces.stage(&mut store, owner, seed.place, &seed.body, None)?;
+        surfaces.stage(&mut store, &seed.owner, seed.place, &seed.body, None)?;
     }
     let outbound = Outbound::new(
         Arc::clone(&discord),

@@ -63,7 +63,8 @@ enum Discord {
         seed: Option<PathBuf>,
         #[arg(long, requires = "seed")]
         place: Option<meolli_discord::Snowflake>,
-        #[arg(long)]
+        /// Pager alias that owns the seeded surface.
+        #[arg(long, requires = "seed")]
         agent: Option<String>,
     },
     /// Start a public thread under a message in the configured private channel.

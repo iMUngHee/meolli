@@ -41,7 +41,6 @@ const MEMBER: u64 =
 pub struct SetupTarget {
     /// Found by setup when the bot is in one server only.
     pub guild: Option<Snowflake>,
-    pub default_agent: Option<String>,
     pub allowed_users: Vec<Snowflake>,
 }
 
@@ -97,11 +96,6 @@ impl Target {
             self.guild, self.channel
         )
     }
-
-    #[must_use]
-    pub fn default_agent(&self) -> Option<&str> {
-        self.default_agent.as_deref()
-    }
 }
 
 impl Setup {
@@ -122,15 +116,13 @@ impl Setup {
 }
 
 fn setup_target(saved: Option<Target>, requested: SetupTarget) -> Result<(Target, bool), Error> {
-    let Some(mut target) = saved else {
+    let Some(target) = saved else {
         let guild = requested.guild.unwrap_or(UNKNOWN);
         return Ok((
             Target {
                 guild,
                 channel: guild,
                 allowed_users: requested.allowed_users,
-                default_agent: requested.default_agent,
-                allowed_agents: Vec::new(),
             },
             false,
         ));
@@ -140,19 +132,10 @@ fn setup_target(saved: Option<Target>, requested: SetupTarget) -> Result<(Target
             .allowed_users
             .iter()
             .any(|id| !target.allowed_users.contains(id))
-        || requested.default_agent.as_ref().is_some_and(|alias| {
-            target
-                .default_agent
-                .as_ref()
-                .is_some_and(|old| old != alias)
-        })
     {
         return Err(Error::Setup(
             "setup options conflict with the existing configuration",
         ));
-    }
-    if target.default_agent.is_none() {
-        target.default_agent = requested.default_agent;
     }
     Ok((target, true))
 }
@@ -161,11 +144,6 @@ impl DiscordClient {
     fn inspect_setup(mut self, existing: bool) -> Result<Setup, Error> {
         let app: Application = self.get("/applications/@me")?;
         let bot = self.bot_id()?;
-        if self.target.default_agent.is_none() {
-            return Err(Error::Setup(
-                "pass --agent with the pager alias to receive Discord mail",
-            ));
-        }
         if self.target.guild == UNKNOWN {
             let Some(guild) = self.only_guild()? else {
                 return Ok(invite(app.id, None, None));
@@ -375,8 +353,6 @@ impl Provision {
             guild: target.guild,
             channel,
             allowed_users: target.allowed_users.clone(),
-            default_agent: target.default_agent.clone(),
-            allowed_agents: target.allowed_agents.clone(),
         })
     }
 

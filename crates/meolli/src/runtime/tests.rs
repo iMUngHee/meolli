@@ -19,12 +19,13 @@ use super::surface::confirm;
 use super::{Endpoints, now_ms, run};
 
 mod contracts;
+mod receivers;
 mod restarts;
 
 const PAGER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-/// The default agent of the service.
+/// The session that was active last.
 const AGENT: &str = "agent";
-/// Another agent that may own surfaces.
+/// Another session.
 const HELPER: &str = "helper";
 /// Longer than any retry the tests wait for.
 const PATIENCE: Duration = Duration::from_secs(12);
@@ -84,7 +85,7 @@ impl Harness {
     fn discord(&self) -> DiscordClient {
         let people: Vec<_> = self.people.iter().map(u64::to_string).collect();
         let target = json!({"guild":GUILD.to_string(),"channel":HOME.to_string(),
-            "allowed_users":people,"default_agent":AGENT,"allowed_agents":[HELPER]});
+            "allowed_users":people});
         DiscordClient::loopback(
             serde_json::from_value(target).unwrap(),
             "token",
@@ -100,7 +101,6 @@ impl Harness {
             state: self.path("discord.sqlite"),
             pager: Pager::new(self.path("pager"), Some(self.path("pager.db")))
                 .with_timeout(Duration::from_secs(5)),
-            agent: Some(AGENT.into()),
         };
         let (stop, stopped) = oneshot::channel();
         let worker = thread::spawn(move || {
@@ -182,6 +182,12 @@ impl Harness {
         self.inbox()
             .iter()
             .any(|mail| mail["body"].as_str().unwrap().contains(text))
+    }
+
+    /// Sets the sessions pager lists, most recently active first, each with its state.
+    fn roster(&self, sessions: &str) {
+        std::fs::write(self.path("roster.new"), sessions).unwrap();
+        std::fs::rename(self.path("roster.new"), self.path("roster")).unwrap();
     }
 
     /// Queues mail for Discord and returns its sequence.
@@ -958,7 +964,7 @@ fn a_stopped_relay_is_reported_in_the_channel() {
 #[test]
 fn a_person_learns_about_a_rejection_without_reactions() {
     let harness = Harness::started();
-    std::fs::write(harness.path("agents"), format!("{HELPER}\n")).unwrap();
+    harness.roster("lost live");
     harness.world.fault(Fault::refuse(
         "PUT",
         format!("/channels/{HOME}/messages/"),

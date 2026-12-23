@@ -1,7 +1,9 @@
 //! Stand-in for pager that keeps its queues in files next to the database path.
 //!
 //! `outbox` holds the lines for Discord, `inbox` the lines meolli imported, `acks` the results
-//! it returned and `agents` the aliases that exist. `delay` slows every command down.
+//! it returned and `agents` the aliases that exist. `roster` holds the sessions `who` lists,
+//! each with its state; without it, every alias is a live session. `delay` slows every command
+//! down.
 
 use std::env;
 use std::fs::{self, OpenOptions};
@@ -74,6 +76,25 @@ fn import(dir: &Path) {
     }
 }
 
+fn who(dir: &Path) {
+    let mut sessions = load(dir, "roster");
+    if sessions.is_empty() {
+        for alias in load(dir, "agents").lines() {
+            sessions.push_str(&format!("{alias} live\n"));
+        }
+    }
+    if sessions.is_empty() {
+        println!("no recent or confirmed available sessions");
+    } else {
+        println!("{:38}{:8}{:20}{:9}{:10}THREAD", "NAME", "TOOL", "ROOT", "HOST", "LAST");
+    }
+    for session in sessions.lines() {
+        let (name, host) = session.split_once(' ').unwrap();
+        println!("{name:38}{:8}{:20}{host:9}{:10}idle", "claude", "/work/project", "just now");
+    }
+    println!("\npeers: discord (no relay seen) — address their sessions as name@peer");
+}
+
 fn wait(dir: &Path, limit: &str) {
     let limit = limit.strip_suffix("ms").unwrap().parse().unwrap();
     let started = Instant::now();
@@ -100,6 +121,7 @@ fn main() {
     let args: Vec<_> = env::args().skip(1).collect();
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
+        ["who"] => who(dir),
         ["relay", "id"] => println!("{PAGER}"),
         ["peer", "ls"] => match load(dir, "peer").as_str() {
             "" => println!("no peers — register one with: pager peer add <name> --store <id>"),

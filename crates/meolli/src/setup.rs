@@ -12,7 +12,7 @@ use meolli_store::Store;
 use serde_json::Value;
 
 use crate::live::{configuration_paths, read_token, write_private};
-use crate::runtime::relay::{Bridge, installed, valid_alias};
+use crate::runtime::relay::{Bridge, installed};
 use crate::runtime::{lock_state, state_path};
 use crate::service::{self, Service};
 
@@ -25,9 +25,6 @@ pub(crate) struct Arguments {
     /// Discord server ID for the first installation. Needed only when the bot is in several.
     #[arg(long)]
     guild: Option<Snowflake>,
-    /// Pager alias that receives new conversations.
-    #[arg(long)]
-    agent: Option<String>,
     /// Additional Discord member ID allowed in the private channel.
     #[arg(long = "allow-user")]
     allowed_users: Vec<Snowflake>,
@@ -112,13 +109,6 @@ fn configure(args: Arguments) -> Result<Target, Box<dyn Error>> {
     let pending = config.with_extension("setup-pending");
     let pending_intent: Option<Value> = read_json(&pending)?;
     let saved: Option<Target> = read_json(&config)?;
-    let alias = args
-        .agent
-        .as_deref()
-        .or_else(|| saved.as_ref().and_then(Target::default_agent));
-    if !alias.is_some_and(valid_alias) {
-        return Err("pass --agent with a valid pager alias".into());
-    }
 
     let token = if args.token_stdin {
         let mut token = String::new();
@@ -143,7 +133,6 @@ fn configure(args: Arguments) -> Result<Target, Box<dyn Error>> {
 
     let requested = SetupTarget {
         guild: args.guild,
-        default_agent: args.agent,
         allowed_users: args.allowed_users,
     };
     let inspect = || Setup::inspect(&token, saved.clone(), requested.clone());
@@ -180,8 +169,7 @@ fn connect(target: &Target) -> Result<(), Box<dyn Error>> {
     let state = state_path()?;
     let _lock = lock_state(&state)?;
     let store = Store::open(&state)?;
-    let alias = target.default_agent().ok_or("missing pager alias")?;
-    Bridge::open(&store, installed(), alias)?;
+    Bridge::open(&store, installed())?;
     let skill = crate::install::install()?;
     println!("Discord channel {} is ready.", target.link());
     println!(

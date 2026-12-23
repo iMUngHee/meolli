@@ -7,6 +7,7 @@ use meolli_discord_render::{SendMarker, render_plain_text, split_plain_text};
 use meolli_store::{DispatchCommit, IncomingPosition, Notice, Record, ReplyState, Store};
 use serde_json::json;
 
+use super::relay::is_alias;
 use super::surface::{Surfaces, confirm};
 use super::{Result, now_ms, refused};
 
@@ -47,7 +48,6 @@ pub(super) fn deliver(
     store: &mut Store,
     surfaces: &Surfaces,
     delivery: &Delivery<'_>,
-    default_agent: &str,
 ) -> Result<()> {
     if delivery.body.len() > crate::MAX_BODY {
         let problem = "The body exceeds the 64 KiB pager limit.";
@@ -72,10 +72,8 @@ pub(super) fn deliver(
                 content,
                 is_final: true,
             } => {
-                let owner = delivery
-                    .from
-                    .filter(|owner| *owner == default_agent || discord.agent_allowed(owner));
-                if let Some(owner) = owner {
+                // Pager delivers clicks to aliases only.
+                if let Some(owner) = delivery.from.filter(|from| is_alias(from)) {
                     stage_block(store, surfaces, delivery, owner, content, index)?;
                 } else {
                     refuse_block(store, delivery, index)?;
@@ -178,7 +176,7 @@ fn deliver_text(
             Err(error) => return Err(error),
         }
     }
-    if let Some(from) = delivery.from
+    if let Some(from) = delivery.from.filter(|from| is_alias(from))
         && !chunks.is_empty()
     {
         store.bind_thread(&delivery.place.to_string(), from)?;

@@ -275,7 +275,7 @@ fn reactions_show_what_became_of_a_message() {
     harness.until("it shows as answered", || {
         reacted("PUT", question, active) && reacted("DELETE", question, sent)
     });
-    std::fs::write(harness.path("agents"), format!("{HELPER}\n")).unwrap();
+    harness.roster("lost live");
     let lost = harness.world.say(HOME, "nobody is there");
     harness.until("it shows as rejected", || reacted("PUT", lost, rejected));
 }

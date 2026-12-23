@@ -90,7 +90,7 @@ impl Store {
         let transaction = connection.transaction()?;
         let version: u32 =
             transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if version > 4 {
+        if version > 5 {
             return Err(Error::Schema(version));
         }
         if version == 0 {
@@ -104,7 +104,10 @@ impl Store {
         }
         if version < 4 {
             transaction.execute_batch(include_str!("arrival-schema.sql"))?;
-            transaction.pragma_update(None, "user_version", 4)?;
+        }
+        if version < 5 {
+            transaction.execute_batch("ALTER TABLE relay_outgoing DROP COLUMN fallback")?;
+            transaction.pragma_update(None, "user_version", 5)?;
         }
         transaction.commit()?;
         Ok(Self { connection })
@@ -352,12 +355,7 @@ impl Store {
     /// # Errors
     /// A SQLite write failure.
     pub fn post_notice(&self, notice: &Notice) -> Result<(), Error> {
-        self.connection.execute(
-            "INSERT INTO notices (origin, place, text) VALUES (?1, ?2, ?3)
-             ON CONFLICT (origin) DO NOTHING",
-            [&notice.origin, &notice.place, &notice.text],
-        )?;
-        Ok(())
+        put_notice(&self.connection, notice)
     }
 
     /// Reads the notices that have yet to be posted.
@@ -522,5 +520,14 @@ fn put_surface(transaction: &Transaction<'_>, change: &SurfaceChange) -> Result<
             params![scope.owner, scope.place, scope.name],
         )?;
     }
+    Ok(())
+}
+
+fn put_notice(connection: &Connection, notice: &Notice) -> Result<(), Error> {
+    connection.execute(
+        "INSERT INTO notices (origin, place, text) VALUES (?1, ?2, ?3)
+         ON CONFLICT (origin) DO NOTHING",
+        [&notice.origin, &notice.place, &notice.text],
+    )?;
     Ok(())
 }

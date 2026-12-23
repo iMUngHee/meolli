@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use meolli_discord::{ChannelKind, DiscordClient, Snowflake};
 use meolli_relay::{
-    End, IncomingRecord, Pager, PairMode, Record, RelayError, RelayResult, Status, StorePair, Wait,
+    End, IncomingRecord, Pager, PairMode, Presence, Record, RelayError, RelayResult, Session,
+    Status, StorePair, Wait,
 };
 use meolli_store::{
     IncomingPosition, IncomingState, Notice, Record as Queued, RelayIdentity, RelayMail, Store,
@@ -36,13 +37,19 @@ pub(crate) struct Bridge {
     pager: Pager,
     pair: StorePair,
     identity: RelayIdentity,
-    alias: String,
     blocked: bool,
     exports: Backoff,
     imports: Backoff,
     waiter: Option<Waiter>,
     wait_enabled: bool,
     nudge: Option<Nudge>,
+}
+
+/// Who receives what a person wrote, and what the place shows about it.
+enum Choice {
+    Known(String),
+    Changed(String, String),
+    Nobody(String),
 }
 
 struct Waiter {
@@ -66,10 +73,7 @@ struct Terminal {
 }
 
 impl Bridge {
-    pub(crate) fn open(store: &Store, pager: Pager, alias: &str) -> Result<Self> {
-        if !valid_alias(alias) {
-            return Err("invalid default pager alias".into());
-        }
+    pub(crate) fn open(store: &Store, pager: Pager) -> Result<Self> {
         let actual = pager.id()?;
         let identity = if let Some(identity) = store.relay_identity()? {
             identity
@@ -94,7 +98,6 @@ impl Bridge {
             pager,
             pair,
             identity,
-            alias: alias.into(),
             blocked: false,
             exports: Backoff::default(),
             imports: Backoff::default(),
@@ -110,7 +113,7 @@ impl Bridge {
         self
     }
 
-    /// Stops the relay until a person repairs the pairing, and says so in Discord.
+    /// Stops the relay until a restart, and says in Discord why and what to do before it.
     fn block(&mut self, store: &Store, discord: &DiscordClient, reason: &str) -> Result<()> {
         tracing::warn!(reason, "pager relay stopped");
         if !self.blocked {
@@ -119,7 +122,7 @@ impl Bridge {
                 origin: format!("relay-blocked:{}", now_ms()?),
                 place: discord.home_channel().to_string(),
                 text: format!(
-                    "meolli stopped exchanging messages with the agents: {reason}. Check the pager pairing, then restart meolli."
+                    "meolli stopped exchanging messages with the agents: {reason}, then restart meolli."
                 ),
             })?;
         }
@@ -145,8 +148,16 @@ impl Bridge {
             }
             match self.address(store, discord, record) {
                 Ok(()) => places.reset(&record.place),
+                Err(error) if matches!(error.downcast_ref(), Some(RelayError::Protocol)) => {
+                    self.block(
+                        store,
+                        discord,
+                        "pager lists its sessions in an unknown format. Update meolli or pager",
+                    )?;
+                    return Ok(false);
+                }
                 Err(error) => {
-                    tracing::warn!(reason = %error, place = record.place, "Discord message waits for its thread");
+                    tracing::warn!(reason = %error, place = record.place, "Discord message waits to be sent");
                     places.fail(&record.place);
                 }
             }
@@ -176,7 +187,7 @@ impl Bridge {
                     store.finish_relay_mail(result.link.seq, "sent", now_ms()?, None)?;
                 }
                 Status::Rejected => {
-                    more |= reject(store, surfaces, &result)?;
+                    reject(store, surfaces, &result)?;
                 }
                 Status::Deferred => {
                     let asked = result.retry_after_ms.map(Duration::from_millis);
@@ -189,7 +200,11 @@ impl Bridge {
         match batch.end {
             End::Complete => self.exports.reset(),
             End::Refused => {
-                self.block(store, discord, "pager refused a message from Discord")?;
+                self.block(
+                    store,
+                    discord,
+                    "pager refused a message from Discord. Check the pager pairing",
+                )?;
                 more = false;
             }
             End::Deferred | End::Retry | End::Cut | End::TimedOut => {
@@ -208,9 +223,8 @@ impl Bridge {
             .ok_or("missing Discord mail body")?
             .to_owned();
         let text = queued.body["text"].as_str().unwrap_or_default();
-        let owner = queued.body["to"].as_str();
         let mut address = place;
-        if owner.is_none() && place == discord.home_channel() {
+        if queued.body["to"].is_null() && place == discord.home_channel() {
             if let Some(thread) = home_thread(discord, &queued.origin, text)? {
                 address = thread;
             } else {
@@ -219,23 +233,82 @@ impl Bridge {
                 );
             }
         }
-        let bound = store.thread_receiver(&address.to_string())?;
-        let usual = bound.as_deref().unwrap_or(&self.alias);
-        let named = alias_prefix(text).filter(|alias| *alias != usual);
+        let notice = |text| Notice {
+            origin: format!("receiver:{}", queued.origin),
+            place: address.to_string(),
+            text,
+        };
+        let (receiver, handover) = match queued.body["to"].as_str() {
+            Some(owner) => (owner.to_owned(), None),
+            None => match self.receiver(store, &address.to_string(), text)? {
+                Choice::Known(receiver) => (receiver, None),
+                Choice::Changed(receiver, text) => (receiver, Some(notice(text))),
+                Choice::Nobody(text) => {
+                    store.refuse_record(&queued.origin, &notice(text))?;
+                    return Ok(());
+                }
+            },
+        };
         let author = queued.body["author"].as_str().unwrap_or("meolli");
         store.stage_relay_mail(
             &self.identity,
             &RelayMail {
                 origin: &queued.origin,
                 from: &format!("c{address}"),
-                to: owner.or(named).unwrap_or(usual),
+                to: &receiver,
                 label: &format!("{author} (Discord)"),
                 body: &body,
-                // Any word before a colon looks like an alias. Pager knows which ones are.
-                fallback: owner.is_none().then_some(named).flatten().map(|_| usual),
+                handover: handover.as_ref(),
             },
         )?;
         Ok(())
+    }
+
+    /// Chooses the session that receives what a person wrote in a place.
+    fn receiver(&self, store: &Store, place: &str, text: &str) -> Result<Choice> {
+        let mut sessions = self.pager.sessions()?;
+        sessions.retain(|session| is_alias(&session.name));
+        let find = |name: &str| sessions.iter().find(|session| session.name == name);
+        // Any word before a colon looks like an alias.
+        if let Some(named) = text.split_once(':').and_then(|(name, _)| find(name)) {
+            return Ok(if named.presence == Presence::Gone {
+                Choice::Nobody(format!(
+                    "{} has ended, so nobody received this.",
+                    named.name
+                ))
+            } else {
+                Choice::Known(named.name.clone())
+            });
+        }
+        let bound = store.thread_receiver(place)?;
+        let listed = bound.as_deref().and_then(find);
+        if let Some(session) = listed.filter(|session| session.presence != Presence::Gone) {
+            return Ok(Choice::Known(session.name.clone()));
+        }
+        let live = |session: &&Session| session.presence == Presence::Live;
+        let last = store.last_receiver()?;
+        let last = last.as_deref().and_then(find).filter(live);
+        let Some(next) = last.or_else(|| sessions.iter().find(live)) else {
+            return Ok(Choice::Nobody(
+                "No agent session is running, so nobody received this. Start one and write again."
+                    .into(),
+            ));
+        };
+        let project = next.root.rsplit('/').next().unwrap_or_default();
+        let receives = format!("{} in {project} receives this conversation", next.name);
+        Ok(Choice::Changed(
+            next.name.clone(),
+            match (bound, listed) {
+                (None, _) => format!("{receives}."),
+                (Some(old), Some(_)) => format!(
+                    "{old} has ended. {receives} from here on and has not seen the earlier messages."
+                ),
+                // A session that got another name still runs, and may be the one chosen here.
+                (Some(old), None) => format!(
+                    "pager no longer lists a session named {old}. {receives} from here on and may not have seen the earlier messages."
+                ),
+            },
+        ))
     }
 
     /// Delivers the mail pager offers. Returns true when it may have more.
@@ -303,7 +376,11 @@ impl Bridge {
             }
         };
         if end == End::Refused {
-            self.block(store, discord, "pager refused the relay exchange")?;
+            self.block(
+                store,
+                discord,
+                "pager refused the relay exchange. Check the pager pairing",
+            )?;
         }
         if failure.is_some() || end != End::Complete {
             self.imports.fail();
@@ -339,7 +416,11 @@ impl Bridge {
         input: &IncomingRecord,
     ) -> Result<Option<RelayResult>> {
         let IncomingRecord::Supported { record, .. } = input else {
-            self.block(store, discord, "pager uses a newer relay version")?;
+            self.block(
+                store,
+                discord,
+                "pager uses a newer relay version. Update meolli",
+            )?;
             return Ok(Some(RelayResult::answer(
                 input,
                 Status::Refused,
@@ -362,7 +443,7 @@ impl Bridge {
                 self.block(
                     store,
                     discord,
-                    "pager reused the identity of an earlier message",
+                    "pager reused the identity of an earlier message. Check the pager pairing",
                 )?;
                 return Ok(Some(RelayResult::answer(
                     input,
@@ -371,7 +452,7 @@ impl Bridge {
                 )));
             }
             IncomingState::Pending => {
-                let result = deliver_one(store, discord, surfaces, &position, record, &self.alias)?;
+                let result = deliver_one(store, discord, surfaces, &position, record)?;
                 store.finish_incoming(&position, &serde_json::to_string(&result)?)?;
                 result
             }
@@ -390,7 +471,6 @@ fn deliver_one(
     surfaces: &Surfaces,
     position: &IncomingPosition,
     record: &Record,
-    alias: &str,
 ) -> Result<Terminal> {
     if !matches!(record.to.as_str(), "home" | "dm") && !record.to.starts_with('c') {
         return Ok(Terminal {
@@ -409,7 +489,6 @@ fn deliver_one(
                 place,
                 body: &record.body,
             },
-            alias,
         )?;
         if let Some(sender) = &record.from {
             store.advance_replies(&format!("c{place}"), sender)?;
@@ -429,12 +508,9 @@ fn deliver_one(
     }
 }
 
-/// Settles mail that pager refused. Returns true when it goes out again.
-fn reject(store: &mut Store, surfaces: &Surfaces, result: &RelayResult) -> Result<bool> {
+/// Settles mail that pager refused.
+fn reject(store: &mut Store, surfaces: &Surfaces, result: &RelayResult) -> Result<()> {
     let sequence = result.link.seq;
-    if store.readdress_relay_mail(sequence)? {
-        return Ok(true);
-    }
     tracing::warn!(sequence, "pager refused delivery to the requested alias");
     if let Some(action) = store.relay_source(sequence)?
         && let (Some(owner), Some(name)) =
@@ -455,7 +531,7 @@ fn reject(store: &mut Store, surfaces: &Surfaces, result: &RelayResult) -> Resul
         })?;
     }
     store.finish_relay_mail(sequence, "rejected", now_ms()?, result.reason.as_deref())?;
-    Ok(false)
+    Ok(())
 }
 
 /// Finds or starts the thread of a message in the home channel. None means that Discord
@@ -492,17 +568,14 @@ fn thread_title(text: &str) -> String {
     format!("{}…", cut.trim_end())
 }
 
-fn alias_prefix(text: &str) -> Option<&str> {
-    let (prefix, _) = text.split_once(':')?;
-    valid_alias(prefix).then_some(prefix)
-}
-
-pub(crate) fn valid_alias(alias: &str) -> bool {
-    !alias.is_empty()
-        && alias.len() <= 128
-        && alias
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
+/// Whether pager delivers to this name. A session without an alias goes by its session ID.
+pub(super) fn is_alias(name: &str) -> bool {
+    let session_id = name.len() == 36
+        && name.bytes().enumerate().all(|(index, c)| match index {
+            8 | 13 | 18 | 23 => c == b'-',
+            _ => c.is_ascii_hexdigit(),
+        });
+    !session_id && !name.is_empty() && name.len() <= 128 && !name.contains('@')
 }
 
 fn random_id() -> Result<String> {

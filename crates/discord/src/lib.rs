@@ -85,16 +85,13 @@ impl Snowflake {
 }
 
 /// The single guild text channel permitted by the manual test tier.
+///
+/// Unknown fields are ignored, because older configurations also name agents.
 #[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct Target {
     guild: Snowflake,
     channel: Snowflake,
     allowed_users: Vec<Snowflake>,
-    #[serde(default)]
-    default_agent: Option<String>,
-    #[serde(default)]
-    allowed_agents: Vec<String>,
 }
 
 /// Discord failures with diagnostic details safe to print.

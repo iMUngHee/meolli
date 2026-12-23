@@ -86,7 +86,7 @@ pub(super) struct Outbound {
     store: Store,
     surfaces: Arc<Surfaces>,
     access: Arc<Access>,
-    relay: Option<Bridge>,
+    relay: Bridge,
     checks: Backoff,
     places: Places,
 }
@@ -97,7 +97,7 @@ impl Outbound {
         store: Store,
         surfaces: Arc<Surfaces>,
         access: Arc<Access>,
-        relay: Option<Bridge>,
+        relay: Bridge,
     ) -> Self {
         Self {
             discord,
@@ -123,22 +123,21 @@ impl Outbound {
     fn round(&mut self) -> bool {
         self.check_access();
         let mut more = retried("message check", self.check_arrivals());
-        if let Some(relay) = &mut self.relay {
-            more |= retried(
-                "mail to pager",
-                relay.export(
-                    &mut self.store,
-                    &self.discord,
-                    &self.surfaces,
-                    &mut self.places,
-                ),
-            );
-            retried("reply state", show_replies(&mut self.store, &self.discord));
-            more |= retried(
-                "mail from pager",
-                relay.receive(&mut self.store, &self.discord, &self.surfaces),
-            );
-        }
+        more |= retried(
+            "mail to pager",
+            self.relay.export(
+                &mut self.store,
+                &self.discord,
+                &self.surfaces,
+                &mut self.places,
+            ),
+        );
+        retried("reply state", show_replies(&mut self.store, &self.discord));
+        more |= retried(
+            "mail from pager",
+            self.relay
+                .receive(&mut self.store, &self.discord, &self.surfaces),
+        );
         self.surfaces.deliver_due(&mut self.store, &self.discord);
         more |= retried("notice", self.post_notices());
         more

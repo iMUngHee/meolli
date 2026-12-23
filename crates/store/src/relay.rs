@@ -3,7 +3,7 @@
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
 
-use crate::{Error, Record, Store, SurfaceChange, put_surface};
+use crate::{Error, Notice, Record, Store, SurfaceChange, put_notice, put_surface};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RelayIdentity {
@@ -41,8 +41,8 @@ pub struct RelayMail<'a> {
     pub to: &'a str,
     pub label: &'a str,
     pub body: &'a str,
-    /// Who gets the mail instead when pager does not know `to`.
-    pub fallback: Option<&'a str>,
+    /// Tells the place that `to` receives its conversation from here on.
+    pub handover: Option<&'a Notice>,
 }
 
 #[derive(Debug)]
@@ -119,51 +119,48 @@ impl Store {
             "label":mail.label,"body":mail.body,"hop":0,
         });
         transaction.execute(
-            "INSERT INTO relay_outgoing (origin, sequence, packet, fallback) VALUES (?1, ?2, ?3, ?4)",
-            params![
-                mail.origin,
-                sequence,
-                serde_json::to_string(&packet)?,
-                mail.fallback
-            ],
+            "INSERT INTO relay_outgoing (origin, sequence, packet) VALUES (?1, ?2, ?3)",
+            params![mail.origin, sequence, serde_json::to_string(&packet)?],
         )?;
+        if let Some(notice) = mail.handover {
+            put_notice(&transaction, notice)?;
+            put_binding(&transaction, &notice.place, mail.to)?;
+        }
         transaction.commit()?;
         Ok(true)
     }
 
-    /// Sends refused mail once more, to its fallback under a new sequence.
-    ///
-    /// Returns false when the mail has no fallback left.
+    /// Settles a record that no session can receive, and tells the people in the place why.
     ///
     /// # Errors
-    /// A SQLite or stored JSON decoding failure.
-    pub fn readdress_relay_mail(&mut self, sequence: i64) -> Result<bool, Error> {
-        let transaction = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let found = transaction
-            .query_row(
-                "SELECT packet, fallback FROM relay_outgoing
-                 WHERE sequence = ?1 AND terminal IS NULL AND fallback IS NOT NULL",
-                [sequence],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-            )
-            .optional()?;
-        let Some((packet, fallback)) = found else {
-            return Ok(false);
-        };
-        let next = next_sequence(&transaction)?;
-        let mut packet: Value = serde_json::from_str(&packet)?;
-        packet["to"] = json!(fallback);
-        packet["link"]["seq"] = json!(next);
-        packet["origin"]["id"] = json!(next);
+    /// A SQLite write failure.
+    pub fn refuse_record(&mut self, origin: &str, notice: &Notice) -> Result<(), Error> {
+        let transaction = self.connection.transaction()?;
+        put_notice(&transaction, notice)?;
         transaction.execute(
-            "UPDATE relay_outgoing SET sequence = ?1, packet = ?2, fallback = NULL
-             WHERE sequence = ?3",
-            params![next, serde_json::to_string(&packet)?, sequence],
+            "UPDATE records SET delivered = 1 WHERE origin = ?1",
+            [origin],
         )?;
         transaction.commit()?;
-        Ok(true)
+        Ok(())
+    }
+
+    /// The alias that a person's words went to last.
+    ///
+    /// # Errors
+    /// A SQLite read failure.
+    pub fn last_receiver(&self) -> Result<Option<String>, Error> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT json_extract(o.packet, '$.to') FROM relay_outgoing o
+                 JOIN records r ON r.origin = o.origin
+                 WHERE json_type(r.body, '$.text') = 'text' AND o.terminal IS NOT 'rejected'
+                 ORDER BY o.sequence DESC LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?)
     }
 
     /// Finds the record an outgoing sequence was made from.
@@ -426,18 +423,22 @@ impl Store {
             .optional()?)
     }
 
-    /// Remembers the latest alias that replied with text in the conversation.
+    /// Remembers the alias that takes part in the conversation.
     ///
     /// # Errors
     /// A SQLite write failure.
     pub fn bind_thread(&self, place: &str, alias: &str) -> Result<(), Error> {
-        self.connection.execute(
-            "INSERT INTO thread_bindings (place, receiver) VALUES (?1, ?2)
-             ON CONFLICT (place) DO UPDATE SET receiver = excluded.receiver",
-            params![place, alias],
-        )?;
-        Ok(())
+        put_binding(&self.connection, place, alias)
     }
+}
+
+fn put_binding(connection: &rusqlite::Connection, place: &str, alias: &str) -> Result<(), Error> {
+    connection.execute(
+        "INSERT INTO thread_bindings (place, receiver) VALUES (?1, ?2)
+         ON CONFLICT (place) DO UPDATE SET receiver = excluded.receiver",
+        params![place, alias],
+    )?;
+    Ok(())
 }
 
 fn next_sequence(connection: &rusqlite::Connection) -> Result<i64, Error> {
