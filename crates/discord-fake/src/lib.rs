@@ -1,4 +1,6 @@
-//! Scripted loopback transport for meolli-discord tests.
+//! Loopback Discord servers for tests: a scripted transport and a stateful guild.
+
+pub mod world;
 
 use std::collections::VecDeque;
 use std::io;
