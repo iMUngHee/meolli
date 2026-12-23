@@ -803,3 +803,232 @@ fn a_menu_item_opens_a_modal_with_a_color() {
     let wrong = s.submit("u1", MESSAGE, &answer(json!("red")));
     assert_notice(&wrong, "That input could not be applied.");
 }
+
+/// The text and button labels of a message, top to bottom.
+fn seen(body: &Value) -> Vec<String> {
+    fn walk(value: &Value, out: &mut Vec<String>) {
+        match value {
+            Value::Object(fields) => {
+                for key in ["content", "label"] {
+                    out.extend(fields.get(key).and_then(Value::as_str).map(str::to_owned));
+                }
+                fields.values().for_each(|field| walk(field, out));
+            }
+            Value::Array(items) => items.iter().for_each(|item| walk(item, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(&body["components"], &mut out);
+    out
+}
+
+/// The `custom_id` of the button labelled `label`.
+fn button(body: &Value, label: &str) -> String {
+    fn walk(value: &Value, label: &str) -> Option<String> {
+        match value {
+            Value::Object(fields) => {
+                if fields.get("label").and_then(Value::as_str) == Some(label) {
+                    return fields.get("custom_id")?.as_str().map(str::to_owned);
+                }
+                fields.values().find_map(|field| walk(field, label))
+            }
+            Value::Array(items) => items.iter().find_map(|item| walk(item, label)),
+            _ => None,
+        }
+    }
+    walk(&body["components"], label).unwrap_or_else(|| panic!("no button {label} in {body}"))
+}
+
+impl Session {
+    /// Presses a button that only changes the screen.
+    fn press(&mut self, label: &str) {
+        let response = self.click(&button(&self.body.clone(), label), &json!({}));
+        assert_eq!(response.callback["type"], 7, "{}", response.callback);
+        assert_eq!(response.outbound, None, "the session hears nothing of it");
+        self.commit(&response);
+    }
+}
+
+fn tabs() -> Session {
+    let set = |value: Value| json!({"functionCall": {"@call": "setValue", "args": {"path": "/tab", "value": value}}});
+    Session::new(
+        &json!({"tab": "overview", "tests": {"name": "tests"}}),
+        &json!([
+            {"id": "root", "component": "Message", "children": ["bar", "one", "two"]},
+            {"id": "bar", "component": "ActionRow", "children": ["goOne", "menu"]},
+            {"id": "goOne", "component": "Button", "label": "Overview", "action": set(json!("overview"))},
+            {"id": "menu", "component": "OverflowMenu", "children": ["goTwo"]},
+            {"id": "goTwo", "component": "MenuActionItem", "label": "Tests", "action": set(json!({"@path": "/tests/name"}))},
+            {"id": "one", "component": "Show", "value": {"@path": "/tab"}, "matches": "overview", "children": ["oneText"]},
+            {"id": "oneText", "component": "TextDisplay", "content": "All is well"},
+            {"id": "two", "component": "Show", "value": {"@path": "/tab"}, "matches": ["tests", "checks"], "children": ["twoBox"]},
+            {"id": "twoBox", "component": "Container", "children": ["twoText"]},
+            {"id": "twoText", "component": "TextDisplay", "content": "859 passed"}
+        ]),
+    )
+}
+
+#[test]
+fn a_tab_changes_the_screen_without_the_session() {
+    let mut s = tabs();
+    assert_eq!(seen(&s.body), ["Overview", "Tests", "All is well"]);
+    let stale = button(&s.body, "Tests");
+    s.press("Tests");
+    assert_eq!(s.data("/tab"), "tests");
+    assert_eq!(seen(&s.body), ["Overview", "Tests", "859 passed"]);
+    s.press("Overview");
+    assert_eq!(seen(&s.body), ["Overview", "Tests", "All is well"]);
+
+    // A control of an earlier version only brings the screen up to date.
+    let response = s.click(&stale, &json!({}));
+    assert_eq!(response.callback["type"], 7);
+    assert_eq!(response.writes, []);
+    assert_eq!(seen(&response.callback["data"]), seen(&s.body));
+}
+
+#[test]
+fn a_path_in_a_list_is_relative_to_its_item() {
+    let mut s = Session::new(
+        &json!({"open": null, "jobs": [{"id": "a", "done": false}, {"id": "b", "done": false}]}),
+        &json!([
+            {"id": "root", "component": "Message", "children": {"componentId": "job", "path": "/jobs"}},
+            {"id": "job", "component": "Container", "children": ["row", "detail"]},
+            {"id": "row", "component": "ActionRow", "children": ["open", "done"]},
+            {"id": "open", "component": "Button", "label": {"@path": "id"},
+             "action": {"functionCall": {"@call": "setValue", "args": {"path": "/open", "value": {"@path": "id"}}}}},
+            {"id": "done", "component": "Button", "label": "Done",
+             "action": {"functionCall": {"@call": "setValue", "args": {"path": "done", "value": true}}}},
+            {"id": "detail", "component": "Show", "value": {"@path": "id"}, "matches": {"@path": "/open"}, "whenEmpty": "hide",
+             "children": ["text"]},
+            {"id": "text", "component": "TextDisplay", "content": {"@path": "id"}}
+        ]),
+    );
+    assert_eq!(seen(&s.body), ["a", "Done", "b", "Done"]);
+    s.press("b");
+    assert_eq!(seen(&s.body), ["a", "Done", "b", "Done", "b"]);
+    s.press("Done");
+    assert_eq!(
+        s.data("/jobs"),
+        json!([{"id": "a", "done": true}, {"id": "b", "done": false}])
+    );
+}
+
+/// A list of `n` items with a status filter and pages of two.
+fn paged(n: usize) -> Session {
+    let items: Vec<Value> = (1..=n)
+        .map(|i| json!({"name": format!("item {i}"), "status": if i % 2 == 0 { "even" } else { "odd" }}))
+        .collect();
+    Session::new(
+        &json!({"items": items, "filter": [], "page": null}),
+        &json!([
+            {"id": "root", "component": "Message", "children": ["pick", "list"]},
+            {"id": "pick", "component": "ActionRow", "children": ["filter"]},
+            {"id": "filter", "component": "StringSelect", "minValues": 0, "required": false, "value": {"@path": "/filter"},
+             "options": [{"label": "Even", "value": "even"}, {"label": "Odd", "value": "odd"}, {"label": "None", "value": "none"}]},
+            {"id": "list", "component": "Pages", "page": {"@path": "/page"}, "pageSize": 2, "children": {"componentId": "item", "path": "/items"}},
+            {"id": "item", "component": "Show", "value": {"@path": "status"}, "matches": {"@path": "/filter"}, "children": ["name"]},
+            {"id": "name", "component": "TextDisplay", "content": {"@path": "name"}}
+        ]),
+    )
+}
+
+/// What [`seen`] shows below the filter.
+fn listed(body: &Value) -> Vec<String> {
+    seen(body).split_off(3)
+}
+
+#[test]
+fn pages_turn_and_stop_at_both_ends() {
+    let mut s = paged(5);
+    assert_eq!(listed(&s.body), ["item 1", "item 2", "◀", "1 / 3", "▶"]);
+    let pager = |s: &Session| {
+        let row = s.body["components"].as_array().unwrap().last().unwrap()["components"].clone();
+        [0, 1, 2].map(|i| row[i]["disabled"] == true)
+    };
+    assert_eq!(pager(&s), [true, true, false]);
+    s.press("▶");
+    assert_eq!(listed(&s.body), ["item 3", "item 4", "◀", "2 / 3", "▶"]);
+    assert_eq!(pager(&s), [false, true, false]);
+    s.press("▶");
+    assert_eq!(listed(&s.body), ["item 5", "◀", "3 / 3", "▶"]);
+    assert_eq!(pager(&s), [false, true, true]);
+    s.press("◀");
+    assert_eq!(s.data("/page"), 2);
+    let ids = tokens(&s.body);
+    let unique: std::collections::BTreeSet<_> = ids.iter().collect();
+    assert_eq!(ids.len(), unique.len(), "{ids:?}");
+}
+
+#[test]
+fn a_filter_and_its_pages_work_together() {
+    let mut s = paged(9);
+    for _ in 0..4 {
+        s.press("▶");
+    }
+    assert_eq!(listed(&s.body), ["item 9", "◀", "5 / 5", "▶"]);
+    let filter = |s: &mut Session, values: Value| {
+        let id = s.body["components"][0]["components"][0]["custom_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let response = s.click(&id, &json!({"values": values}));
+        s.commit(&response);
+    };
+    // Four items are left, so page 5 becomes the last of two.
+    filter(&mut s, json!(["even"]));
+    assert_eq!(listed(&s.body), ["item 6", "item 8", "◀", "2 / 2", "▶"]);
+    // The number of the page stays until a button turns it.
+    assert_eq!(s.data("/page"), 5);
+    filter(&mut s, json!([]));
+    assert_eq!(listed(&s.body), ["item 9", "◀", "5 / 5", "▶"]);
+    filter(&mut s, json!(["even"]));
+    s.press("◀");
+    assert_eq!(listed(&s.body), ["item 2", "item 4", "◀", "1 / 2", "▶"]);
+    // Nothing is left, so there are no items and no page buttons.
+    filter(&mut s, json!(["none"]));
+    assert_eq!(listed(&s.body), Vec::<String>::new());
+    filter(&mut s, json!([]));
+    assert_eq!(listed(&s.body), ["item 1", "item 2", "◀", "1 / 5", "▶"]);
+}
+
+#[test]
+fn a_container_with_nothing_to_show_disappears() {
+    let mut s = Session::new(
+        &json!({"on": true}),
+        &json!([
+            {"id": "root", "component": "Message", "children": ["text", "box"]},
+            {"id": "text", "component": "TextDisplay", "content": "Always"},
+            {"id": "box", "component": "Container", "children": ["row"]},
+            {"id": "row", "component": "ActionRow", "children": ["when"]},
+            {"id": "when", "component": "Show", "value": {"@path": "/on"}, "matches": true, "children": ["off"]},
+            {"id": "off", "component": "Button", "label": "Hide",
+             "action": {"functionCall": {"@call": "setValue", "args": {"path": "/on", "value": false}}}}
+        ]),
+    );
+    s.press("Hide");
+    assert_eq!(seen(&s.body), ["Always"]);
+    assert_eq!(s.body["components"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_screen_that_does_not_fit_is_refused_and_reported() {
+    let mut s = Session::new(
+        &json!({"all": false, "items": vec![json!({}); 41]}),
+        &json!([
+            {"id": "root", "component": "Message", "children": ["row", "rest"]},
+            {"id": "row", "component": "ActionRow", "children": ["more"]},
+            {"id": "more", "component": "Button", "label": "All",
+             "action": {"functionCall": {"@call": "setValue", "args": {"path": "/all", "value": true}}}},
+            {"id": "rest", "component": "Show", "value": {"@path": "/all"}, "matches": true, "children": {"componentId": "t", "path": "/items"}},
+            {"id": "t", "component": "TextDisplay", "content": "x"}
+        ]),
+    );
+    let response = s.click(&button(&s.body.clone(), "All"), &json!({}));
+    assert_notice(&response, "could not be applied");
+    assert_eq!(response.writes, []);
+    let problem = response.problem.expect("the session learns of it");
+    assert!(problem.message().contains("component more"), "{problem}");
+    assert!(problem.message().contains("at most 40"), "{problem}");
+    assert_eq!(s.data("/all"), false);
+}

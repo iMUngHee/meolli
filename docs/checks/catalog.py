@@ -10,7 +10,7 @@ composition rules, the action row slot rule and the File rejection.
 The full catalog (the fourth argument) must meet the same catalog rules, list each
 component once in anyComponent, require `component`, match the Components table, have
 a property for every Represent field row, bind every input's `value` as a DataBinding,
-and equal the excerpt's components apart from `description` and `title`; the payload
+and equal the excerpt's components and functions apart from `description` and `title`; the payload
 examples run against it.
 Exits 1 on a missing, unknown or duplicated component type, a missing, duplicated, unknown
 or incomplete field row, a missing or repeated example or expect marker (the catalog
@@ -139,7 +139,7 @@ def strip(v):
     if isinstance(v, list):
         return [strip(x) for x in v]
     return v
-excerpt_drift = sorted(n for n, d in cat['components'].items() if strip(fcomps.get(n)) != d)
+excerpt_drift = sorted(n for part in ('components', 'functions') for n, d in cat.get(part, {}).items() if strip(full.get(part, {}).get(n)) != d)
 print(f'full catalog: components={len(fcomps)} schema_errors={len(ferrs)} id_matches={full.get("$id") == full.get("catalogId") == "urn:meolli:catalog:discord:v1"} '
       f'protocol={full.get("protocolVersion")} extra_root_keys={sorted(set(full) - allowed_root)} bad_discriminators={fdisc} '
       f'component_not_required={not_required} any_component_exact={any_component_ok}')

@@ -12,7 +12,10 @@ mod inbound;
 mod interact;
 mod render;
 mod rules;
+mod shown;
 mod text;
+
+use std::sync::LazyLock;
 
 use meolli_a2ui::{Catalog, CatalogOptions, ValidationConfig};
 
@@ -42,9 +45,12 @@ const DOCUMENT: &str = include_str!("../catalog/discord.json");
 /// it the same way.
 #[must_use]
 pub fn catalog() -> Catalog {
-    let document = serde_json::from_str(DOCUMENT).expect("the embedded catalog is valid JSON");
-    Catalog::from_json(&document, &CatalogOptions::default())
-        .expect("the embedded catalog loads with the core's loader")
+    static LOADED: LazyLock<Catalog> = LazyLock::new(|| {
+        let document = serde_json::from_str(DOCUMENT).expect("the embedded catalog is valid JSON");
+        Catalog::from_json(&document, &CatalogOptions::default())
+            .expect("the embedded catalog loads with the core's loader")
+    });
+    LOADED.clone()
 }
 
 /// The validation settings the renderer runs the core with.
@@ -62,4 +68,4 @@ pub const VALIDATION: ValidationConfig = ValidationConfig {
 
 /// The node budget surfaces are resolved with before rendering
 /// (`docs/discord/renderer.md`, "Size budgets").
-pub const MAX_NODES: usize = 400;
+pub const MAX_NODES: usize = 1000;

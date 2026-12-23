@@ -11,6 +11,7 @@ use meolli_a2ui::{InstanceId, Node, NodeState, Prop, Tree};
 use serde_json::{Map, Value, json};
 
 use crate::component::{BUTTON, LINK_STYLE, MENU_ITEM, MENU_LINK_STYLE, SELECTS};
+use crate::shown::shown;
 
 /// `IS_COMPONENTS_V2`, the flag of a message made only of components
 /// (`resources/message.mdx:161` in the Discord source).
@@ -98,10 +99,10 @@ pub struct RenderedModal {
 /// `<marker>.<revision>.<id>`, unique across messages and revisions.
 #[must_use]
 pub fn render_message(tree: &Tree, context: &RenderContext) -> Option<Rendered> {
-    emit_message(tree, context).map(|(rendered, _)| rendered)
+    emit_message(&shown(tree), context).map(|(rendered, _)| rendered)
 }
 
-/// [`render_message`] together with the tree path of the node behind each emitted
+/// [`render_message`] of a tree from [`shown`], together with the tree path of the node behind each emitted
 /// component, in emission order (preorder over items, groups and `components`, then
 /// `accessory` or `component`), so the Discord check can attribute message-wide limits.
 pub(crate) fn emit_message(
@@ -132,10 +133,10 @@ pub(crate) fn emit_message(
 /// so input IDs only need to be unique within the modal.
 #[must_use]
 pub fn render_modal(tree: &Tree, modal_path: &str, custom_id: &str) -> Option<RenderedModal> {
-    emit_modal(tree, modal_path, custom_id).map(|(rendered, _)| rendered)
+    emit_modal(&shown(tree), modal_path, custom_id).map(|(rendered, _)| rendered)
 }
 
-/// [`render_modal`] together with the tree path of the node behind each emitted
+/// [`render_modal`] of a tree from [`shown`], together with the tree path of the node behind each emitted
 /// component, in emission order.
 pub(crate) fn emit_modal(
     tree: &Tree,

@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use meolli_a2ui::{Node, Prop};
-use meolli_discord_render::{CATALOG_ID, VALIDATION, catalog};
+use meolli_discord_render::{CATALOG_ID, MAX_NODES, VALIDATION, catalog};
 use serde_json::{Value, json};
 
 mod common;
@@ -33,7 +33,7 @@ fn the_catalog_loads_with_the_core_loader() {
     let catalog = catalog();
     assert_eq!(catalog.id(), CATALOG_ID);
     assert_eq!(CATALOG_ID, "urn:meolli:catalog:discord:v1");
-    assert_eq!(catalog.components().len(), 27);
+    assert_eq!(catalog.components().len(), 29);
     let file: Value = serde_json::from_str(include_str!("../catalog/discord.json")).unwrap();
     assert_eq!(catalog.to_json(), file);
 }
@@ -107,7 +107,11 @@ fn every_rendered_type_resolves() {
     let payload = example("every-component");
     let mut p = processor();
     p.process(&payload).unwrap();
-    let tree = p.view(surface_id(&payload)).unwrap().resolve(400).unwrap();
+    let tree = p
+        .view(surface_id(&payload))
+        .unwrap()
+        .resolve(MAX_NODES)
+        .unwrap();
     let mut seen = BTreeSet::new();
     types(tree.root.as_ref().unwrap(), &mut seen);
     let expected: BTreeSet<String> = catalog()
@@ -117,7 +121,7 @@ fn every_rendered_type_resolves() {
         .cloned()
         .collect();
     assert_eq!(seen, expected);
-    assert_eq!(seen.len(), 26);
+    assert_eq!(seen.len(), 28);
     assert!(tree.problems.is_empty(), "{:?}", tree.problems);
 }
 

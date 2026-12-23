@@ -2,6 +2,7 @@ use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
 use meolli_a2ui::{MessageProcessor, Timestamp};
+use meolli_agent::error_notice;
 use meolli_discord::gateway::InteractionCreate;
 use meolli_discord::{CallbackOutcome, DiscordClient, Snowflake};
 use meolli_discord_render::{
@@ -10,7 +11,7 @@ use meolli_discord_render::{
 use meolli_store::{CallbackEffect, Checkpoint, DispatchCommit, Record, Store, SurfaceKey};
 use serde_json::{Value, json};
 
-use super::{Board, Live, Saved, Surfaces, render, restore, snapshot};
+use super::{Board, Live, Saved, Surfaces, render, report_for, restore, snapshot};
 use crate::runtime::access::Access;
 use crate::runtime::{Result, now_ms};
 
@@ -92,16 +93,24 @@ impl Surfaces {
                 update_surface(scope, &live.saved, &response, &interaction).transpose()
             })
             .transpose()?;
-        let record = scope
-            .as_ref()
-            .zip(response.outbound.as_ref())
-            .map(|(scope, outbound)| Record {
-                origin: event.id.to_string(),
-                place: place.to_string(),
-                body: json!({"to":scope.owner,"surface":scope.name,
-                    "author_id":interaction.user.to_string(),"body":meolli_agent::action_notice(
-                    &outbound.action, outbound.data_model.as_ref(), &interaction.name)}),
-            });
+        let record = found.and_then(|(scope, live)| {
+            if let Some(outbound) = &response.outbound {
+                return Some(Record {
+                    origin: event.id.to_string(),
+                    place: place.to_string(),
+                    body: json!({"to":scope.owner,"surface":scope.name,
+                        "author_id":interaction.user.to_string(),"body":meolli_agent::action_notice(
+                        &outbound.action, outbound.data_model.as_ref(), &interaction.name)}),
+                });
+            }
+            let problem = response.problem.as_ref()?;
+            let notice = error_notice(&problem.clone().for_surface(&scope.name));
+            Some(report_for(
+                scope,
+                (live.saved.marker, live.saved.revision),
+                &notice,
+            ))
+        });
         let effect = CallbackEffect {
             surface: scope
                 .as_ref()
@@ -153,7 +162,7 @@ impl Surfaces {
                 .is_some_and(|(_, live)| live.saved.refused_revision == Some(live.saved.revision));
             let scope = found.map(|(scope, _)| scope.clone());
             if response.callback["type"] == 7 {
-                if refused && response.writes.is_empty() {
+                if refused && !response.applied {
                     response.callback =
                         ephemeral("Discord could not show the current version of this screen.");
                 } else if editing {
@@ -313,13 +322,11 @@ fn update_surface(
     response: &Response,
     interaction: &Interaction<'_>,
 ) -> Result<Option<Saved>> {
-    // A form that only shows text writes nothing, yet its submit counts.
-    let submitted = interaction.event.kind == 5 && response.callback["type"] == 7;
-    if response.writes.is_empty() && response.opened.is_none() && !submitted {
+    if !response.applied && response.opened.is_none() {
         return Ok(None);
     }
     let mut saved = saved.clone();
-    if submitted || !response.writes.is_empty() {
+    if response.applied {
         let mut state = restore(Some(&saved))?;
         state
             .write_all(&scope.name, &response.writes)
@@ -327,7 +334,7 @@ fn update_surface(
         saved.revision += 1;
         saved.snapshot = state.surfaces().get(&scope.name).map(snapshot);
         saved.rendered = render(&state, &scope.name, &saved)?.map(|rendered| rendered.body);
-        if submitted
+        if interaction.event.kind == 5
             && let Some(used) =
                 token(interaction.data).and_then(|custom| saved.modals.remove(custom))
             && let Some(form) = used.form

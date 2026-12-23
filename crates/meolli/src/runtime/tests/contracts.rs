@@ -238,6 +238,28 @@ fn a_form_is_applied_once() {
 }
 
 #[test]
+fn a_form_submitted_during_a_long_edit_is_applied_once() {
+    let harness = Harness::started();
+    let body = format!("<a2ui-json>{}</a2ui-json>", json!([approval("version 1")]));
+    harness.delivered(harness.mail(AGENT, "home", &body));
+    let message = harness.find(HOME, "version 1").unwrap();
+    let form = opened(&harness, message);
+    let route = format!("{SPOKEN}/messages/{message}");
+    harness
+        .world
+        .fault(Fault::slow("PATCH", route.clone(), Duration::from_secs(5)).times(1));
+    let progress = json!([{"version":"1.0","updateComponents":{"surfaceId":"form","components":[
+        {"id":"shown","component":"TextDisplay","content":"version 2"}]}}]);
+    harness.mail(AGENT, "home", &format!("<a2ui-json>{progress}</a2ui-json>"));
+    harness.until("the edit is running", || {
+        harness.requests("PATCH", &route) == 1
+    });
+    let submit = || answer(&harness, harness.world.submit(HOME, message, &form));
+    assert_eq!(submit()["type"], 6);
+    assert_eq!(submit()["type"], 4);
+}
+
+#[test]
 fn a_form_does_not_outlive_its_surface() {
     let harness = Harness::started();
     let body = format!("<a2ui-json>{}</a2ui-json>", json!([approval("version 1")]));

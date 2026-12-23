@@ -11,13 +11,15 @@
 use std::collections::BTreeMap;
 
 use meolli_a2ui::{
-    A2uiError, MessageProcessor, Node, NodeAction, PROTOCOL_VERSION, Prop, Surface, Timestamp, Tree,
+    A2uiError, ErrorKind, MessageProcessor, Node, NodeAction, PROTOCOL_VERSION, Prop, Surface,
+    Timestamp, Tree,
 };
 use serde_json::{Map, Value, json};
 
 use crate::inbound::{Answer, ComponentData, ModalData, Resolved, Submitted};
 use crate::render::{Control, RenderContext, Rendered, find, find_modal, is_resolved};
 use crate::rules::SELECTS;
+use crate::shown::{local_write, set_value_call, shown};
 use crate::{DiscordCheck, MAX_NODES, check_action, render_message, render_modal};
 
 /// Discord's `EPHEMERAL` message flag.
@@ -106,6 +108,9 @@ pub struct Response {
     pub callback: Value,
     /// Ephemeral follow-up message bodies, sent after the callback.
     pub followups: Vec<Value>,
+    /// The input counts, even one that writes nothing. This does not follow from the callback,
+    /// because the caller may answer with another one and show the new version later.
+    pub applied: bool,
     /// Commit these with `write_all` after the callback succeeds.
     pub writes: Vec<(String, Value)>,
     /// Store with the writes before answering; send after the commit.
@@ -114,6 +119,8 @@ pub struct Response {
     pub opened: Option<ModalEntry>,
     /// The controls of a type 7 body, to store under the revision it was rendered at.
     pub controls: Vec<Control>,
+    /// Why the next version of the screen was refused, for the agent. The person got a notice.
+    pub problem: Option<A2uiError>,
 }
 
 impl Response {
@@ -121,10 +128,12 @@ impl Response {
         Self {
             callback,
             followups: Vec::new(),
+            applied: false,
             writes: Vec::new(),
             outbound: None,
             opened: None,
             controls: Vec::new(),
+            problem: None,
         }
     }
 
@@ -187,6 +196,10 @@ pub fn click(
         let Some(view) = p.view(&entry.surface_id) else {
             return Response::notice(ENDED);
         };
+        if let Some(write) = local_write(node, view.surface().data_model()) {
+            return apply(p, node, &entry.surface_id, vec![write], current, origin)
+                .unwrap_or_else(Refused::notice);
+        }
         let outbound = match action_of(node) {
             None => None,
             Some(action) => match record(view.surface(), p.dispatch(action, None, origin.at)) {
@@ -215,7 +228,7 @@ pub fn click(
         current,
         origin,
     )
-    .unwrap_or_else(Response::notice)
+    .unwrap_or_else(Refused::notice)
 }
 
 /// Decides a modal submit.
@@ -267,8 +280,34 @@ pub fn submit(
     let Some(writes) = writes_of(&tree, &inputs, &submitted) else {
         return Response::notice_with(NOT_APPLIED, &values);
     };
-    apply(p, modal, &entry.surface_id, writes, current, origin)
-        .unwrap_or_else(|text| Response::notice_with(text, &values))
+    apply(p, modal, &entry.surface_id, writes, current, origin).unwrap_or_else(|refused| Response {
+        problem: refused.problem,
+        ..Response::notice_with(refused.text, &values)
+    })
+}
+
+/// Why an input was not applied: what the person reads, and what the agent has to fix.
+struct Refused {
+    text: &'static str,
+    problem: Option<A2uiError>,
+}
+
+impl Refused {
+    fn notice(self) -> Response {
+        Response {
+            problem: self.problem,
+            ..Response::notice(self.text)
+        }
+    }
+}
+
+impl From<&'static str> for Refused {
+    fn from(text: &'static str) -> Self {
+        Self {
+            text,
+            problem: None,
+        }
+    }
 }
 
 /// Previews `writes`, dispatches `node`'s action on the preview and renders the result at
@@ -281,10 +320,18 @@ fn apply(
     writes: Vec<(String, Value)>,
     current: RenderContext,
     origin: &Origin<'_>,
-) -> Result<Response, &'static str> {
-    let preview = p
-        .preview(surface_id, &writes)
-        .map_err(|_refused| NOT_APPLIED)?;
+) -> Result<Response, Refused> {
+    let preview = p.preview(surface_id, &writes).map_err(|refusal| Refused {
+        text: NOT_APPLIED,
+        problem: Some(A2uiError::new(
+            ErrorKind::Validation,
+            format!(
+                "The input on component {} was refused: {}",
+                node.component_id,
+                refusal.first().message()
+            ),
+        )),
+    })?;
     let outbound = match action_of(node) {
         None => None,
         Some(action) => Some(record(
@@ -295,13 +342,14 @@ fn apply(
     let tree = preview
         .view()
         .resolve(MAX_NODES)
-        .map_err(|_refused| NOT_APPLIED)?;
+        .map_err(|_refused| Refused::from(NOT_APPLIED))?;
     let next = RenderContext {
         marker: current.marker,
         revision: current.revision + 1,
     };
-    let rendered = render_message(&tree, &next).ok_or(NOT_APPLIED)?;
+    let rendered = render_message(&tree, &next).ok_or(Refused::from(NOT_APPLIED))?;
     Ok(Response {
+        applied: true,
         writes,
         outbound,
         ..Response::update(rendered)
@@ -381,10 +429,15 @@ fn form_of(
 }
 
 fn current_tree(p: &MessageProcessor<DiscordCheck>, surface_id: &str) -> Option<Tree> {
-    p.view(surface_id)?.resolve(MAX_NODES).ok()
+    let tree = p.view(surface_id)?.resolve(MAX_NODES).ok()?;
+    Some(shown(&tree))
 }
 
+/// The action that tells the agent.
 fn action_of(node: &Node) -> Option<&NodeAction> {
+    if set_value_call(node).is_some() {
+        return None;
+    }
     match node.props.get("action") {
         Some(Prop::Action(action)) => Some(action),
         _ => None,

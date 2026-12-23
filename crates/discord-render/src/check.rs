@@ -15,6 +15,7 @@ use crate::render::{
     RenderContext, SendMarker, WRAPPERS, emit_message, emit_modal, find, is_resolved,
 };
 use crate::rules::{Finding, check_literal_node, check_tree, text_length};
+use crate::shown::{Paged, shown, turned};
 use crate::{MAX_NODES, VALIDATION, catalog};
 
 /// The most component definitions a surface may hold, orphans included.
@@ -250,7 +251,13 @@ impl PreCommit for DiscordCheck {
         };
         let locator = Locator::new(cause, root);
         let mut findings = check_tree(root, surface.send_data_model());
-        findings.extend(emitted_limits(&tree, root, &locator));
+        let current = emitted_limits(&shown(&tree), &locator);
+        if current.is_empty() {
+            other_pages(&tree, root, &mut |tree| {
+                findings.extend(emitted_limits(tree, &locator));
+            });
+        }
+        findings.extend(current);
         let mut errors = findings
             .into_iter()
             .map(|f| refused(f.message).with_path(locator.path(&f.node_path, &f.pointer)));
@@ -279,8 +286,8 @@ fn cause_path(cause: Option<Cause<'_>>) -> &'static str {
 }
 
 /// The 40-component limit of the message and the Text Display totals of the message and
-/// of each modal, counted on what the renderer emits.
-fn emitted_limits(tree: &Tree, root: &Node, locator: &Locator<'_>) -> Vec<Finding> {
+/// of each modal, counted on what the renderer emits for a tree from [`shown`].
+fn emitted_limits(tree: &Tree, locator: &Locator<'_>) -> Vec<Finding> {
     let mut findings = Vec::new();
     let context = RenderContext {
         marker: SendMarker::new(1).expect("1 is a valid marker"),
@@ -310,7 +317,9 @@ fn emitted_limits(tree: &Tree, root: &Node, locator: &Locator<'_>) -> Vec<Findin
     }
     findings.extend(text_total(&emitted, &origins, locator, "message"));
     let mut modals = Vec::new();
-    modal_paths(root, &mut modals);
+    if let Some(root) = &tree.root {
+        modal_paths(root, &mut modals);
+    }
     for path in modals {
         if let Some((modal, origins)) = emit_modal(tree, &path, "check") {
             findings.extend(text_total(
@@ -391,6 +400,28 @@ fn preorder(body: &Value) -> Vec<&Value> {
         }
     }
     out
+}
+
+/// The surface as each press of a page button would show it, for every `Pages` a person sees
+/// or could see.
+fn other_pages(tree: &Tree, node: &Node, check: &mut impl FnMut(&Tree)) {
+    if is_resolved(node, "Pages") {
+        let paged = Paged::of(node);
+        for page in (1..=paged.count()).filter(|page| *page != paged.page()) {
+            check(&turned(tree, &node.path, page));
+        }
+    }
+    for prop in node.props.values() {
+        match prop {
+            Prop::Child(child) => other_pages(tree, child, check),
+            Prop::Children(children) => {
+                for child in children {
+                    other_pages(tree, child, check);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 fn modal_paths(node: &Node, out: &mut Vec<String>) {

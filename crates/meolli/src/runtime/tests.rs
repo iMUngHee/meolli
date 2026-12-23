@@ -19,6 +19,7 @@ use super::surface::confirm;
 use super::{Endpoints, now_ms, run};
 
 mod contracts;
+mod local;
 mod receivers;
 mod restarts;
 mod rooms;

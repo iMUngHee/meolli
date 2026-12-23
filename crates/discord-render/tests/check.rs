@@ -24,6 +24,12 @@ const RULES: &[&str] = &[
     "menu.link-action",
     "menu.link-url",
     "menu.url-non-link",
+    "show.slot",
+    "show.hidden",
+    "show.call",
+    "pages.page",
+    "set.path",
+    "set.value",
     "section.children",
     "section.accessory",
     "modal.trigger",
@@ -95,7 +101,7 @@ const RULES: &[&str] = &[
 ];
 
 /// Rules with a count or length limit, each needing a case accepted at the limit. The node
-/// budget is left out: the Discord catalog cannot reach exactly 400 nodes without passing
+/// budget is left out: the Discord catalog cannot reach exactly 1000 nodes without passing
 /// the 40-component limit first, and the core's own tests cover its boundary.
 const LIMITS: &[&str] = &[
     "budget.components",
@@ -358,6 +364,40 @@ fn menus(rows: usize, more: bool) -> Value {
     message(&top.iter().map(String::as_str).collect::<Vec<_>>(), &rest)
 }
 
+/// A `Show` in a component of type `holder` around `child`, whose ID is `c`.
+fn shown(holder: &str, extra: &Value, child: Value) -> Value {
+    let mut show = json!({"id": "when", "component": "Show", "value": "yes", "children": ["c"]});
+    show.as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    let mut box_ = json!({"id": "box", "component": holder, "children": ["when"]});
+    match holder {
+        "Message" => return message(&["last", "when"], &[text("last", "x"), show, child]),
+        "Section" => {
+            box_["accessory"] = json!("go");
+            return message(&["box"], &[box_, show, child, button("go")]);
+        }
+        _ => {}
+    }
+    message(&["box", "last"], &[box_, show, child, text("last", "x")])
+}
+
+/// Pages of five texts, the last of which is `last`.
+fn pages(texts: usize, page: &Value, last: &str) -> Value {
+    let ids: Vec<String> = (1..=texts).map(|i| format!("t{i}")).collect();
+    let mut rest = vec![json!({"id": "list", "component": "Pages", "page": page, "children": ids})];
+    for id in &ids {
+        rest.push(text(id, if ids.last() == Some(id) { last } else { "x" }));
+    }
+    message_with(&json!({"page": 1, "bad": "two"}), &["list"], &rest)
+}
+
+fn set_value(args: &Value) -> Value {
+    in_row(
+        json!({"id": "c", "component": "Button", "label": "Set", "action": {"functionCall": {"@call": "setValue", "args": args}}}),
+    )
+}
+
 fn menu_link(url: &Value) -> Value {
     let mut payload = menu(1, &json!({"style": "link", "url": url}));
     let item = &mut payload["createSurface"]["components"][3];
@@ -564,6 +604,98 @@ fn cases() -> Vec<Case> {
             "/components/1/accessory",
             "a modal opened by a button",
         ),
+        // What a Show or Pages holds must fit where the Show or Pages sits.
+        refuse(
+            "show.slot",
+            shown("ActionRow", &json!({"matches": "no"}), text("c", "x")),
+            "/components/3",
+            "ActionRow",
+        ),
+        refuse(
+            "show.slot",
+            shown(
+                "Section",
+                &json!({}),
+                json!({"id": "c", "component": "Separator"}),
+            ),
+            "/components/1/children",
+            "1-3 text displays",
+        ),
+        accept(
+            "show.slot",
+            shown("ActionRow", &json!({"matches": "no"}), button("c")),
+        ),
+        refuse(
+            "show.slot",
+            message(
+                &["sec"],
+                &[
+                    json!({"id": "sec", "component": "Section", "children": ["t"], "accessory": "when"}),
+                    text("t", "x"),
+                    json!({"id": "when", "component": "Show", "children": ["c"]}),
+                    button("c"),
+                ],
+            ),
+            "/components/1/accessory",
+            "accessory is a button",
+        ),
+        // What nobody sees yet is checked too, or a press would run into the mistake.
+        refuse(
+            "show.hidden",
+            shown(
+                "Message",
+                &json!({"matches": "no"}),
+                text("c", "http://example.com"),
+            ),
+            "/components/3/content",
+            "https",
+        ),
+        refuse(
+            "show.hidden",
+            pages(6, &json!({"@path": "/page"}), "http://example.com"),
+            "/components/7/content",
+            "https",
+        ),
+        refuse(
+            "show.call",
+            shown(
+                "Message",
+                &json!({"matches": {"@call": "@index"}}),
+                text("c", "x"),
+            ),
+            "/components/2/matches",
+            "function",
+        ),
+        // Page 2 of these holds a text that makes the message too long.
+        refuse(
+            "text.message",
+            pages(6, &json!({"@path": "/page"}), &s(4001)),
+            "/components/7/content",
+            "message hold at most 4000",
+        ),
+        refuse(
+            "pages.page",
+            pages(6, &json!({"@path": "/bad"}), "x"),
+            "/components/1/page",
+            "whole number",
+        ),
+        accept("pages.page", pages(6, &json!({"@path": "/page"}), "x")),
+        refuse(
+            "set.path",
+            set_value(&json!({"path": "/a~2", "value": 1})),
+            "/components/2/action",
+            "path",
+        ),
+        refuse(
+            "set.value",
+            set_value(&json!({"path": "/a", "value": {"@call": "@index"}})),
+            "/components/2/action",
+            "function",
+        ),
+        accept(
+            "set.value",
+            set_value(&json!({"path": "/a", "value": {"b": [1]}})),
+        ),
         accept("menu.trigger", triggered("OverflowMenu", "MenuActionItem")),
         refuse(
             "menu.trigger",
@@ -611,7 +743,7 @@ fn cases() -> Vec<Case> {
         refuse(
             "budget.nodes",
             message_with(
-                &json!({"items": vec![json!({}); 401]}),
+                &json!({"items": vec![json!({}); 1001]}),
                 &["box"],
                 &[
                     json!({"id": "box", "component": "Container", "children": {"componentId": "item", "path": "/items"}}),
@@ -1540,7 +1672,7 @@ fn path_cases() -> Vec<Case> {
                     text("item", "x"),
                 ],
             )],
-            step: Step::Process(set("/items", &Value::Array(vec![json!({}); 401]))),
+            step: Step::Process(set("/items", &Value::Array(vec![json!({}); 1001]))),
             refused: Some(("VALIDATION_FAILED", "/value".to_owned(), "")),
         },
         Case {

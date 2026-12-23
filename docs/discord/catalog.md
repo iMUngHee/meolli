@@ -14,33 +14,35 @@ How meolli defines the Discord components reference as one A2UI v1.0 catalog, fi
 
 | Catalog component | Discord type | Used in | Allowed parents | Allowed children | Rendering |
 |---|---|---|---|---|---|
-| `Message` | none (message body) | message | `Surface` | `ActionRow`, `Section`, `TextDisplay`, `MediaGallery`, `File`, `Separator`, `Container`, `Collapsible` | Include |
-| `Modal` | none (interaction callback type 9, `developers/interactions/receiving-and-responding.mdx:317-323`) | message (trigger) and modal (content) | `ActionRow`, `Section`, `OverflowMenu` | `Button`, `MenuActionItem`, `Label`, `TextDisplay` | Include |
-| `ActionRow` | 1 | message | `Message`, `Container`, `CollapsibleItem` | `Button`, `OverflowMenu`, `Modal`, `StringSelect`, `UserSelect`, `RoleSelect`, `MentionableSelect`, `ChannelSelect` | Include |
-| `Button` | 2 | message | `ActionRow`, `Section`, `Modal` | none | Include |
-| `StringSelect` | 3 | message, modal | `ActionRow`, `Label` | none | Include |
+| `Message` | none (message body) | message | `Surface` | `ActionRow`, `Section`, `TextDisplay`, `MediaGallery`, `File`, `Separator`, `Container`, `Collapsible`, `Show`, `Pages` | Include |
+| `Modal` | none (interaction callback type 9, `developers/interactions/receiving-and-responding.mdx:317-323`) | message (trigger) and modal (content) | `ActionRow`, `Section`, `OverflowMenu`, `Show` | `Button`, `MenuActionItem`, `Label`, `TextDisplay` | Include |
+| `ActionRow` | 1 | message | `Message`, `Container`, `CollapsibleItem`, `Show`, `Pages` | `Button`, `OverflowMenu`, `Modal`, `StringSelect`, `UserSelect`, `RoleSelect`, `MentionableSelect`, `ChannelSelect`, `Show` | Include |
+| `Button` | 2 | message | `ActionRow`, `Section`, `Modal`, `Show` | none | Include |
+| `StringSelect` | 3 | message, modal | `ActionRow`, `Label`, `Show` | none | Include |
 | `TextInput` | 4 | modal | `Label` | none | Include |
-| `UserSelect` | 5 | message, modal | `ActionRow`, `Label` | none | Include |
-| `RoleSelect` | 6 | message, modal | `ActionRow`, `Label` | none | Include |
-| `MentionableSelect` | 7 | message, modal | `ActionRow`, `Label` | none | Include |
-| `ChannelSelect` | 8 | message, modal | `ActionRow`, `Label` | none | Include |
-| `Section` | 9 | message | `Message`, `Container`, `CollapsibleItem` | `TextDisplay`, `Button`, `Thumbnail`, `Modal`, `OverflowMenu` | Include |
-| `TextDisplay` | 10 | message, modal | `Message`, `Container`, `CollapsibleItem`, `Section`, `Modal` | none | Include |
+| `UserSelect` | 5 | message, modal | `ActionRow`, `Label`, `Show` | none | Include |
+| `RoleSelect` | 6 | message, modal | `ActionRow`, `Label`, `Show` | none | Include |
+| `MentionableSelect` | 7 | message, modal | `ActionRow`, `Label`, `Show` | none | Include |
+| `ChannelSelect` | 8 | message, modal | `ActionRow`, `Label`, `Show` | none | Include |
+| `Section` | 9 | message | `Message`, `Container`, `CollapsibleItem`, `Show`, `Pages` | `TextDisplay`, `Button`, `Thumbnail`, `Modal`, `OverflowMenu`, `Show` | Include |
+| `TextDisplay` | 10 | message, modal | `Message`, `Container`, `CollapsibleItem`, `Section`, `Modal`, `Show`, `Pages` | none | Include |
 | `Thumbnail` | 11 | message | `Section` | none | Include |
-| `MediaGallery` | 12 | message | `Message`, `Container`, `CollapsibleItem` | none | Include |
-| `File` | 13 | message | `Message`, `Container`, `CollapsibleItem` | none | Defined; rendering decided in [renderer.md](renderer.md) |
-| `Separator` | 14 | message | `Message`, `Container`, `CollapsibleItem` | none | Include |
-| `Container` | 17 | message | `Message` | `ActionRow`, `TextDisplay`, `Section`, `MediaGallery`, `Separator`, `File`, `Collapsible` | Include |
+| `MediaGallery` | 12 | message | `Message`, `Container`, `CollapsibleItem`, `Show`, `Pages` | none | Include |
+| `File` | 13 | message | `Message`, `Container`, `CollapsibleItem`, `Show`, `Pages` | none | Defined; rendering decided in [renderer.md](renderer.md) |
+| `Separator` | 14 | message | `Message`, `Container`, `CollapsibleItem`, `Show`, `Pages` | none | Include |
+| `Container` | 17 | message | `Message`, `Show`, `Pages` | `ActionRow`, `TextDisplay`, `Section`, `MediaGallery`, `Separator`, `File`, `Collapsible`, `Show`, `Pages` | Include |
 | `Label` | 18 | modal | `Modal` | `TextInput`, `StringSelect`, `UserSelect`, `RoleSelect`, `MentionableSelect`, `ChannelSelect`, `FileUpload`, `RadioGroup`, `CheckboxGroup`, `Checkbox`, `ColorPicker` | Include |
 | `FileUpload` | 19 | modal | `Label` | none | Include |
 | `RadioGroup` | 21 | modal | `Label` | none | Include |
 | `CheckboxGroup` | 22 | modal | `Label` | none | Include |
 | `Checkbox` | 23 | modal | `Label` | none | Include |
-| `Collapsible` | 24 | message | `Message`, `Container` | `CollapsibleItem` | Include |
-| `CollapsibleItem` | none (an entry of `items`) | message | `Collapsible` | `ActionRow`, `Section`, `TextDisplay`, `MediaGallery`, `File`, `Separator` | Include |
-| `OverflowMenu` | 25 | message | `ActionRow`, `Section` | `MenuActionItem`, `Modal` | Include |
-| `MenuActionItem` | 26 | message | `OverflowMenu`, `Modal` | none | Include |
+| `Collapsible` | 24 | message | `Message`, `Container`, `Show`, `Pages` | `CollapsibleItem`, `Show` | Include |
+| `CollapsibleItem` | none (an entry of `items`) | message | `Collapsible`, `Show` | `ActionRow`, `Section`, `TextDisplay`, `MediaGallery`, `File`, `Separator`, `Show`, `Pages` | Include |
+| `OverflowMenu` | 25 | message | `ActionRow`, `Section`, `Show` | `MenuActionItem`, `Modal`, `Show` | Include |
+| `MenuActionItem` | 26 | message | `OverflowMenu`, `Modal`, `Show` | none | Include |
 | `ColorPicker` | 28 | modal | `Label` | none | Include |
+| `Show` | none (meolli's own) | message | `Message`, `Container`, `ActionRow`, `Section`, `Collapsible`, `CollapsibleItem`, `OverflowMenu`, `Show`, `Pages` | `ActionRow`, `Section`, `TextDisplay`, `MediaGallery`, `File`, `Separator`, `Container`, `Collapsible`, `CollapsibleItem`, `Button`, `OverflowMenu`, `MenuActionItem`, `Modal`, `StringSelect`, `UserSelect`, `RoleSelect`, `MentionableSelect`, `ChannelSelect`, `Show`, `Pages` | What it shows takes its place |
+| `Pages` | none (meolli's own) | message | `Message`, `Container`, `CollapsibleItem`, `Show` | `ActionRow`, `Section`, `TextDisplay`, `MediaGallery`, `File`, `Separator`, `Container`, `Collapsible`, `Show` | What it shows takes its place |
 
 The allowed parent and child lists follow the reference's child-component tables: Action Row (line 115), Section (lines 1522-1536), Container (line 1958), Label (line 2146), and the usage column of the component type table (lines 41-67). Types 15, 16, 20 and 27 do not appear in the pinned reference and are out of scope.
 
@@ -61,9 +63,23 @@ Every input binds its current value to the data model through a `value` property
 
 Actions use the A2UI `Action` type (`common_types.json#/$defs/Action`):
 
-- `Button.action` and `MenuActionItem.action`: dispatched on click. Required unless the button or item is a link or a `Modal.trigger`, which opens its modal instead.
+- `Button.action` and `MenuActionItem.action`: an `event`, dispatched on click, or a `functionCall` of [`setValue`](#controls-that-need-no-answer). Required unless the button or item is a link or a `Modal.trigger`, which opens its modal instead.
 - Select `action` (optional): dispatched after the new selection is written. A select inside a modal has no action of its own: the submit is one interaction, and `Modal.action`, whose context can read every input, reports it.
 - `Modal.action` (required): dispatched after all submitted values are written, so its context can read them.
+
+## Controls that need no answer
+
+A press normally becomes an action the agent answers with an update. Three parts of the catalog let a person change what the message shows without it. They are meolli's own and leave nothing of themselves in the Discord message.
+
+- `setValue`: `Button.action` or `MenuActionItem.action` may be `{"functionCall": {"@call": "setValue", "args": {"path": ..., "value": ...}}}`. A press writes `value` at `path` in the data model and Discord gets the new version of the message as the answer to the press. A relative `path` and a binding in `value` are read in the data scope of the control, so a button in a list item can write its own item. The agent is not told; it finds the values in the `context` of a later action or in the data model it sent with. No other function can be called, and `value` cannot hold a call.
+- `Show`: its children take its place while `value` and `matches` have an entry in common. Both are compared as lists, a single value being a list of one, so the bound value of a select works as it is. Only `matches` can be empty: while it resolves to null, an empty text or an empty list, `whenEmpty` decides (`false` and `0` are values): `show` (the default) for a filter with nothing selected, `hide` for the details of a selected item. Without `matches` the children always show.
+- `Pages`: the direct children that show something, `pageSize` (5) at a time, from the page that `page` is bound to, counted from 1. A `Show` with several children is one of them. For a page past the end the last one is shown, and the number in the data model stays until a button writes another; anything but a number is refused. While there is more than one page, a row with `◀`, `2 / 3` and `▶` follows them; its buttons write the page number the way `setValue` does.
+
+What they hold must be allowed in the component that shows it: a `TextDisplay` in a `Show` in an `ActionRow` is refused, shown or not. A container, row or other component whose children are all hidden is left out with them, and a `Message` must always show something.
+
+Everything is checked before commit, hidden or not, except for the limits of a whole message, which depend on what is shown together: the 40 components and 4000 characters are checked for the message as it is and for each page of each `Pages` with the rest unchanged. When another press makes a message too big, the person reads that the input could not be applied, the message stays, and the agent receives the error.
+
+These controls work while the session is busy, and after it ended until somebody presses a control that needs it.
 
 ## Slot rules and Discord limits
 
@@ -88,7 +104,7 @@ Slot rules:
 
 Count and length limits (line numbers in the field table below):
 
-- At most 40 components per message (line 18). Nested components count: the reference counts what is inside a Collapsible and each Menu Action Item (lines 2039, 2638), so meolli counts every Discord component it emits, rows and containers included. `CollapsibleItem`s and the groups of a menu are not Discord components and do not count. A `Modal` counts as its trigger in the message; its content is counted against the modal.
+- At most 40 components per message (line 18), counted for what the message shows. Nested components count: the reference counts what is inside a Collapsible and each Menu Action Item (lines 2039, 2638), so meolli counts every Discord component it emits, rows and containers included. `CollapsibleItem`s and the groups of a menu are not Discord components and do not count; the row that `Pages` adds counts 4. A `Modal` counts as its trigger in the message; its content is counted against the modal.
 - Text Display content: at most 4000 characters in total per message and per modal (line 1599).
 - Field lengths and item counts as listed per field: button label 80, link URL 512, select placeholder 150, select options 1-25, option label, value and description 100, text input length 0-4000, text input placeholder 100, label 45, label description 100, gallery items 1-10, alt text 1024, radio options 2-10, checkbox options 1-10, collapsible items 1-10 with label and description 100, menu items 1-8 with label and group 80, description 100 and link URL 512, file upload 0-10, file upload file type filters at most 10 (reference.mdx:2239), modal title 45. A required label or title must not be empty.
 - `custom_id` (1-100 characters) is generated by the renderer, which keeps it within the limit; it is not an agent-facing rule.
@@ -126,7 +142,7 @@ The examples are machine-checked by the command in [Cross-check](#cross-check). 
 
 ### Catalog excerpt
 
-The catalog definition for the components the payload examples use. The full catalog is [crates/discord-render/catalog/discord.json](../../crates/discord-render/catalog/discord.json); each component here must equal its definition there, apart from `description` and `title`, which the cross-check confirms. As the spec requires (SP:575-585), `anyComponent` and `anyFunction` sit in the root `$defs`; `anyFunction` is `false` because the catalog declares no functions, so any catalog function call is rejected while the catalog-less `@index` call shape remains valid.
+The catalog definition for the components the payload examples use. The full catalog is [crates/discord-render/catalog/discord.json](../../crates/discord-render/catalog/discord.json); each component here must equal its definition there, apart from `description` and `title`, which the cross-check confirms. As the spec requires (SP:575-585), `anyComponent` and `anyFunction` sit in the root `$defs`; `anyFunction` lists `setValue`, the only function of the catalog; the catalog-less `@index` call shape remains valid in values.
 
 <!-- example: catalog -->
 ```json
@@ -150,20 +166,20 @@ The catalog definition for the components the payload examples use. The full cat
         {"$ref": "#/components/TextInput"}
       ]
     },
-    "anyFunction": false
+    "anyFunction": {"oneOf": [{"$ref": "#/functions/setValue"}]}
   },
   "components": {
     "Message": {
       "type": "object",
       "allowedParents": ["Surface"],
-      "allowedChildren": ["ActionRow", "Section", "TextDisplay", "MediaGallery", "File", "Separator", "Container", "Collapsible"],
+      "allowedChildren": ["ActionRow", "Section", "TextDisplay", "MediaGallery", "File", "Separator", "Container", "Collapsible", "Show", "Pages"],
       "properties": {"component": {"const": "Message"}, "children": {"$ref": "common_types.json#/$defs/ChildList"}},
       "required": ["component", "children"]
     },
     "Container": {
       "type": "object",
-      "allowedParents": ["Message"],
-      "allowedChildren": ["ActionRow", "TextDisplay", "Section", "MediaGallery", "Separator", "File", "Collapsible"],
+      "allowedParents": ["Message", "Show", "Pages"],
+      "allowedChildren": ["ActionRow", "TextDisplay", "Section", "MediaGallery", "Separator", "File", "Collapsible", "Show", "Pages"],
       "properties": {
         "component": {"const": "Container"},
         "children": {"$ref": "common_types.json#/$defs/ChildList"},
@@ -174,20 +190,20 @@ The catalog definition for the components the payload examples use. The full cat
     },
     "TextDisplay": {
       "type": "object",
-      "allowedParents": ["Message", "Container", "CollapsibleItem", "Section", "Modal"],
+      "allowedParents": ["Message", "Container", "CollapsibleItem", "Section", "Modal", "Show", "Pages"],
       "properties": {"component": {"const": "TextDisplay"}, "content": {"$ref": "common_types.json#/$defs/DynamicString"}},
       "required": ["component", "content"]
     },
     "ActionRow": {
       "type": "object",
-      "allowedParents": ["Message", "Container", "CollapsibleItem"],
-      "allowedChildren": ["Button", "OverflowMenu", "Modal", "StringSelect", "UserSelect", "RoleSelect", "MentionableSelect", "ChannelSelect"],
+      "allowedParents": ["Message", "Container", "CollapsibleItem", "Show", "Pages"],
+      "allowedChildren": ["Button", "OverflowMenu", "Modal", "StringSelect", "UserSelect", "RoleSelect", "MentionableSelect", "ChannelSelect", "Show"],
       "properties": {"component": {"const": "ActionRow"}, "children": {"$ref": "common_types.json#/$defs/ChildList"}},
       "required": ["component", "children"]
     },
     "Button": {
       "type": "object",
-      "allowedParents": ["ActionRow", "Section", "Modal"],
+      "allowedParents": ["ActionRow", "Section", "Modal", "Show"],
       "properties": {
         "component": {"const": "Button"},
         "label": {"$ref": "common_types.json#/$defs/DynamicString"},
@@ -199,13 +215,13 @@ The catalog definition for the components the payload examples use. The full cat
           "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "animated": {"type": "boolean"}},
           "additionalProperties": false
         },
-        "action": {"allOf": [{"$ref": "common_types.json#/$defs/Action"}, {"required": ["event"]}]}
+        "action": {"allOf": [{"$ref": "common_types.json#/$defs/Action"}, {"properties": {"functionCall": {"properties": {"@call": {"const": "setValue"}}}}}]}
       },
       "required": ["component"]
     },
     "Modal": {
       "type": "object",
-      "allowedParents": ["ActionRow", "Section", "OverflowMenu"],
+      "allowedParents": ["ActionRow", "Section", "OverflowMenu", "Show"],
       "allowedChildren": ["Button", "MenuActionItem", "Label", "TextDisplay"],
       "properties": {
         "component": {"const": "Modal"},
@@ -219,19 +235,7 @@ The catalog definition for the components the payload examples use. The full cat
     "Label": {
       "type": "object",
       "allowedParents": ["Modal"],
-      "allowedChildren": [
-        "TextInput",
-        "StringSelect",
-        "UserSelect",
-        "RoleSelect",
-        "MentionableSelect",
-        "ChannelSelect",
-        "FileUpload",
-        "RadioGroup",
-        "CheckboxGroup",
-        "Checkbox",
-        "ColorPicker"
-      ],
+      "allowedChildren": ["TextInput", "StringSelect", "UserSelect", "RoleSelect", "MentionableSelect", "ChannelSelect", "FileUpload", "RadioGroup", "CheckboxGroup", "Checkbox", "ColorPicker"],
       "properties": {
         "component": {"const": "Label"},
         "label": {"$ref": "common_types.json#/$defs/DynamicString"},
@@ -253,6 +257,23 @@ The catalog definition for the components the payload examples use. The full cat
         "value": {"$ref": "common_types.json#/$defs/DataBinding"}
       },
       "required": ["component", "value"]
+    }
+  },
+  "functions": {
+    "setValue": {
+      "type": "object",
+      "returnType": "void",
+      "allowedCallers": "rendererOnly",
+      "properties": {
+        "@call": {"const": "setValue"},
+        "args": {
+          "type": "object",
+          "properties": {"path": {"type": "string"}, "value": {"$ref": "common_types.json#/$defs/DynamicValue"}},
+          "required": ["path", "value"],
+          "unevaluatedProperties": false
+        }
+      },
+      "required": ["@call", "args"]
     }
   }
 }
@@ -346,16 +367,18 @@ A message that uses each rendered component type once or more while keeping ever
   "createSurface": {
     "surfaceId": "every-component-1",
     "catalogId": "urn:meolli:catalog:discord:v1",
-    "dataModel": {"name": "", "kind": null, "tags": [], "agree": false, "color": null, "files": [], "pick": [], "users": [], "roles": [], "mentions": [], "channels": []},
+    "dataModel": {"page": 1, "name": "", "kind": null, "tags": [], "agree": false, "color": null, "files": [], "pick": [], "users": [], "roles": [], "mentions": [], "channels": []},
     "components": [
       {"id": "root", "component": "Message", "children": ["card", "pickRow", "userRow", "roleRow", "mentionRow", "channelRow"]},
-      {"id": "card", "component": "Container", "accentColor": 3447003, "children": ["intro", "about", "gallery", "rule", "notes", "actions"]},
+      {"id": "card", "component": "Container", "accentColor": 3447003, "children": ["intro", "about", "gallery", "changes", "details", "actions"]},
       {"id": "intro", "component": "TextDisplay", "content": "## Release checklist"},
       {"id": "about", "component": "Section", "children": ["aboutText"], "accessory": "logo"},
       {"id": "aboutText", "component": "TextDisplay", "content": "Build 412 passed all checks."},
       {"id": "logo", "component": "Thumbnail", "url": "https://example.com/logo.png", "description": "Project logo", "size": "small"},
       {"id": "gallery", "component": "MediaGallery", "items": [{"url": "https://example.com/before.png", "description": "Before"}, {"url": "https://example.com/after.png", "description": "After", "spoiler": true}]},
+      {"id": "changes", "component": "Pages", "page": {"@path": "/page"}, "children": ["rule"]},
       {"id": "rule", "component": "Separator", "spacing": "small"},
+      {"id": "details", "component": "Show", "value": "staging", "matches": {"@path": "/pick"}, "children": ["notes"]},
       {"id": "notes", "component": "Collapsible", "children": ["fixes"]},
       {"id": "fixes", "component": "CollapsibleItem", "label": "Fixes", "description": "2 changes", "children": ["fixesText"]},
       {"id": "fixesText", "component": "TextDisplay", "content": "- Faster start\n- Fewer retries"},
@@ -727,8 +750,8 @@ types=24 doc_types=24 missing_types=[] unknown_types=[] duplicate_types=[]
 fields=239 rows=239 missing=[] duplicate=[] unknown=[] incomplete=[]
 marker_problems=[]
 catalog: schema_errors=0 id_matches=True extra_root_keys=[] bad_discriminators=[] not_in_anyComponent=[]
-full catalog: components=27 schema_errors=0 id_matches=True protocol=1.0 extra_root_keys=[] bad_discriminators=[] component_not_required=[] any_component_exact=True
-full catalog vs scope: table=27 missing=[] unknown=[] parent_mismatch=[] child_mismatch=[] represent=94 missing_properties=[] unmapped=[] inputs=11 bad_value=[] excerpt_drift=[]
+full catalog: components=29 schema_errors=0 id_matches=True protocol=1.0 extra_root_keys=[] bad_discriminators=[] component_not_required=[] any_component_exact=True
+full catalog vs scope: table=29 missing=[] unknown=[] parent_mismatch=[] child_mismatch=[] represent=94 missing_properties=[] unmapped=[] inputs=11 bad_value=[] excerpt_drift=[]
 payload_examples=5 missing_expect=[] unknown_expect=[]
 every-component: schema_errors=0 result=accepted expected=accepted ok
 file-not-supported: schema_errors=0 result=VALIDATION_FAILED /components/2 expected=VALIDATION_FAILED /components/2 ok

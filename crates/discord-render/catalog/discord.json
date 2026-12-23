@@ -88,10 +88,22 @@
         },
         {
           "$ref": "#/components/ColorPicker"
+        },
+        {
+          "$ref": "#/components/Show"
+        },
+        {
+          "$ref": "#/components/Pages"
         }
       ]
     },
-    "anyFunction": false
+    "anyFunction": {
+      "oneOf": [
+        {
+          "$ref": "#/functions/setValue"
+        }
+      ]
+    }
   },
   "components": {
     "Message": {
@@ -108,7 +120,9 @@
         "File",
         "Separator",
         "Container",
-        "Collapsible"
+        "Collapsible",
+        "Show",
+        "Pages"
       ],
       "properties": {
         "component": {
@@ -128,7 +142,9 @@
       "type": "object",
       "description": "A box with an optional accent color around other components.",
       "allowedParents": [
-        "Message"
+        "Message",
+        "Show",
+        "Pages"
       ],
       "allowedChildren": [
         "ActionRow",
@@ -137,7 +153,9 @@
         "MediaGallery",
         "Separator",
         "File",
-        "Collapsible"
+        "Collapsible",
+        "Show",
+        "Pages"
       ],
       "properties": {
         "component": {
@@ -171,7 +189,9 @@
         "Container",
         "CollapsibleItem",
         "Section",
-        "Modal"
+        "Modal",
+        "Show",
+        "Pages"
       ],
       "properties": {
         "component": {
@@ -193,7 +213,9 @@
       "allowedParents": [
         "Message",
         "Container",
-        "CollapsibleItem"
+        "CollapsibleItem",
+        "Show",
+        "Pages"
       ],
       "allowedChildren": [
         "Button",
@@ -203,7 +225,8 @@
         "UserSelect",
         "RoleSelect",
         "MentionableSelect",
-        "ChannelSelect"
+        "ChannelSelect",
+        "Show"
       ],
       "properties": {
         "component": {
@@ -225,7 +248,8 @@
       "allowedParents": [
         "ActionRow",
         "Section",
-        "Modal"
+        "Modal",
+        "Show"
       ],
       "properties": {
         "component": {
@@ -276,12 +300,18 @@
               "$ref": "common_types.json#/$defs/Action"
             },
             {
-              "required": [
-                "event"
-              ]
+              "properties": {
+                "functionCall": {
+                  "properties": {
+                    "@call": {
+                      "const": "setValue"
+                    }
+                  }
+                }
+              }
             }
           ],
-          "description": "Sent to the agent when the button is clicked."
+          "description": "What a click does: an event sent to the agent, or a setValue call that changes the screen without the agent."
         }
       },
       "required": [
@@ -294,7 +324,8 @@
       "allowedParents": [
         "ActionRow",
         "Section",
-        "OverflowMenu"
+        "OverflowMenu",
+        "Show"
       ],
       "allowedChildren": [
         "Button",
@@ -436,14 +467,17 @@
       "allowedParents": [
         "Message",
         "Container",
-        "CollapsibleItem"
+        "CollapsibleItem",
+        "Show",
+        "Pages"
       ],
       "allowedChildren": [
         "TextDisplay",
         "Button",
         "Thumbnail",
         "Modal",
-        "OverflowMenu"
+        "OverflowMenu",
+        "Show"
       ],
       "properties": {
         "component": {
@@ -509,7 +543,9 @@
       "allowedParents": [
         "Message",
         "Container",
-        "CollapsibleItem"
+        "CollapsibleItem",
+        "Show",
+        "Pages"
       ],
       "properties": {
         "component": {
@@ -559,7 +595,9 @@
       "allowedParents": [
         "Message",
         "Container",
-        "CollapsibleItem"
+        "CollapsibleItem",
+        "Show",
+        "Pages"
       ],
       "properties": {
         "component": {
@@ -585,7 +623,9 @@
       "allowedParents": [
         "Message",
         "Container",
-        "CollapsibleItem"
+        "CollapsibleItem",
+        "Show",
+        "Pages"
       ],
       "properties": {
         "component": {
@@ -613,7 +653,8 @@
       "description": "A dropdown of your own options; the selected values are written to the value binding.",
       "allowedParents": [
         "ActionRow",
-        "Label"
+        "Label",
+        "Show"
       ],
       "properties": {
         "component": {
@@ -721,7 +762,8 @@
       "description": "A dropdown of the server's users; the selected ids are written to the value binding.",
       "allowedParents": [
         "ActionRow",
-        "Label"
+        "Label",
+        "Show"
       ],
       "properties": {
         "component": {
@@ -779,7 +821,8 @@
       "description": "A dropdown of the server's roles; the selected ids are written to the value binding.",
       "allowedParents": [
         "ActionRow",
-        "Label"
+        "Label",
+        "Show"
       ],
       "properties": {
         "component": {
@@ -837,7 +880,8 @@
       "description": "A dropdown of the server's users and roles; the selected ids are written to the value binding.",
       "allowedParents": [
         "ActionRow",
-        "Label"
+        "Label",
+        "Show"
       ],
       "properties": {
         "component": {
@@ -895,7 +939,8 @@
       "description": "A dropdown of the server's channels; the selected ids are written to the value binding.",
       "allowedParents": [
         "ActionRow",
-        "Label"
+        "Label",
+        "Show"
       ],
       "properties": {
         "component": {
@@ -1178,10 +1223,13 @@
       "description": "1-10 items a person expands and collapses on their own screen; the agent hears nothing of it.",
       "allowedParents": [
         "Message",
-        "Container"
+        "Container",
+        "Show",
+        "Pages"
       ],
       "allowedChildren": [
-        "CollapsibleItem"
+        "CollapsibleItem",
+        "Show"
       ],
       "properties": {
         "component": {
@@ -1201,7 +1249,8 @@
       "type": "object",
       "description": "One item of a collapsible: a label that is always shown and the components it opens.",
       "allowedParents": [
-        "Collapsible"
+        "Collapsible",
+        "Show"
       ],
       "allowedChildren": [
         "ActionRow",
@@ -1209,7 +1258,9 @@
         "TextDisplay",
         "MediaGallery",
         "File",
-        "Separator"
+        "Separator",
+        "Show",
+        "Pages"
       ],
       "properties": {
         "component": {
@@ -1243,11 +1294,13 @@
       "description": "A button that opens a menu of up to 8 actions.",
       "allowedParents": [
         "ActionRow",
-        "Section"
+        "Section",
+        "Show"
       ],
       "allowedChildren": [
         "MenuActionItem",
-        "Modal"
+        "Modal",
+        "Show"
       ],
       "properties": {
         "component": {
@@ -1268,7 +1321,8 @@
       "description": "One action of an overflow menu. It needs an action unless it is a link or a modal's trigger.",
       "allowedParents": [
         "OverflowMenu",
-        "Modal"
+        "Modal",
+        "Show"
       ],
       "properties": {
         "component": {
@@ -1325,12 +1379,18 @@
               "$ref": "common_types.json#/$defs/Action"
             },
             {
-              "required": [
-                "event"
-              ]
+              "properties": {
+                "functionCall": {
+                  "properties": {
+                    "@call": {
+                      "const": "setValue"
+                    }
+                  }
+                }
+              }
             }
           ],
-          "description": "Sent to the agent when the item is clicked."
+          "description": "What a click does: an event sent to the agent, or a setValue call that changes the screen without the agent."
         }
       },
       "required": [
@@ -1360,6 +1420,153 @@
       "required": [
         "component",
         "value"
+      ]
+    },
+    "Show": {
+      "type": "object",
+      "description": "Shows its children only while value and matches have an entry in common, for tabs, filters and details. It is no Discord component: its children take its place and must be allowed there. Without matches it always shows them.",
+      "allowedParents": [
+        "Message",
+        "Container",
+        "ActionRow",
+        "Section",
+        "Collapsible",
+        "CollapsibleItem",
+        "OverflowMenu",
+        "Show",
+        "Pages"
+      ],
+      "allowedChildren": [
+        "ActionRow",
+        "Section",
+        "TextDisplay",
+        "MediaGallery",
+        "File",
+        "Separator",
+        "Container",
+        "Collapsible",
+        "CollapsibleItem",
+        "Button",
+        "OverflowMenu",
+        "MenuActionItem",
+        "Modal",
+        "StringSelect",
+        "UserSelect",
+        "RoleSelect",
+        "MentionableSelect",
+        "ChannelSelect",
+        "Show",
+        "Pages"
+      ],
+      "properties": {
+        "component": {
+          "const": "Show"
+        },
+        "children": {
+          "$ref": "common_types.json#/$defs/ChildList",
+          "description": "What is shown or hidden together."
+        },
+        "value": {
+          "$ref": "common_types.json#/$defs/DynamicValue",
+          "description": "What to compare, usually a binding such as the selected tab or a list item's status. One value or a list."
+        },
+        "matches": {
+          "$ref": "common_types.json#/$defs/DynamicValue",
+          "description": "The values that show the children, usually the tab's name or a select's bound value. One value or a list."
+        },
+        "whenEmpty": {
+          "enum": [
+            "show",
+            "hide"
+          ],
+          "default": "show",
+          "description": "What happens while matches is null, an empty text or an empty list: show suits a filter with nothing selected, hide suits details of a selected item."
+        }
+      },
+      "required": [
+        "component",
+        "children"
+      ]
+    },
+    "Pages": {
+      "type": "object",
+      "description": "Shows its children a page at a time, with previous and next buttons below them while there is more than one page. A person turns pages without the agent. The buttons and their row take 4 of the message's 40 components.",
+      "allowedParents": [
+        "Message",
+        "Container",
+        "CollapsibleItem",
+        "Show"
+      ],
+      "allowedChildren": [
+        "ActionRow",
+        "Section",
+        "TextDisplay",
+        "MediaGallery",
+        "File",
+        "Separator",
+        "Container",
+        "Collapsible",
+        "Show"
+      ],
+      "properties": {
+        "component": {
+          "const": "Pages"
+        },
+        "children": {
+          "$ref": "common_types.json#/$defs/ChildList",
+          "description": "The items, usually a template over a data list. A child that shows nothing takes no place on a page."
+        },
+        "page": {
+          "$ref": "common_types.json#/$defs/DataBinding",
+          "description": "Data binding to the number of the page shown, from 1. Page 1 is shown while it is null."
+        },
+        "pageSize": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 25,
+          "default": 5,
+          "description": "Children on a page."
+        }
+      },
+      "required": [
+        "component",
+        "children",
+        "page"
+      ]
+    }
+  },
+  "functions": {
+    "setValue": {
+      "type": "object",
+      "description": "Writes a value into the surface's data model when a person presses the control, and shows the result at once. The agent is not told. Only for the action of a Button or MenuActionItem.",
+      "returnType": "void",
+      "allowedCallers": "rendererOnly",
+      "properties": {
+        "@call": {
+          "const": "setValue"
+        },
+        "args": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "JSON Pointer of the value to write. A relative path starts at the list item the control belongs to."
+            },
+            "value": {
+              "$ref": "common_types.json#/$defs/DynamicValue",
+              "description": "The value to write: a literal, or a binding read at the press."
+            }
+          },
+          "required": [
+            "path",
+            "value"
+          ],
+          "unevaluatedProperties": false
+        }
+      },
+      "required": [
+        "@call",
+        "args"
       ]
     }
   }

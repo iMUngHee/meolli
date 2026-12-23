@@ -7,11 +7,15 @@
 //! property and the limit but never the value, so agent data such as a signed attachment
 //! URL is not echoed.
 
-use meolli_a2ui::{Node, NodeState, Prop, resolve_path};
+use meolli_a2ui::{
+    Binding, Component, Node, NodeState, Pointer, Prop, function_calls, resolve_path,
+};
 use serde_json::Value;
 
+use crate::catalog;
 use crate::component::{bound, plain, value};
 use crate::render::is_resolved;
+use crate::shown;
 
 /// One rule broken at one place.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,13 +42,16 @@ pub(crate) fn text_length(text: &str) -> usize {
     text.chars().count()
 }
 
-/// Every finding below `root`, in tree order.
+/// Every finding below `root`: what a person sees in tree order, then what a press could show.
 pub(crate) fn check_tree(root: &Node, send_data_model: bool) -> Vec<Finding> {
     let mut walker = Walker {
         findings: Vec::new(),
         send_data_model,
     };
-    walker.visit(root, &Scope::default());
+    for node in shown::in_place_of(root) {
+        walker.visit(&node, &Scope::default());
+    }
+    walker.unseen(root, None);
     walker.findings
 }
 
@@ -137,6 +144,85 @@ impl Walker {
                 Prop::Child(child) => self.visit(child, &inner),
                 Prop::Children(children) => children.iter().for_each(|c| self.visit(c, &inner)),
                 _ => {}
+            }
+        }
+    }
+
+    /// Checks every `Show` and `Pages` below `node` and the children they do not show now.
+    /// `holder` is the component around them that Discord sees.
+    fn unseen(&mut self, node: &Node, holder: Option<&str>) {
+        let kind = node.type_name.as_deref().unwrap_or_default();
+        if shown::is_wrapper(node) {
+            let hidden: Vec<&Node> = if kind == "Show" {
+                self.compares(node);
+                let hidden = if shown::matches(node) {
+                    &[]
+                } else {
+                    shown::children(node)
+                };
+                hidden.iter().collect()
+            } else {
+                if value(node, "page").is_some_and(|page| !page.is_u64()) {
+                    self.find(node, "/page", "The bound page is a whole number from 1");
+                }
+                shown::Paged::of(node).elsewhere().collect()
+            };
+            for child in hidden {
+                for node in shown::in_place_of(child) {
+                    self.visit(&node, &Scope::default());
+                }
+            }
+            if let Some(holder) = holder {
+                self.fit(node, holder);
+            }
+        }
+        let holder = if shown::is_wrapper(node) {
+            holder
+        } else {
+            Some(kind)
+        };
+        for prop in node.props.values() {
+            match prop {
+                Prop::Child(child) => self.unseen(child, holder),
+                Prop::Children(all) => all.iter().for_each(|child| self.unseen(child, holder)),
+                _ => {}
+            }
+        }
+    }
+
+    /// The core allows a type inside `Show` and `Pages` wherever they are, so what they hold
+    /// is compared with the component that shows it.
+    fn fit(&mut self, wrapper: &Node, holder: &str) {
+        let catalog = catalog();
+        for child in shown::children(wrapper) {
+            let kind = child.type_name.as_deref().unwrap_or_default();
+            let parents = catalog
+                .components()
+                .get(kind)
+                .and_then(Component::allowed_parents);
+            if parents.is_some_and(|parents| parents.iter().all(|parent| parent != holder)) {
+                self.find(
+                    child,
+                    "",
+                    format!("{kind} is not allowed in the {holder} that shows it"),
+                );
+            }
+        }
+    }
+
+    fn compares(&mut self, show: &Node) {
+        for name in ["value", "matches"] {
+            // The core resolves a call to null, which the schema does not take as a literal.
+            let call = Binding {
+                value: Value::Null,
+                write: None,
+            };
+            if show.props.get(name) == Some(&Prop::Binding(call)) {
+                self.find(
+                    show,
+                    &format!("/{name}"),
+                    "A Show cannot compare the result of a function",
+                );
             }
         }
     }
@@ -317,6 +403,31 @@ impl Walker {
             if node.props.contains_key("url") {
                 self.find(node, "/url", "Only a link has a url");
             }
+        }
+        self.set_value(node);
+    }
+
+    fn set_value(&mut self, node: &Node) {
+        let Some((call, scope)) = shown::set_value_call(node) else {
+            return;
+        };
+        let path = call.pointer("/args/path").and_then(Value::as_str);
+        if path.is_none_or(|path| Pointer::parse(&resolve_path(path, scope)).is_err()) {
+            self.find(
+                node,
+                "/action",
+                "setValue needs a path that is a JSON Pointer",
+            );
+        }
+        if call
+            .pointer("/args/value")
+            .is_some_and(|value| !function_calls(value).is_empty())
+        {
+            self.find(
+                node,
+                "/action",
+                "setValue cannot write the result of a function",
+            );
         }
     }
 
