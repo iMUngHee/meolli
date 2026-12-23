@@ -26,6 +26,8 @@ pub const PERSON: u64 = 12;
 pub const BOT: u64 = 13;
 /// A guild channel the service does not serve.
 pub const ELSEWHERE: u64 = 14;
+/// The direct message channel between the person and the bot.
+pub const DM: u64 = 15;
 
 const EPOCH_MS: u64 = 1_420_070_400_000;
 const VIEW_CHANNEL: &str = "1024";
@@ -337,7 +339,8 @@ fn person() -> Value {
 }
 
 fn person_message(id: u64, place: u64, text: &str) -> Value {
-    json!({"id":id.to_string(),"channel_id":place.to_string(),"guild_id":GUILD.to_string(),
+    let guild = (place != DM).then(|| GUILD.to_string());
+    json!({"id":id.to_string(),"channel_id":place.to_string(),"guild_id":guild,
         "author":person(),"content":text,"attachments":[],"components":[]})
 }
 
@@ -430,7 +433,7 @@ impl Guild {
     }
 
     fn serves(&self, place: u64) -> bool {
-        place == HOME || self.threads.contains(&place)
+        place == HOME || place == DM || self.threads.contains(&place)
     }
 
     fn channel(&self, id: u64) -> Option<Value> {
@@ -440,6 +443,8 @@ impl Guild {
                 json!({"id":id.to_string(),"guild_id":GUILD.to_string(),"type":0,"permission_overwrites":[
                     {"id":GUILD.to_string(),"type":0,"allow":"0","deny":deny}]}),
             )
+        } else if id == DM {
+            Some(json!({"id":id.to_string(),"type":1,"recipients":[person()]}))
         } else if id == ELSEWHERE {
             Some(json!({"id":id.to_string(),"guild_id":GUILD.to_string(),"type":0}))
         } else {
@@ -463,6 +468,9 @@ impl Guild {
             ),
             ("GET", ["channels", _, "threads", "archived", "public"]) => {
                 ok(json!({"threads":[],"has_more":false}))
+            }
+            ("POST", ["users", "@me", "channels"]) => {
+                self.channel(DM).map_or_else(|| refuse(404, 10_003), ok)
             }
             ("GET", ["channels", id]) => self
                 .channel(number(id))

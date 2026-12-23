@@ -115,8 +115,10 @@ impl Runtime {
                 self.recovery.running = false;
                 if complete {
                     self.recovery.retry.reset();
-                    self.store.finish_history(&session)?;
-                    if let Some(point) = &mut self.checkpoint {
+                    // A message from a place found meanwhile starts another pass.
+                    if self.store.finish_history(&session)?
+                        && let Some(point) = &mut self.checkpoint
+                    {
                         point.needs_history = false;
                     }
                 } else {
@@ -189,15 +191,16 @@ impl Reader {
         for listed in [
             self.discord.active_threads(),
             self.discord.archived_threads(),
+            self.discord.direct_messages(),
         ] {
             match listed {
-                Ok(threads) => {
-                    for thread in threads {
-                        places.entry(thread).or_insert(None);
+                Ok(listed) => {
+                    for place in listed {
+                        places.entry(place).or_insert(None);
                     }
                 }
                 Err(error) => {
-                    tracing::warn!(reason = %error, "Discord threads will be listed again");
+                    tracing::warn!(reason = %error, "Discord places will be listed again");
                     complete = false;
                 }
             }

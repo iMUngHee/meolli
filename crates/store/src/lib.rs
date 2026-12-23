@@ -140,19 +140,17 @@ impl Store {
 
     /// Closes the history obligation for the current session.
     ///
+    /// Returns false when a live message still waits for its place to be read.
+    ///
     /// # Errors
     /// A SQLite write failure.
-    pub fn finish_history(&mut self, session: &str) -> Result<(), Error> {
-        let transaction = self.connection.transaction()?;
-        let changed = transaction.execute(
-            "UPDATE gateway SET needs_history = 0 WHERE session = ?1",
+    pub fn finish_history(&mut self, session: &str) -> Result<bool, Error> {
+        let changed = self.connection.execute(
+            "UPDATE gateway SET needs_history = 0
+             WHERE session = ?1 AND NOT EXISTS (SELECT 1 FROM buffered_messages)",
             [session],
         )?;
-        if changed != 0 {
-            release_buffer(&transaction, None)?;
-        }
-        transaction.commit()?;
-        Ok(())
+        Ok(changed != 0)
     }
 
     /// Queues the live messages held back while a place's older history was read.
@@ -161,7 +159,7 @@ impl Store {
     /// A SQLite or stored JSON decoding failure.
     pub fn finish_place_history(&mut self, place: &str) -> Result<(), Error> {
         let transaction = self.connection.transaction()?;
-        release_buffer(&transaction, Some(place))?;
+        release_buffer(&transaction, place)?;
         transaction.commit()?;
         Ok(())
     }
@@ -462,12 +460,12 @@ fn put_checkpoint(transaction: &Transaction<'_>, checkpoint: &Checkpoint) -> Res
     Ok(())
 }
 
-fn release_buffer(transaction: &Transaction<'_>, place: Option<&str>) -> Result<(), Error> {
+fn release_buffer(transaction: &Transaction<'_>, place: &str) -> Result<(), Error> {
     let records = {
         let mut statement = transaction.prepare(
             "SELECT record FROM buffered_messages
-             WHERE record IS NOT NULL AND (?1 IS NULL OR place = ?1)
-             ORDER BY place, length(message), message",
+             WHERE record IS NOT NULL AND place = ?1
+             ORDER BY length(message), message",
         )?;
         statement
             .query_map([place], |row| row.get::<_, String>(0))?
@@ -476,10 +474,7 @@ fn release_buffer(transaction: &Transaction<'_>, place: Option<&str>) -> Result<
     for record in records {
         put_record(transaction, &serde_json::from_str(&record)?, false)?;
     }
-    transaction.execute(
-        "DELETE FROM buffered_messages WHERE ?1 IS NULL OR place = ?1",
-        [place],
-    )?;
+    transaction.execute("DELETE FROM buffered_messages WHERE place = ?1", [place])?;
     Ok(())
 }
 

@@ -52,7 +52,7 @@ fn durable_checkpoint_retains_unfinished_history_and_deduplicates_replay() {
     assert_eq!(store.checkpoint().unwrap(), Some(gateway(5, true)));
     assert_eq!(store.cursor("14").unwrap().as_deref(), Some("101"));
     assert_eq!(store.records(&[], 10).unwrap(), [item]);
-    store.finish_history("session").unwrap();
+    assert!(store.finish_history("session").unwrap());
     store.acknowledge("101").unwrap();
     drop(store);
     let reopened = Store::open(&db).unwrap();
@@ -81,7 +81,9 @@ fn replay_does_not_release_live_messages_ahead_of_archived_history() {
             })
             .unwrap();
     }
-    store.finish_history("session").unwrap();
+    assert!(!store.finish_history("session").unwrap());
+    store.finish_place_history("14").unwrap();
+    assert!(store.finish_history("session").unwrap());
     assert_eq!(store.arrivals(&[], 10).unwrap(), []);
     let expected: Vec<_> = (100..=204).map(|id| record(&id.to_string())).collect();
     assert_eq!(store.records(&[], 200).unwrap(), expected);
@@ -214,7 +216,9 @@ fn a_finished_place_releases_only_its_own_live_messages() {
         store.arrivals(&[], 10).unwrap(),
         std::slice::from_ref(&ready)
     );
-    store.finish_history("session").unwrap();
+    assert!(!store.finish_history("session").unwrap());
+    store.finish_place_history("15").unwrap();
+    assert!(store.finish_history("session").unwrap());
     assert_eq!(store.arrivals(&[], 10).unwrap(), [ready, waiting]);
 }
 

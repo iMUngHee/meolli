@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use meolli_discord::DiscordClient;
 use meolli_discord::gateway::GatewayConfig;
-use meolli_discord_fake::world::{ELSEWHERE, Fault, GUILD, HOME, PERSON, World};
+use meolli_discord_fake::world::{DM, ELSEWHERE, Fault, GUILD, HOME, PERSON, World};
 use meolli_discord_render::{SendMarker, render_plain_text};
 use meolli_relay::Pager;
 use meolli_store::Store;
@@ -365,6 +365,50 @@ fn a_reply_in_a_new_thread_survives_downtime() {
     harness.until("the reply arrives", || {
         harness.received("> written during downtime")
     });
+}
+
+#[test]
+fn a_first_direct_message_survives_downtime() {
+    let mut harness = Harness::started();
+    harness.stop();
+    harness
+        .world
+        .write(DM, "direct during downtime", Duration::ZERO);
+    harness.world.expire_session();
+    harness.start();
+    harness.until("the direct message arrives", || {
+        harness.received("> direct during downtime")
+    });
+}
+
+#[test]
+fn a_place_found_while_history_is_read_keeps_its_older_messages() {
+    let mut harness = Harness::started();
+    harness.stop();
+    harness.world.expire_session();
+    harness.world.clear_seen();
+    let history = format!("/channels/{HOME}/messages");
+    harness
+        .world
+        .fault(Fault::slow("GET", &history, Duration::from_millis(500)).times(1));
+    harness.start();
+    harness.until("the known places are being read", || {
+        harness.requests("GET", &history) == 1
+    });
+    let thread = harness.world.id(Duration::ZERO);
+    harness.world.add_thread(thread);
+    harness.world.write(thread, "older", Duration::ZERO);
+    harness.world.say(thread, "newer");
+    harness.until("both messages arrive", || {
+        harness.received("> older") && harness.received("> newer")
+    });
+    let inbox = harness.inbox();
+    let place = |text: &str| {
+        inbox
+            .iter()
+            .position(|mail| mail["body"].to_string().contains(text))
+    };
+    assert!(place("> older") < place("> newer"));
 }
 
 #[test]

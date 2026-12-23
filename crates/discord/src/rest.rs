@@ -303,6 +303,24 @@ impl DiscordClient {
         Ok(thread.id)
     }
 
+    /// Finds the DM channels of the people allowed to use the bot. No listing contains them.
+    ///
+    /// # Errors
+    /// A temporary Discord failure. A person whose DMs Discord refuses is left out.
+    pub fn direct_messages(&self) -> Result<Vec<Snowflake>, Error> {
+        let mut places = Vec::new();
+        for user in &self.target.allowed_users {
+            match self.open_dm(*user) {
+                Ok(place) => places.push(place),
+                Err(error) if error.is_refusal() => {
+                    tracing::warn!(reason = %error, %user, "Discord refused a DM channel");
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(places)
+    }
+
     /// Opens the DM place for a configured person.
     ///
     /// # Errors
