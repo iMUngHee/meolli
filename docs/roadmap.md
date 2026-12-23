@@ -32,10 +32,10 @@ The pager requests are worked on in the pager repository in parallel and are not
 
 ### Observed for stages 4 and 5
 
-On 2026-12-23 and 2026-12-24, in the owner's server on the owner's machine:
+Both stages are complete. On 2026-12-23 and 2026-12-24, in the owner's server on the owner's machine:
 
-- A message, a button, a modal and a file upload reached a Claude Code session, and the session updated its surface afterwards. A message reached a Codex session, which answered. The service was restarted with stored state and resumed its Gateway session.
-- A Codex session has read a synthesized action of more than 280 characters through pager. It has not yet received a real button press or modal submit. This is the one observation of stage 5 still open.
+- A message, a button, a modal and a file upload reached a Claude Code session, and the session updated its surface afterwards. A message, a button and a modal reached a Codex session, which answered and updated its surface. The service was restarted with stored state and resumed its Gateway session.
+- Both sessions read synthesized actions of more than 280 characters in full through pager. The file upload was observed with the Claude Code session only; for the relay it is a modal submit like any other.
 - The conditions about faults (disconnects, long gaps, kills around a callback or a send, a changed or public channel, bursts of edits, the Identify budget) are tested against the fake Discord server and not provoked in the real one: `crates/discord/tests` and `crates/meolli/src/runtime/tests`.
 
 ### Stage 6: voice
