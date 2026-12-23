@@ -7,7 +7,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use clap::Args;
-use meolli_discord::{Error as DiscordError, Setup, SetupTarget, Snowflake, Target};
+use meolli_discord::{DiscordClient, Error as DiscordError, Setup, SetupTarget, Snowflake, Target};
 use meolli_store::Store;
 use serde_json::Value;
 
@@ -21,6 +21,10 @@ const LOOK: Duration = Duration::from_secs(5);
 const PATIENCE: Duration = Duration::from_secs(600);
 
 #[derive(Debug, Args)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each one is a command line flag"
+)]
 pub(crate) struct Arguments {
     /// Discord server ID for the first installation. Needed only when the bot is in several.
     #[arg(long)]
@@ -28,6 +32,9 @@ pub(crate) struct Arguments {
     /// Additional Discord member ID allowed in the private channel.
     #[arg(long = "allow-user")]
     allowed_users: Vec<Snowflake>,
+    /// The server is for meolli only, so give it meolli's name and icon.
+    #[arg(long)]
+    own_server: bool,
     /// Read an initial bot token from standard input.
     #[arg(long)]
     token_stdin: bool,
@@ -134,6 +141,7 @@ fn configure(args: Arguments) -> Result<Target, Box<dyn Error>> {
     let requested = SetupTarget {
         guild: args.guild,
         allowed_users: args.allowed_users,
+        own_server: args.own_server,
     };
     let inspect = || Setup::inspect(&token, saved.clone(), requested.clone());
     let target = match approved(inspect, LOOK, PATIENCE)? {
@@ -161,7 +169,25 @@ fn configure(args: Arguments) -> Result<Target, Box<dyn Error>> {
     if pending.try_exists()? {
         fs::remove_file(pending)?;
     }
+    furnish(
+        &DiscordClient::new(target.clone(), &token)?,
+        args.own_server,
+    );
     Ok(target)
+}
+
+/// Completes the look in Discord. meolli works without it, so a failure does not stop setup.
+fn furnish(discord: &DiscordClient, own_server: bool) {
+    for step in discord.furnish(own_server) {
+        match step.result {
+            Ok(true) => println!("Finished {}.", step.what),
+            Ok(false) => {}
+            Err(error) => println!(
+                "Could not finish {} ({error}). Run the same command again later.",
+                step.what
+            ),
+        }
+    }
 }
 
 /// Pairs the local pager with the channel and installs the agent skill.

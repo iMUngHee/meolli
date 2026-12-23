@@ -53,6 +53,8 @@ fn a_session_opens_one_room_and_learns_its_address() {
     let room = harness.room(AGENT, "I am fixing the tests.");
     assert!(harness.shows(HOME, "**agent · project**"));
     assert_eq!(harness.room(AGENT, "They pass now."), room);
+    let follow = format!("/channels/{room}/thread-members/{PERSON}");
+    assert_eq!(harness.requests("PUT", &follow), 1);
     let mentions: Vec<_> = harness
         .world
         .seen()
@@ -110,6 +112,8 @@ fn a_closed_room_stays_closed() {
     harness.delivered(harness.mail(AGENT, &format!("back-c{room}"), "See you in the terminal."));
     assert!(harness.shows(room, "See you in the terminal."));
     assert!(harness.world.archived().contains(&room));
+    assert!(harness.shows(HOME, "**agent · project**\\n-# This room is closed."));
+    assert!(!harness.shows(HOME, "Write in the thread."));
 
     harness.refused(harness.mail(AGENT, &format!("c{room}"), "a late answer"));
     harness.refused(harness.mail(AGENT, &format!("back-c{room}"), "again"));
@@ -229,7 +233,8 @@ fn a_room_that_closed_before_its_first_words_does_not_hold_back_mail() {
     harness.world.say(room, "hello");
     let closed = || {
         let store = Store::open(&harness.path("discord.sqlite")).unwrap();
-        store.room(&room.to_string()).unwrap().unwrap().closed
+        let found = store.room(&room.to_string()).unwrap();
+        found.is_some_and(|room| room.closed)
     };
     harness.until("the room closes", closed);
     harness.world.heal();

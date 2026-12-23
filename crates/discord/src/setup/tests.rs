@@ -61,6 +61,7 @@ fn client_for(endpoint: &str, existing: bool, guild: Option<Snowflake>) -> Disco
     let requested = SetupTarget {
         guild,
         allowed_users: vec![],
+        own_server: false,
     };
     let saved = existing.then(|| {
         serde_json::from_value::<Target>(
@@ -98,7 +99,10 @@ async fn accepted_create_with_lost_reply_reuses_private_channel() {
     let server = FakeDiscord::start(replies, []).await.unwrap();
     let endpoint = server.rest_url();
     tokio::task::spawn_blocking(move || {
-        let Setup::Create(create) = client(&endpoint, false).inspect_setup(false).unwrap() else {
+        let Setup::Create(create) = client(&endpoint, false)
+            .inspect_setup(false, false)
+            .unwrap()
+        else {
             panic!("expected private channel creation");
         };
         let body = create.channel_request();
@@ -112,7 +116,8 @@ async fn accepted_create_with_lost_reply_reuses_private_channel() {
         assert_eq!(body["permission_overwrites"][2]["id"], "12");
         let target = create.create().unwrap();
         assert_eq!(target.channel_id().to_string(), "14");
-        let Setup::Ready(reused) = client(&endpoint, true).inspect_setup(true).unwrap() else {
+        let Setup::Ready(reused) = client(&endpoint, true).inspect_setup(true, false).unwrap()
+        else {
             panic!("expected verified existing channel");
         };
         assert_eq!(reused.channel_id(), target.channel_id());
@@ -134,7 +139,7 @@ async fn existing_private_channel_without_history_is_rejected() {
     let endpoint = server.rest_url();
     tokio::task::spawn_blocking(move || {
         assert!(matches!(
-            client(&endpoint, true).inspect_setup(true),
+            client(&endpoint, true).inspect_setup(true, false),
             Err(Error::SetupPermissions(message)) if message == "READ_MESSAGE_HISTORY"
         ));
     })
@@ -159,7 +164,9 @@ async fn missing_membership_offers_guild_locked_invite() {
     let server = FakeDiscord::start(replies, []).await.unwrap();
     let endpoint = server.rest_url();
     tokio::task::spawn_blocking(move || {
-        let Setup::Invite { url, .. } = client(&endpoint, false).inspect_setup(false).unwrap()
+        let Setup::Invite { url, .. } = client(&endpoint, false)
+            .inspect_setup(false, false)
+            .unwrap()
         else {
             panic!("expected invite");
         };
@@ -174,7 +181,7 @@ async fn inspect_without_guild(replies: Vec<Reply>) -> Result<Setup, Error> {
     let server = FakeDiscord::start(replies, []).await.unwrap();
     let endpoint = server.rest_url();
     let found = tokio::task::spawn_blocking(move || {
-        client_for(&endpoint, false, None).inspect_setup(false)
+        client_for(&endpoint, false, None).inspect_setup(false, false)
     })
     .await
     .unwrap();
@@ -201,6 +208,31 @@ async fn the_only_server_is_used() {
     };
     assert_eq!(target.guild.to_string(), "10");
     assert_eq!(target.channel_id().to_string(), "14");
+}
+
+#[tokio::test]
+async fn an_older_channel_of_the_bot_asks_for_the_newer_permissions() {
+    let old = USE_CHANNEL & !(super::MANAGE_WEBHOOKS | super::PIN_MESSAGES);
+    let mut replies = Vec::from(preflight());
+    replies.push(get(
+        "/guilds/10/channels",
+        json!([{"id":"14","topic":"Managed by meolli for bot 13"}]),
+    ));
+    replies.extend(verified_channel(old));
+    let granted = json!({"permissions":old.to_string()});
+    replies.push(get("/guilds/10/permissions/member/13", granted));
+    let server = FakeDiscord::start(replies, []).await.unwrap();
+    let endpoint = server.rest_url();
+    let found =
+        tokio::task::spawn_blocking(move || client(&endpoint, false).inspect_setup(false, false))
+            .await
+            .unwrap();
+    let Setup::Invite { reason, .. } = found.unwrap() else {
+        panic!("expected invite");
+    };
+    let reason = reason.unwrap();
+    assert!(reason.contains("MANAGE_WEBHOOKS, PIN_MESSAGES"));
+    server.verify().unwrap();
 }
 
 #[tokio::test]
@@ -246,10 +278,11 @@ async fn missing_message_content_intent_is_turned_on() {
     replies.extend(verified_channel(USE_CHANNEL));
     let server = FakeDiscord::start(replies, []).await.unwrap();
     let endpoint = server.rest_url();
-    let found =
-        tokio::task::spawn_blocking(move || client(&endpoint, true).inspect_setup(true).unwrap())
-            .await
-            .unwrap();
+    let found = tokio::task::spawn_blocking(move || {
+        client(&endpoint, true).inspect_setup(true, false).unwrap()
+    })
+    .await
+    .unwrap();
     assert!(matches!(found, Setup::Ready(_)));
     server.verify().unwrap();
     assert_eq!(server.bodies()[3], json!({"flags": 1 << 23 | 1 << 19}));
@@ -272,7 +305,9 @@ async fn a_refused_intent_change_names_the_manual_step() {
     let server = FakeDiscord::start(replies, []).await.unwrap();
     let endpoint = server.rest_url();
     let error = tokio::task::spawn_blocking(move || {
-        client(&endpoint, true).inspect_setup(true).unwrap_err()
+        client(&endpoint, true)
+            .inspect_setup(true, false)
+            .unwrap_err()
     })
     .await
     .unwrap();
@@ -287,4 +322,70 @@ fn a_configuration_that_names_agents_still_loads() {
     )
     .unwrap();
     assert_eq!(target.channel_id().to_string(), "14");
+}
+
+#[tokio::test]
+async fn an_older_installation_is_asked_for_the_missing_permissions_once() {
+    let earlier = USE_CHANNEL & !(1 << 29 | 1 << 51);
+    let mut replies = Vec::from(preflight());
+    replies.extend(verified_channel(earlier));
+    let guild = |permissions: u64| {
+        get(
+            "/guilds/10/permissions/member/13",
+            json!({"permissions":permissions.to_string()}),
+        )
+    };
+    replies.push(guild(earlier));
+    replies.extend(preflight());
+    replies.extend(verified_channel(USE_CHANNEL));
+    replies.push(guild(PROVISION));
+    replies.extend(preflight());
+    replies.extend(verified_channel(USE_CHANNEL));
+    replies.push(guild(PROVISION | 1 << 5));
+    let server = FakeDiscord::start(replies, []).await.unwrap();
+    let endpoint = server.rest_url();
+    tokio::task::spawn_blocking(move || {
+        let inspect = |own_server| {
+            client(&endpoint, true)
+                .inspect_setup(true, own_server)
+                .unwrap()
+        };
+        let Setup::Invite { url, reason } = inspect(false) else {
+            panic!("expected an invite");
+        };
+        assert!(reason.unwrap().ends_with("MANAGE_WEBHOOKS, PIN_MESSAGES"));
+        assert!(url.ends_with(&format!("permissions={PROVISION}")));
+        let Setup::Invite { url, .. } = inspect(true) else {
+            panic!("expected an invite for the server's name");
+        };
+        assert!(url.ends_with(&format!("permissions={}", PROVISION | 1 << 5)));
+        assert!(matches!(inspect(true), Setup::Ready(_)));
+    })
+    .await
+    .unwrap();
+    server.verify().unwrap();
+}
+
+#[tokio::test]
+async fn the_channel_of_another_bot_is_not_taken_over() {
+    let topic = "Talking with agents from afar.";
+    let entry = |bot: &str| json!([{"id":bot,"type":1,"allow":USE_CHANNEL.to_string(),"deny":"0"}]);
+    let mut replies = Vec::from(preflight());
+    replies.push(get(
+        "/guilds/10/channels",
+        json!([{"id":"15","topic":topic,"permission_overwrites":entry("16")},
+               {"id":"14","topic":topic,"permission_overwrites":entry("13")}]),
+    ));
+    replies.extend(verified_channel(USE_CHANNEL));
+    let server = FakeDiscord::start(replies, []).await.unwrap();
+    let endpoint = server.rest_url();
+    let found = tokio::task::spawn_blocking(move || {
+        client(&endpoint, false)
+            .inspect_setup(false, false)
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    server.verify().unwrap();
+    assert!(matches!(found, Setup::Ready(target) if target.channel_id().to_string() == "14"));
 }

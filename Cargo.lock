@@ -1072,6 +1072,7 @@ dependencies = [
 name = "meolli-discord"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "futures-util",
  "getrandom 0.4.3",
  "meolli-discord-fake",

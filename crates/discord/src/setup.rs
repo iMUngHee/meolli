@@ -9,17 +9,23 @@ use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{Channel, DiscordClient, Error, Guild, Permissions, Snowflake, Target, VIEW_CHANNEL};
+use crate::furnish::{OLD_TOPIC, TOPIC, channel_look};
+use crate::{
+    Channel, DiscordClient, Error, Guild, Overwrite, Permissions, Snowflake, Target, VIEW_CHANNEL,
+};
 
 const ADD_REACTIONS: u64 = 1 << 6;
 const MANAGE_CHANNELS: u64 = 1 << 4;
+const MANAGE_GUILD: u64 = 1 << 5;
 const SEND_MESSAGES: u64 = 1 << 11;
 const MANAGE_MESSAGES: u64 = 1 << 13;
 const READ_MESSAGE_HISTORY: u64 = 1 << 16;
 const MANAGE_ROLES: u64 = 1 << 28;
+const MANAGE_WEBHOOKS: u64 = 1 << 29;
 const MANAGE_THREADS: u64 = 1 << 34;
 const CREATE_PUBLIC_THREADS: u64 = 1 << 35;
 const SEND_MESSAGES_IN_THREADS: u64 = 1 << 38;
+const PIN_MESSAGES: u64 = 1 << 51;
 /// Application flags. The limited one is for bots in fewer than 100 servers.
 const MESSAGE_CONTENT: u64 = 1 << 18;
 const MESSAGE_CONTENT_LIMITED: u64 = 1 << 19;
@@ -30,7 +36,10 @@ const USE_CHANNEL: u64 = VIEW_CHANNEL
     | ADD_REACTIONS
     | MANAGE_THREADS
     | CREATE_PUBLIC_THREADS
-    | SEND_MESSAGES_IN_THREADS;
+    | SEND_MESSAGES_IN_THREADS
+    | MANAGE_WEBHOOKS
+    | PIN_MESSAGES;
+const NOT_MANAGED: &str = "The bot may not change this server's name and icon yet.";
 /// Stands for the server until setup has found it. Discord assigns no such ID.
 const UNKNOWN: Snowflake = Snowflake(NonZeroU64::MIN);
 const PROVISION: u64 = USE_CHANNEL | MANAGE_CHANNELS | MANAGE_ROLES;
@@ -42,6 +51,8 @@ pub struct SetupTarget {
     /// Found by setup when the bot is in one server only.
     pub guild: Option<Snowflake>,
     pub allowed_users: Vec<Snowflake>,
+    /// The server is for meolli only, so setup may give it a name and an icon.
+    pub own_server: bool,
 }
 
 #[derive(Debug)]
@@ -56,7 +67,6 @@ pub struct Provision {
     discord: DiscordClient,
     app: Snowflake,
     bot: Snowflake,
-    topic: String,
 }
 
 #[derive(Deserialize)]
@@ -80,6 +90,8 @@ struct EffectivePermissions {
 struct GuildChannel {
     id: Snowflake,
     topic: Option<String>,
+    #[serde(default)]
+    permission_overwrites: Vec<Overwrite>,
 }
 
 impl Target {
@@ -110,8 +122,9 @@ impl Setup {
         saved: Option<Target>,
         requested: SetupTarget,
     ) -> Result<Self, Error> {
+        let own_server = requested.own_server;
         let (target, existing) = setup_target(saved, requested)?;
-        DiscordClient::new(target, token)?.inspect_setup(existing)
+        DiscordClient::new(target, token)?.inspect_setup(existing, own_server)
     }
 }
 
@@ -141,12 +154,18 @@ fn setup_target(saved: Option<Target>, requested: SetupTarget) -> Result<(Target
 }
 
 impl DiscordClient {
-    fn inspect_setup(mut self, existing: bool) -> Result<Setup, Error> {
+    fn inspect_setup(mut self, existing: bool, own_server: bool) -> Result<Setup, Error> {
         let app: Application = self.get("/applications/@me")?;
         let bot = self.bot_id()?;
+        let wanted = if own_server {
+            PROVISION | MANAGE_GUILD
+        } else {
+            PROVISION
+        };
+        let invite = |guild, reason| invite(app.id, guild, reason, wanted);
         if self.target.guild == UNKNOWN {
             let Some(guild) = self.only_guild()? else {
-                return Ok(invite(app.id, None, None));
+                return Ok(invite(None, None));
             };
             self.target.guild = guild;
             self.target.channel = guild;
@@ -163,7 +182,7 @@ impl DiscordClient {
                     status: 404,
                     code: Some(10_004),
                 },
-            ) => return Ok(invite(app.id, Some(id), None)),
+            ) => return Ok(invite(Some(id), None)),
             Err(error) => return Err(error),
         };
         if guild.id != id {
@@ -180,34 +199,44 @@ impl DiscordClient {
         }
         self.verify_trusted_guild(&guild)?;
         if existing {
-            if let Err(error) = self.verify_setup_channel(bot) {
-                if matches!(error, Error::SetupPermissions(_))
-                    && self.setup_guild_permissions(bot)? & USE_CHANNEL != USE_CHANNEL
-                {
-                    return Ok(invite(app.id, Some(id), Some(error.to_string())));
-                }
-                return Err(error);
-            }
-            return Ok(Setup::Ready(self.target));
+            return Ok(match self.lacking(bot, own_server)? {
+                Some(reason) => invite(Some(id), Some(reason)),
+                None => Setup::Ready(self.target),
+            });
         }
-        let profile = Provision {
+        let mut profile = Provision {
             discord: self,
             app: app.id,
             bot,
-            topic: format!("Managed by meolli for bot {bot}"),
         };
-        let mut profile = profile;
         if let Some(channel) = profile.find_channel()? {
-            return Ok(Setup::Ready(profile.verify_channel(channel)?));
+            profile.discord.target.channel = channel;
+            return Ok(match profile.discord.lacking(bot, own_server)? {
+                Some(reason) => invite(Some(id), Some(reason)),
+                None => Setup::Ready(profile.discord.target),
+            });
         }
-        if profile.discord.setup_guild_permissions(bot)? & PROVISION != PROVISION {
+        if profile.discord.setup_guild_permissions(bot)? & wanted != wanted {
             return Ok(invite(
-                app.id,
                 Some(id),
                 Some("The bot needs additional setup permissions in this server.".into()),
             ));
         }
         Ok(Setup::Create(Box::new(profile)))
+    }
+
+    /// What another approval by the owner would add for the served channel.
+    fn lacking(&self, bot: Snowflake, own_server: bool) -> Result<Option<String>, Error> {
+        if let Err(error) = self.verify_setup_channel(bot) {
+            if matches!(error, Error::SetupPermissions(_))
+                && self.setup_guild_permissions(bot)? & USE_CHANNEL != USE_CHANNEL
+            {
+                return Ok(Some(error.to_string()));
+            }
+            return Err(error);
+        }
+        let managed = !own_server || self.setup_guild_permissions(bot)? & MANAGE_GUILD != 0;
+        Ok((!managed).then(|| NOT_MANAGED.into()))
     }
 
     /// The bot's server, or None when it has none yet.
@@ -268,6 +297,8 @@ impl DiscordClient {
                 (MANAGE_MESSAGES, "MANAGE_MESSAGES"),
                 (MANAGE_THREADS, "MANAGE_THREADS"),
                 (CREATE_PUBLIC_THREADS, "CREATE_PUBLIC_THREADS"),
+                (MANAGE_WEBHOOKS, "MANAGE_WEBHOOKS"),
+                (PIN_MESSAGES, "PIN_MESSAGES"),
             ]
             .into_iter()
             .filter_map(|(bit, name)| (effective.permissions.0 & bit == 0).then_some(name))
@@ -339,10 +370,9 @@ impl Provision {
                 .filter(|user| *user != self.bot)
                 .map(|user| overwrite(user, 1, MEMBER, 0)),
         );
-        json!({
-            "name":"meolli", "type":0, "topic":self.topic,
-            "permission_overwrites":overwrites,
-        })
+        let mut request = channel_look();
+        request["permission_overwrites"] = json!(overwrites);
+        request
     }
 
     fn verify_channel(&mut self, channel: Snowflake) -> Result<Target, Error> {
@@ -359,9 +389,17 @@ impl Provision {
     fn find_channel(&self) -> Result<Option<Snowflake>, Error> {
         let guild = self.discord.target.guild;
         let channels: Vec<GuildChannel> = self.discord.get(&format!("/guilds/{guild}/channels"))?;
-        let mut found = channels
-            .iter()
-            .filter(|channel| channel.topic.as_deref() == Some(&self.topic));
+        let bot = self.bot;
+        let old_topic = format!("{OLD_TOPIC}{bot}");
+        // Another bot may serve a channel with the same topic in this server.
+        let lets_in = |channel: &GuildChannel| {
+            let mut entries = channel.permission_overwrites.iter();
+            entries.any(|entry| entry.id == bot && entry.allow.0 & VIEW_CHANNEL != 0)
+        };
+        let mut found = channels.iter().filter(|channel| {
+            let topic = channel.topic.as_deref();
+            topic == Some(&old_topic) || topic == Some(TOPIC) && lets_in(channel)
+        });
         let first = found.next().map(|channel| channel.id);
         if found.next().is_some() {
             return Err(Error::Setup(
@@ -377,13 +415,18 @@ fn overwrite(id: Snowflake, kind: u8, allow: u64, deny: u64) -> Value {
 }
 
 /// Without a server, the person picks one while approving.
-fn invite(app: Snowflake, guild: Option<Snowflake>, reason: Option<String>) -> Setup {
+fn invite(
+    app: Snowflake,
+    guild: Option<Snowflake>,
+    reason: Option<String>,
+    permissions: u64,
+) -> Setup {
     let choice = guild.map_or_else(String::new, |guild| {
         format!("&guild_id={guild}&disable_guild_select=true")
     });
     Setup::Invite {
         url: format!(
-            "https://discord.com/oauth2/authorize?client_id={app}{choice}&scope=bot&permissions={PROVISION}"
+            "https://discord.com/oauth2/authorize?client_id={app}{choice}&scope=bot&permissions={permissions}"
         ),
         reason,
     }

@@ -192,7 +192,7 @@ impl DiscordClient {
         self.verify_place(id)
     }
 
-    fn threads(&self) -> MutexGuard<'_, HashSet<Snowflake>> {
+    pub(crate) fn threads(&self) -> MutexGuard<'_, HashSet<Snowflake>> {
         self.threads.lock().unwrap_or_else(PoisonError::into_inner)
     }
 

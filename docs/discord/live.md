@@ -23,15 +23,23 @@ Setup uses the only server the bot is in. With several it lists them, and
 `--guild SERVER_ID` chooses one. It turns on the Message Content Intent when it
 is missing. The server owner is automatically allowed. Add each additional
 member with `--allow-user MEMBER_ID`. Setup requests channel and permission
-management, message deletion, thread management, sending, history and
-reactions. It checks the effective permissions when selecting the channel. The
+management, message deletion and pinning, thread and webhook management,
+sending, history and reactions. It checks the effective permissions when selecting the channel. The
 bot's authorization omits Administrator because that permission bypasses
 private channel overwrites.
 
 Setup reuses an existing verified configuration or creates a private
-`meolli` channel with its access rules in one request. It saves the
+`talk` channel with its access rules in one request. It saves the
 configuration, pairs the `discord` peer with the local pager store, and
 installs the skill for Claude Code and Codex.
+
+It also finishes the look: the channel's topic and a pinned guide, the bot's
+picture, banner and description, and the webhook and avatars with which
+sessions speak under their own names. It fills in only what is missing, so
+running it again changes nothing and what you chose yourself stays. In a server
+that is for meolli only, add `--own-server` to give the server meolli's name and
+icon too. Setup asks for the permission to manage the server only then. A step
+that Discord refuses is named, and setup goes on without it.
 
 On Linux with systemd, setup then installs the user service `meolli.service`,
 which runs `meolli discord serve`, starts at login and restarts after a

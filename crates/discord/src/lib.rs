@@ -1,5 +1,6 @@
 //! Discord REST and Gateway transport.
 
+mod furnish;
 mod limits;
 mod rest;
 mod setup;
@@ -7,6 +8,7 @@ mod webhook;
 
 pub mod gateway;
 
+pub use furnish::Furnished;
 pub use rest::{
     ARCHIVED_THREAD, CallbackOutcome, ChannelKind, GatewayInfo, GatewayLimit, IncomingMessage,
 };
@@ -495,9 +497,7 @@ impl DiscordClient {
         let mut sent = false;
         let result = self.limited(method, path, query, Some(body), || {
             sent = false;
-            if self.verify_place(place)? == ChannelKind::DirectMessage && is_webhook(path) {
-                return Err(Error::Privacy("a webhook cannot post in a direct message"));
-            }
+            self.verify_place(place)?;
             sent = true;
             Ok(())
         });
@@ -665,7 +665,7 @@ struct Channel {
 }
 
 #[derive(Deserialize)]
-struct Overwrite {
+pub(crate) struct Overwrite {
     id: Snowflake,
     #[serde(rename = "type")]
     kind: u8,

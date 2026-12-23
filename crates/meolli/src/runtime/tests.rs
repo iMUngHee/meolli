@@ -768,6 +768,11 @@ fn a_choice_during_a_long_edit_is_shown_by_a_later_edit() {
 fn an_edit_needs_at_most_five_requests() {
     let harness = Harness::started();
     harness.surface("board");
+    harness.until("the thread names its session", || {
+        let threads = harness.world.threads();
+        let mut threads = threads.into_iter();
+        threads.any(|thread| harness.shows(thread, "receives this conversation"))
+    });
     harness.world.clear_seen();
     harness.delivered(harness.mail(AGENT, "home", &update("board", "changed")));
     harness.until("the edit is shown", || harness.shows(HOME, "changed"));

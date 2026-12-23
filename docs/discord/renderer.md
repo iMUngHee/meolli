@@ -77,7 +77,7 @@ Decision values are the same as in [core.md](../a2ui/core.md#decisions): **Inclu
 | `deleteSurface` | Edit the message once more with every interactive component disabled and keep the content, so the conversation keeps its record. The surface state and its `custom_id` mappings are dropped. |
 | Click on a retired or unknown control | Answer with a short ephemeral notice that the screen has ended; send nothing to the agent. |
 
-If an edit fails because the message no longer exists (a person deleted it), the surface is treated as deleted and the agent receives an `error` with code `VALIDATION_FAILED` and a message saying the Discord message is gone. How the connection detects this is in [connection.md](connection.md).
+If an edit fails because the message no longer exists (a person deleted it) or the webhook that posted it does not, the surface is treated as deleted and the agent receives an `error` with code `VALIDATION_FAILED` and a message saying the Discord message is gone. How the connection detects this is in [connection.md](connection.md).
 
 If Discord refuses an edit for another reason (400 or 403), that version is not sent again: the agent receives one `VALIDATION_FAILED` error, the message keeps its last accepted content, and the next change is tried normally. A click that would have been answered with the refused version gets an ephemeral notice instead. If Discord refuses the first post, or it stays unknown whether the post succeeded ([connection.md](connection.md#idempotent-sends)), the surface ends and the agent receives the same kind of error. A failure of one surface never delays another place or another session's surface.
 

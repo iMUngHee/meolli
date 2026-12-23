@@ -318,7 +318,7 @@ impl Surfaces {
                     store,
                     scope,
                     (marker, revision),
-                    "the Discord message is gone, so the surface has ended",
+                    "the Discord message is gone or can no longer be changed, so the surface has ended",
                 )?;
                 drop_surface(store, &mut board, scope)
             }
@@ -659,7 +659,8 @@ pub(super) fn confirm(
 }
 
 /// Posts under a session's name, at most once: without a nonce, Discord would show a repeated
-/// request as a second message.
+/// request as a second message. The attempt is dated when its answer was lost, because the
+/// request itself may have taken longer than a late message needs to appear.
 fn confirm_spoken(
     store: &Store,
     discord: &DiscordClient,
@@ -669,12 +670,23 @@ fn confirm_spoken(
     let place = send.place.parse()?;
     let now = now_ms()?;
     if send.attempted_ms.is_none() {
-        store.set_send_attempt(send.marker, Some(now))?;
-        match discord.speak_in(place, &staged_body(send)?, speaker) {
+        let body = staged_body(send)?;
+        let posted = match discord.voice(place, speaker) {
+            Ok(voice) => {
+                store.set_send_attempt(send.marker, Some(now_ms()?))?;
+                discord.speak_in(place, &body, &voice)
+            }
+            Err(error) => Err(error),
+        };
+        match posted {
             Ok(receipt) => return Ok(Some(receipt.id)),
-            Err(DiscordError::UncertainCreate) => {}
+            Err(DiscordError::UncertainCreate) => {
+                store.set_send_attempt(send.marker, Some(now_ms()?))?;
+            }
             Err(error) if error.is_refusal() => {
-                tracing::debug!(reason = %error, speaker, "the bot posts for a session");
+                if !matches!(error, DiscordError::Privacy(_)) {
+                    tracing::warn!(reason = %error, speaker, "the bot posts for a session");
+                }
                 store.drop_speaker(send.marker)?;
                 let mut send = send.clone();
                 send.speaker = None;

@@ -90,14 +90,22 @@ fn major(path: &str) -> &str {
     }
 }
 
+/// Names a route without IDs, and without a webhook's token, which is a secret.
 fn route(method: &Method, path: &str) -> String {
     let prefix = major(path);
+    let token = if path.starts_with("/webhooks/") {
+        path.split('/').nth(3)
+    } else {
+        None
+    };
     let path = path.split('?').next().unwrap_or(path);
     let normalized = path
         .split('/')
         .map(|part| {
             if part != prefix && !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit()) {
                 ":id"
+            } else if Some(part) == token {
+                ":token"
             } else {
                 part
             }
@@ -110,4 +118,28 @@ fn route(method: &Method, path: &str) -> String {
 fn extend(resets: &mut HashMap<String, Instant>, bucket: &str, deadline: Instant) {
     let previous = resets.entry(bucket.to_owned()).or_insert(deadline);
     *previous = (*previous).max(deadline);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_webhook_token_is_never_kept() {
+        let limits = Limits::default();
+        let path = "/webhooks/15/Secret-token_1/messages/20";
+        let mut headers = HeaderMap::new();
+        limits.defer(&Method::PATCH, path, Duration::ZERO, false);
+        for (name, value) in [
+            ("x-ratelimit-bucket", "bucket"),
+            ("x-ratelimit-remaining", "0"),
+            ("x-ratelimit-reset-after", "0"),
+        ] {
+            headers.insert(name, value.parse().unwrap());
+            limits.observe(&Method::PATCH, path, &headers);
+        }
+        let kept = format!("{limits:?}");
+        assert!(kept.contains(":token/messages/:id"));
+        assert!(!kept.contains("Secret"));
+    }
 }

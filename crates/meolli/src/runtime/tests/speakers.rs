@@ -49,6 +49,17 @@ fn a_lost_answer_does_not_double_what_a_session_said() {
 }
 
 #[test]
+fn a_message_that_appears_late_is_found() {
+    let harness = Harness::started();
+    let lost = Fault::lose_reply("POST", SPOKEN).times(1);
+    harness.world.fault(lost);
+    harness.world.hide_messages(1);
+    harness.delivered(harness.mail(AGENT, "home", &create("board")));
+    harness.delivered(harness.mail(AGENT, "home", &update("board", "changed")));
+    harness.until("the edit is shown", || harness.shows(HOME, "changed"));
+}
+
+#[test]
 fn what_never_appears_is_reported_and_not_repeated() {
     let harness = Harness::started();
     harness.world.clear_seen();
@@ -82,4 +93,28 @@ fn the_bot_speaks_where_a_webhook_cannot() {
     );
     harness.delivered(harness.mail(AGENT, "dm", "a direct message"));
     assert_eq!(harness.world.speakers(direct(PERSON)), ["meolli"]);
+}
+
+#[test]
+fn a_direct_message_does_not_wait_for_the_webhook() {
+    let harness = Harness::started();
+    let broken = Fault::refuse("GET", format!("/channels/{HOME}/webhooks"), 503, 0);
+    harness.world.fault(broken);
+    harness.delivered(harness.mail(AGENT, "dm", "a direct message"));
+    assert!(harness.shows(direct(PERSON), "a direct message"));
+}
+
+#[test]
+fn a_surface_without_its_webhook_ends_and_the_next_one_works() {
+    let harness = Harness::started();
+    harness.surface("board");
+    harness.world.delete_hook();
+    harness.delivered(harness.mail(AGENT, "home", &update("board", "changed")));
+    harness.until("the owner learns it", || {
+        harness.received("can no longer be changed, so the surface has ended")
+    });
+    harness.surface("next");
+    harness.delivered(harness.mail(AGENT, "home", &update("next", "changed")));
+    harness.until("the next one changes", || harness.shows(HOME, "changed"));
+    assert_eq!(harness.world.speakers(HOME), ["agent", "agent"]);
 }

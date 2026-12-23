@@ -22,7 +22,7 @@ use sha2::{Digest, Sha256};
 use super::backoff::Backoff;
 use super::outbound::{Nudge, Places};
 use super::relay_delivery::{Delivery, deliver, show_replies};
-use super::rooms::{Destination, called, destination};
+use super::rooms::{self, Destination, called, destination};
 use super::surface::Surfaces;
 use super::{Result, now_ms, refused};
 
@@ -258,7 +258,7 @@ impl Bridge {
             (owner.to_owned(), None)
         } else {
             let choice = match &room {
-                Some(room) => self.occupant(store, room)?,
+                Some(room) => self.occupant(store, discord, room)?,
                 None => self.receiver(store, &address.to_string(), text)?,
             };
             match choice {
@@ -313,7 +313,7 @@ impl Bridge {
     }
 
     /// The session of a room receives everything in it, and nobody takes its place.
-    fn occupant(&self, store: &Store, room: &Room) -> Result<Choice> {
+    fn occupant(&self, store: &mut Store, discord: &DiscordClient, room: &Room) -> Result<Choice> {
         let owner = &room.owner;
         if room.closed {
             return Ok(Choice::Nobody(
@@ -322,7 +322,7 @@ impl Bridge {
             ));
         }
         if self.ended(owner)? {
-            store.close_room(&room.place)?;
+            rooms::close(store, discord, room)?;
             return Ok(Choice::Nobody(format!(
                 "{owner} has ended, so nobody received this. This room is closed."
             )));
@@ -583,7 +583,9 @@ fn deliver_one(
             surfaces.end_place(store, discord, place)?;
             show_replies(store, discord)?;
             discord.archive_thread(place)?;
-            store.close_room(&place.to_string())?;
+            if let Some(room) = store.room(&place.to_string())? {
+                rooms::close(store, discord, &room)?;
+            }
         }
         Ok(Terminal {
             status: Status::Imported,

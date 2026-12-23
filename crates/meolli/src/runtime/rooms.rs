@@ -2,13 +2,14 @@
 
 use meolli_agent::{RawPart, unwrap};
 use meolli_discord::{DiscordClient, Snowflake};
+use meolli_discord_render::{SendMarker, render_plain_text};
 use meolli_relay::{Pager, RelayError};
-use meolli_store::{DispatchCommit, IncomingPosition, Record, Store};
-use serde_json::json;
+use meolli_store::{DispatchCommit, IncomingPosition, Record, Room, Store};
+use serde_json::{Value, json};
 
-use super::Result;
 use super::relay::{home_thread, is_alias, project, thread_title};
 use super::relay_delivery::{resolve_place, send_text};
+use super::{Result, now_ms};
 
 /// Minutes without a message until Discord hides the thread: the longest it allows.
 const LIFE: u32 = 10_080;
@@ -77,6 +78,29 @@ pub(super) fn destination(
     Ok(Destination::Place(resolve_place(discord, to)?))
 }
 
+/// Closes a room for good and says so on its card, which otherwise invites people to write.
+pub(super) fn close(store: &mut Store, discord: &DiscordClient, room: &Room) -> Result<()> {
+    store.close_room(&room.place)?;
+    let home = discord.home_channel();
+    let nonce = meolli_discord::nonce()?;
+    // The card was sent under the room's origin, so this finds that send.
+    let card = store.reserve_send(&room.origin, &home.to_string(), &nonce, now_ms()?, None)?;
+    let (Some(message), Some(body)) = (card.message, card.body) else {
+        return Ok(());
+    };
+    let body: Value = serde_json::from_str(&body)?;
+    let text = body["components"][0]["content"].as_str();
+    let title = text
+        .and_then(|text| text.lines().next())
+        .unwrap_or(&room.owner);
+    let marker = SendMarker::new(card.marker).ok_or("invalid send marker")?;
+    let closed = render_plain_text(&format!("{title}\n-# This room is closed."), marker);
+    if let Err(error) = discord.edit_in(home, message.parse()?, card.marker, &closed) {
+        tracing::warn!(reason = %error, "Discord kept the card of a closed room");
+    }
+    Ok(())
+}
+
 /// The person to notify with a mail: the user, by the mail that opened the room.
 pub(super) fn called(
     store: &Store,
@@ -106,7 +130,7 @@ fn enter(
         let place = room.place.parse()?;
         match discord.verify_again(place) {
             Ok(_) => return Ok(Destination::Place(place)),
-            Err(error) if error.is_missing() => store.close_room(&room.place)?,
+            Err(error) if error.is_missing() => close(store, discord, &room)?,
             Err(error) => return Err(error.into()),
         }
     }

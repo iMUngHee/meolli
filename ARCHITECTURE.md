@@ -62,6 +62,7 @@ Two checks read the policy ([CONVENTIONS.md](CONVENTIONS.md)): `crate dependenci
 | pager records | `meolli-relay` parses relay records. | Only that crate runs `pager relay`. | Other crates call its API. |
 | Persistent state | `meolli-store` owns the database file and every transaction. | A state change that spans several records is one store operation ([docs/pager/relay-peer.md](docs/pager/relay-peer.md#crash-safety)). | Store operations, never direct SQL elsewhere. |
 | Bot token | Read once by `meolli` when a Discord command starts. | Never logged, never written to the store. | Passed to `meolli-discord` at construction. |
+| Webhook token | `meolli-discord` reads it from Discord. | Never logged, never written to the store, never handed to another crate. | `voice`, `speak_in` and `edit_spoken` use it inside the crate. |
 
 ## Extension paths
 

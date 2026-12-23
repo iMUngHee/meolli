@@ -136,6 +136,12 @@ struct Guild {
     public: bool,
     /// Whether the home channel has the webhook.
     hook: bool,
+    /// What setup changed about the server, the channel, the bot, its application and webhook.
+    look: BTreeMap<&'static str, Value>,
+    emojis: Vec<String>,
+    pins: Vec<u64>,
+    /// How many more requests for messages find none.
+    hidden: usize,
     /// Another role (type 0) or member (type 1) that may view the home channel.
     viewer: Option<(u8, u64)>,
     /// How many more sessions Discord allows today.
@@ -158,6 +164,10 @@ impl Default for Guild {
             messages: BTreeMap::new(),
             public: false,
             hook: false,
+            look: BTreeMap::new(),
+            emojis: vec!["meolli_teal".into()],
+            pins: Vec::new(),
+            hidden: 0,
             viewer: None,
             identifies: 900,
             interactions: BTreeMap::new(),
@@ -272,6 +282,16 @@ impl World {
     /// Archives a thread without telling the service.
     pub fn archive_thread(&self, id: u64) {
         self.state().archived.insert(id);
+    }
+
+    /// Pins a message in the home channel.
+    pub fn pin(&self, id: u64) {
+        self.state().pins.push(id);
+    }
+
+    /// Answers the next requests for a place's messages as if there were none.
+    pub fn hide_messages(&self, times: usize) {
+        self.state().hidden = times;
     }
 
     /// Deletes the webhook without telling the service.
@@ -447,6 +467,17 @@ impl World {
             .collect()
     }
 
+    /// What setup changed about a "server", "channel", "bot", "application" or "webhook".
+    #[must_use]
+    pub fn look(&self, thing: &str) -> Value {
+        self.state().look.get(thing).cloned().unwrap_or_default()
+    }
+
+    #[must_use]
+    pub fn emojis(&self) -> Vec<String> {
+        self.state().emojis.clone()
+    }
+
     #[must_use]
     pub fn archived(&self) -> Vec<u64> {
         self.state().archived.iter().copied().collect()
@@ -589,10 +620,12 @@ impl Guild {
                     json!({"id":viewer.to_string(),"type":kind,"allow":VIEW_CHANNEL,"deny":"0"}),
                 );
             }
-            Some(
+            Some(self.looks(
+                "channel",
                 json!({"id":id.to_string(),"guild_id":GUILD.to_string(),"type":0,
+                    "name":"meolli","topic":format!("Managed by meolli for bot {BOT}"),
                     "permission_overwrites":overwrites}),
-            )
+            ))
         } else if let Some(user) = recipient(id) {
             Some(json!({"id":id.to_string(),"type":1,"recipients":[person(user)]}))
         } else if id == ELSEWHERE {
@@ -606,7 +639,6 @@ impl Guild {
         let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
         let number = |text: &str| text.parse::<u64>().unwrap_or(0);
         match (method.as_str(), parts.as_slice()) {
-            ("GET", ["users", "@me"]) => ok(json!({"id":BOT.to_string()})),
             ("GET", ["gateway", "bot"]) => ok(json!({"url":"wss://gateway.discord.gg",
                 "session_start_limit":{"remaining":self.identifies,"reset_after":0,"max_concurrency":1}})),
             ("GET", ["guilds", _, "threads", "active"]) => {
@@ -614,9 +646,6 @@ impl Guild {
                 let threads: Vec<_> = active.map(|id| thread(*id)).collect();
                 ok(json!({"threads":threads}))
             }
-            ("GET", ["guilds", id]) => ok(
-                json!({"id":id,"owner_id":PERSON.to_string(),"roles":[{"id":id,"permissions":"0"}]}),
-            ),
             ("GET", ["channels", _, "threads", "archived", "public"]) => {
                 let archived = self.threads.intersection(&self.archived);
                 let threads: Vec<_> = archived.map(|id| thread(*id)).collect();
@@ -630,7 +659,7 @@ impl Guild {
             ("GET", ["channels", id]) => self
                 .channel(number(id))
                 .map_or_else(|| refuse(404, 10_003), ok),
-            ("PATCH", ["channels", id]) => {
+            ("PATCH", ["channels", id]) if number(id) != HOME => {
                 if body["archived"] == true {
                     if !self.archived.insert(number(id)) {
                         return refuse(400, 50_083);
@@ -650,16 +679,17 @@ impl Guild {
                     .get(&number(place))
                     .into_iter()
                     .flat_map(|messages| messages.range(after + 1..))
-                    .take(100)
+                    .take(if self.hidden > 0 { 0 } else { 100 })
                     .map(|(_, message)| message.clone())
                     .collect();
+                self.hidden = self.hidden.saturating_sub(1);
                 ok(Value::Array(page))
             }
             ("POST", ["channels", place, "messages"]) if self.serves(number(place)) => {
                 let author = json!({"id":BOT.to_string(),"username":"meolli","bot":true});
                 self.post(number(place), &author, body)
             }
-            ("GET" | "PATCH", ["channels", place, "messages", id]) => {
+            ("GET" | "PATCH", ["channels", place, "messages", id]) if *id != "pins" => {
                 let Some(message) = self.message(number(place), number(id)) else {
                     return refuse(404, 10_008);
                 };
@@ -701,7 +731,89 @@ impl Guild {
                 }
                 empty()
             }
-            _ => self.answer_hook(method, &parts, query, body),
+            (_, ["webhooks", ..] | ["channels", _, "webhooks"]) => {
+                self.answer_hook(method, &parts, query, body)
+            }
+            _ => self.answer_look(method, &parts, query, body),
+        }
+    }
+
+    fn looks(&self, thing: &str, mut plain: Value) -> Value {
+        if let Some(Value::Object(changes)) = self.look.get(thing) {
+            for (field, value) in changes {
+                plain[field] = value.clone();
+            }
+        }
+        plain
+    }
+
+    fn dress(&mut self, thing: &'static str, plain: Value, changes: &Value) -> Answer {
+        let look = self.look.entry(thing).or_insert_with(|| json!({}));
+        for (field, value) in changes.as_object().into_iter().flatten() {
+            // Discord answers with a short name for an image.
+            look[field] = match value.as_str() {
+                Some(text) if text.starts_with("data:") => json!(&text[..40]),
+                _ => value.clone(),
+            };
+        }
+        ok(self.looks(thing, plain))
+    }
+
+    /// The requests about how the server, the channel and the bot look.
+    fn answer_look(
+        &mut self,
+        method: &Method,
+        parts: &[&str],
+        query: &str,
+        body: &Value,
+    ) -> Answer {
+        let guild = json!({"id":GUILD.to_string(),"name":"A server","owner_id":PERSON.to_string(),
+            "roles":[{"id":GUILD.to_string(),"permissions":"0"}]});
+        let app = json!({"id":BOT.to_string(),"flags":0});
+        let bot = json!({"id":BOT.to_string()});
+        match (method.as_str(), parts) {
+            ("GET", ["users", "@me"]) => ok(self.looks("bot", bot)),
+            ("PATCH", ["users", "@me"]) => self.dress("bot", bot, body),
+            ("GET", ["guilds", _]) => ok(self.looks("server", guild)),
+            ("PATCH", ["guilds", _]) => self.dress("server", guild, body),
+            ("GET", ["applications", "@me"]) => ok(self.looks("application", app)),
+            ("PATCH", ["applications", "@me"]) => self.dress("application", app, body),
+            ("PATCH", ["channels", _]) => self.dress("channel", json!({}), body),
+            ("GET", ["applications", _, "emojis"]) => {
+                let emojis = self.emojis.iter().zip(FACE..);
+                let items: Vec<_> = emojis
+                    .map(|(name, id)| json!({"id":id.to_string(),"name":name}))
+                    .collect();
+                ok(json!({"items":items}))
+            }
+            ("POST", ["applications", _, "emojis"]) => {
+                self.emojis
+                    .push(body["name"].as_str().unwrap_or_default().into());
+                ok(json!({}))
+            }
+            ("GET", ["channels", _, "messages", "pins"]) => {
+                let before = query
+                    .strip_prefix("before=")
+                    .map(|time| time.replace("%3A", ":"));
+                let messages = self.messages.get(&HOME);
+                let mut items: Vec<_> = (0..)
+                    .map(|n| format!("2026-01-01T00:{:02}:{:02}Z", n / 60, n % 60))
+                    .zip(&self.pins)
+                    .filter(|(time, _)| before.as_ref().is_none_or(|before| time < before))
+                    .filter_map(|(time, id)| {
+                        Some(json!({"pinned_at":time,"message":messages?.get(id)?}))
+                    })
+                    .collect();
+                items.reverse();
+                let more = items.len() > 50;
+                items.truncate(50);
+                ok(json!({"items":items,"has_more":more}))
+            }
+            ("PUT", ["channels", _, "messages", "pins", id]) => {
+                self.pins.push(id.parse().unwrap_or(0));
+                empty()
+            }
+            _ => refuse(404, 0),
         }
     }
 
@@ -714,17 +826,20 @@ impl Guild {
         body: &Value,
     ) -> Answer {
         match (method.as_str(), parts) {
-            ("GET", ["applications", "@me"]) => ok(json!({"id":BOT.to_string(),"flags":0})),
-            ("GET", ["applications", _, "emojis"]) => {
-                ok(json!({"items":[{"id":FACE.to_string(),"name":"meolli_teal"}]}))
-            }
             ("GET", ["channels", _, "webhooks"]) => {
-                ok(Value::Array(self.hook.then(hook).into_iter().collect()))
+                // A person's webhook, and one of the bot that only repeats another channel.
+                let others = [
+                    json!({"id":"17","type":1,"token":"other","user":{"id":PERSON.to_string()}}),
+                    json!({"id":"18","type":2,"user":{"id":BOT.to_string()}}),
+                ];
+                ok(others.into_iter().chain(self.hook.then(hook)).collect())
             }
             ("POST", ["channels", _, "webhooks"]) => {
                 self.hook = true;
                 ok(hook())
             }
+            ("GET", ["webhooks", _, _]) => ok(self.looks("webhook", hook())),
+            ("PATCH", ["webhooks", _, _]) => self.dress("webhook", hook(), body),
             (_, ["webhooks", _, token, ..]) if *token == HOOK_TOKEN && !self.hook => {
                 refuse(404, 10_015)
             }

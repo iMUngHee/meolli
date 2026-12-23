@@ -7,7 +7,9 @@ use reqwest::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{DiscordClient, Error, Receipt, Snowflake, User, marker, mention_settings};
+use crate::{
+    ChannelKind, DiscordClient, Error, Receipt, Snowflake, User, marker, mention_settings,
+};
 
 const NAME: &str = "meolli";
 /// The kind of webhook that posts messages.
@@ -15,15 +17,15 @@ const INCOMING: u8 = 1;
 const UNKNOWN_WEBHOOK: u64 = 10_015;
 /// Emojis of the application that serve as the sessions' avatars. Discord takes an avatar
 /// only as an address, and an emoji's address never expires.
-const FACES: [&str; 8] = [
-    "meolli_teal",
-    "meolli_ochre",
-    "meolli_clay",
-    "meolli_rose",
-    "meolli_sky",
-    "meolli_moss",
-    "meolli_plum",
-    "meolli_stone",
+const FACES: [(&str, &[u8]); 8] = [
+    ("meolli_teal", include_bytes!("../assets/faces/teal.png")),
+    ("meolli_ochre", include_bytes!("../assets/faces/ochre.png")),
+    ("meolli_clay", include_bytes!("../assets/faces/clay.png")),
+    ("meolli_rose", include_bytes!("../assets/faces/rose.png")),
+    ("meolli_sky", include_bytes!("../assets/faces/sky.png")),
+    ("meolli_moss", include_bytes!("../assets/faces/moss.png")),
+    ("meolli_plum", include_bytes!("../assets/faces/plum.png")),
+    ("meolli_stone", include_bytes!("../assets/faces/stone.png")),
 ];
 
 /// The channel's webhook. Whoever has its token can post in the channel.
@@ -31,6 +33,14 @@ const FACES: [&str; 8] = [
 pub(crate) struct Hook {
     id: Snowflake,
     token: String,
+}
+
+/// A session's name and avatar, and the webhook that shows them.
+#[derive(Debug)]
+pub struct Voice {
+    hook: Hook,
+    name: String,
+    face: Option<String>,
 }
 
 impl fmt::Debug for Hook {
@@ -51,8 +61,13 @@ struct Listed {
 }
 
 #[derive(Deserialize)]
-struct Application {
-    id: Snowflake,
+struct Dressed {
+    avatar: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Application {
+    pub(crate) id: Snowflake,
 }
 
 #[derive(Deserialize)]
@@ -67,35 +82,49 @@ struct Emoji {
 }
 
 impl DiscordClient {
+    /// Finds what a session needs to post in a place under its name.
+    ///
+    /// # Errors
+    /// A direct message channel, which has no webhooks, a Discord rejection or a transport
+    /// failure.
+    pub fn voice(&self, place: Snowflake, name: &str) -> Result<Voice, Error> {
+        let served = place == self.home_channel() || self.threads().contains(&place);
+        if !served && self.verify_place(place)? == ChannelKind::DirectMessage {
+            return Err(Error::Privacy("a webhook cannot post in a direct message"));
+        }
+        Ok(Voice {
+            hook: self.hook()?,
+            name: name.into(),
+            face: self.face(name),
+        })
+    }
+
     /// Creates a message under a session's name in the served channel or one of its threads.
     ///
     /// Discord has no nonce for this, so nothing recognizes a repeated request.
     ///
     /// # Errors
-    /// A direct message channel, a privacy refusal, invalid body, Discord rejection or
-    /// uncertain create.
-    pub fn speak_in(&self, place: Snowflake, body: &Value, name: &str) -> Result<Receipt, Error> {
+    /// A privacy refusal, invalid body, Discord rejection or uncertain create.
+    pub fn speak_in(
+        &self,
+        place: Snowflake,
+        body: &Value,
+        voice: &Voice,
+    ) -> Result<Receipt, Error> {
         marker(body)?;
-        let hook = self.hook()?;
         let mut fields = body.as_object().ok_or(Error::MissingMarker)?.clone();
         fields
             .entry("allowed_mentions")
             .or_insert_with(mention_settings);
-        fields.insert("username".into(), json!(name));
-        if let Some(face) = self.face(name) {
+        fields.insert("username".into(), json!(voice.name));
+        if let Some(face) = &voice.face {
             fields.insert("avatar_url".into(), json!(face));
         }
         let mut query = self.thread_query(place);
         query.push(("wait", "true".into()));
-        let path = format!("/webhooks/{}/{}", hook.id, hook.token);
+        let path = format!("/webhooks/{}/{}", voice.hook.id, voice.hook.token);
         let result = self.mutate(place, &Method::POST, &path, &query, &Value::Object(fields));
-        if let Err(Error::Http {
-            code: Some(UNKNOWN_WEBHOOK),
-            ..
-        }) = result
-        {
-            *self.hook.lock().unwrap_or_else(PoisonError::into_inner) = None;
-        }
+        self.forget_lost_hook(&result);
         Ok(Receipt { id: result?.id })
     }
 
@@ -113,9 +142,23 @@ impl DiscordClient {
         if marker(body)? != sent {
             return Err(Error::ChangedMarker);
         }
-        let hook = self.hook()?;
+        // A new webhook could not edit what the lost one posted.
+        let hook = self.find_hook()?.ok_or(Error::Http {
+            status: 404,
+            code: Some(UNKNOWN_WEBHOOK),
+        })?;
         let path = format!("/webhooks/{}/{}/messages/{id}", hook.id, hook.token);
-        self.edit_at(place, id, &path, &self.thread_query(place), body)
+        let result = self.edit_at(place, id, &path, &self.thread_query(place), body);
+        self.forget_lost_hook(&result);
+        result
+    }
+
+    /// Looks for the webhook again next time, because a person may have deleted it or moved it
+    /// to another channel.
+    fn forget_lost_hook<T>(&self, result: &Result<T, Error>) {
+        if result.is_err() {
+            *self.hook.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        }
     }
 
     /// The webhook, as a message names its author.
@@ -208,11 +251,40 @@ impl DiscordClient {
 
     fn find_faces(&self) -> Result<Vec<Snowflake>, Error> {
         let app: Application = self.get("/applications/@me")?;
-        let emojis: Emojis = self.get(&format!("/applications/{}/emojis", app.id))?;
+        let emojis = self.emojis(app.id)?;
         Ok(FACES
             .iter()
-            .filter_map(|face| emojis.items.iter().find(|emoji| emoji.name == *face))
+            .filter_map(|(name, _)| emojis.iter().find(|emoji| emoji.name == *name))
             .map(|emoji| emoji.id)
             .collect())
+    }
+
+    /// The avatars that the application does not have yet.
+    pub(crate) fn missing_faces(
+        &self,
+        app: Snowflake,
+    ) -> Result<Vec<(&'static str, &'static [u8])>, Error> {
+        let emojis = self.emojis(app)?;
+        Ok(FACES
+            .into_iter()
+            .filter(|(name, _)| emojis.iter().all(|emoji| emoji.name != *name))
+            .collect())
+    }
+
+    fn emojis(&self, app: Snowflake) -> Result<Vec<Emoji>, Error> {
+        let emojis: Emojis = self.get(&format!("/applications/{app}/emojis"))?;
+        Ok(emojis.items)
+    }
+
+    /// Gives the webhook its avatar. Returns false when it has one.
+    pub(crate) fn dress_hook(&self, avatar: &Value) -> Result<bool, Error> {
+        let hook = self.hook()?;
+        let path = format!("/webhooks/{}/{}", hook.id, hook.token);
+        let current: Dressed = self.get(&path)?;
+        if current.avatar.is_some() {
+            return Ok(false);
+        }
+        let _: Value = self.request(&Method::PATCH, &path, &[], Some(&json!({"avatar":avatar})))?;
+        Ok(true)
     }
 }
