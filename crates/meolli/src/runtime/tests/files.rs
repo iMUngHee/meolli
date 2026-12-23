@@ -230,6 +230,73 @@ fn a_refused_upload_leaves_the_screen_usable() {
 }
 
 #[test]
+fn a_press_is_taken_back_after_failures_and_a_restart() {
+    let mut harness = Harness::started();
+    let (first, second) = (
+        attach(&harness, "a.txt", "a"),
+        attach(&harness, "b.txt", "b"),
+    );
+    harness.delivered(harness.mail(AGENT, "home", &tabs(&first, &second)));
+    let message = harness.find(HOME, "tabs are open").unwrap();
+    let edits = format!("{SPOKEN}/messages/");
+    harness.world.fault(Fault::refuse("PATCH", &edits, 502, 0));
+    assert_eq!(press(&harness, message, 0), 6);
+    let tries = || {
+        let seen = harness.world.seen().into_iter();
+        seen.filter(|seen| seen.method == "PATCH").count()
+    };
+    harness.until("the edit is tried", || tries() > 0);
+    harness.stop();
+    harness.world.heal();
+    harness
+        .world
+        .fault(Fault::refuse("PATCH", &edits, 413, 40_005).times(1));
+    harness.start();
+    harness.settle();
+    harness.until("the session learns why", || {
+        harness.received("this version was not shown")
+    });
+    harness.until("the message is confirmed as it was", || {
+        harness.world.seen().last().unwrap().files.is_empty() && harness.shows(HOME, "/a.txt")
+    });
+    harness.settle();
+    assert_eq!(press(&harness, message, 0), 6);
+    harness.until("the second file shows", || harness.shows(HOME, "/b.txt"));
+}
+
+#[test]
+fn each_refused_version_is_reported() {
+    let harness = Harness::started();
+    let (first, second) = (
+        attach(&harness, "a.txt", "a"),
+        attach(&harness, "b.txt", "b"),
+    );
+    harness.delivered(harness.mail(AGENT, "home", &tabs(&first, &second)));
+    let message = harness.find(HOME, "tabs are open").unwrap();
+    let edits = format!("{SPOKEN}/messages/");
+    let errors = || {
+        let inbox = harness.inbox();
+        let bodies = inbox.iter().filter_map(|mail| mail["body"].as_str());
+        bodies
+            .filter(|body| body.contains("this version was not shown"))
+            .count()
+    };
+    let refuse = || {
+        let fault = Fault::refuse("PATCH", &edits, 413, 40_005).times(1);
+        harness.world.fault(fault);
+    };
+    refuse();
+    assert_eq!(press(&harness, message, 0), 6);
+    harness.until("the press is reported", || errors() == 1);
+    harness.settle();
+    refuse();
+    let update =
+        json!({"version":"1.0","updateDataModel":{"surfaceId":"tabs","path":"/tab","value":"two"}});
+    harness.delivered(harness.mail(AGENT, "home", &tagged(&update)));
+    harness.until("the update is reported", || errors() == 2);
+}
+
+#[test]
 fn only_files_that_no_tab_shows_are_deleted() {
     let mut harness = Harness::started();
     let files = ["a.txt", "b.txt", "c.txt"].map(|name| attach(&harness, name, name));

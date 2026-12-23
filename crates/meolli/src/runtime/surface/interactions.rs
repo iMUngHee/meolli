@@ -138,7 +138,6 @@ impl Surfaces {
                 saved.delivered_revision = Some(saved.revision);
                 store.save_surface(&saved.change(scope)?)?;
             }
-            live.before = shown_until_upload(&live.saved, &response);
             live.saved = saved;
         }
         drop(board);
@@ -208,16 +207,6 @@ fn find<'a>(
                 5 => saved.modals.contains_key(custom),
                 _ => false,
             }
-    })
-}
-
-/// What the message goes on showing after a press that needs an upload first. A press that the
-/// agent hears of has none, because it cannot be taken back.
-fn shown_until_upload(saved: &Saved, response: &Response) -> Option<Saved> {
-    let waits = response.applied && response.callback["type"] == 6 && response.outbound.is_none();
-    waits.then(|| Saved {
-        delivered_revision: Some(saved.revision),
-        ..saved.clone()
     })
 }
 
@@ -344,6 +333,11 @@ fn update_surface(
     }
     let mut saved = saved.clone();
     if response.applied {
+        // A press that the agent hears of cannot be taken back.
+        let waits = response.callback["type"] == 6 && response.outbound.is_none();
+        saved.undo = waits
+            .then(|| saved.undo.take().or_else(|| saved.snapshot.clone()))
+            .flatten();
         let mut state = restore(Some(&saved))?;
         state
             .write_all(&scope.name, &response.writes)

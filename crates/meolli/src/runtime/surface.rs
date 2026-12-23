@@ -42,6 +42,9 @@ struct Saved {
     /// The files the message holds for certain.
     #[serde(default)]
     held: HeldFiles,
+    /// The surface before a press whose result waits for the upload of a file.
+    #[serde(default)]
+    undo: Option<Value>,
     rendered: Option<Value>,
     modals: BTreeMap<String, ModalEntry>,
 }
@@ -50,8 +53,6 @@ struct Live {
     saved: Saved,
     /// A REST edit is running, so no interaction may set the message.
     editing: bool,
-    /// What the message shows while a press waits for the upload of a file.
-    before: Option<Saved>,
     retry: Backoff,
 }
 
@@ -77,15 +78,9 @@ enum Step {
         /// The message carries the session's name, not the bot's.
         spoken: bool,
         version: Version,
-        intact: Box<Intact>,
+        /// What the message holds if Discord refuses this.
+        held: HeldFiles,
     },
-}
-
-/// What stays true of a message when Discord refuses an edit.
-struct Intact {
-    held: HeldFiles,
-    /// The surface before the press that the edit would have shown.
-    before: Option<Saved>,
 }
 
 impl Surfaces {
@@ -233,13 +228,13 @@ impl Surfaces {
                     revision,
                     spoken,
                     version,
-                    intact,
+                    held,
                 } => {
                     let place = scope.place.parse()?;
                     let sent = (&version.body, &version.files).into();
                     let result = edit(discord, place, message, (marker, spoken), sent)
                         .map(|sent| version.held(&sent));
-                    self.finish_edit(store, scope, (marker, revision), *intact, result)
+                    self.finish_edit(store, scope, (marker, revision), held, result)
                 }
             };
             if let Some(live) = self.board().get_mut(scope) {
@@ -281,13 +276,7 @@ impl Surfaces {
         };
         let message = message.parse()?;
         let version = Version::new(&self.files, rendered, &saved.held, &saved.addresses());
-        let intact = Box::new(Intact {
-            held: saved.held.clone(),
-            before: live
-                .before
-                .take()
-                .filter(|before| before.revision + 1 == saved.revision),
-        });
+        let held = saved.held.clone();
         if version.changes(&saved.held) {
             // Until Discord answers, nobody knows which files the message holds.
             let mut unknown = saved.clone();
@@ -305,7 +294,7 @@ impl Surfaces {
             marker: saved.marker,
             revision: saved.revision,
             version,
-            intact,
+            held,
         };
         live.editing = true;
         Ok(Some(step))
@@ -353,7 +342,7 @@ impl Surfaces {
         store: &mut Store,
         scope: &SurfaceKey,
         (marker, revision): (u32, u64),
-        intact: Intact,
+        held: HeldFiles,
         result: std::result::Result<HeldFiles, DiscordError>,
     ) -> Result<()> {
         let mut board = self.board();
@@ -371,6 +360,7 @@ impl Surfaces {
             Ok(held) => {
                 let mut saved = live.saved.clone();
                 saved.held = held;
+                saved.undo.take_if(|_| saved.revision == revision);
                 saved.delivered_revision = Some(revision);
                 store.save_surface(&saved.change(scope)?)?;
                 live.saved = saved;
@@ -391,16 +381,10 @@ impl Surfaces {
                 if ended {
                     return drop_surface(store, &mut board, scope);
                 }
-                let mut saved = match intact.before {
-                    // Its controls are the ones on the screen, so they have to go on working.
-                    Some(before) if live.saved.revision == revision => before,
-                    _ => {
-                        let mut saved = live.saved.clone();
-                        saved.refused_revision = Some(revision);
-                        saved
-                    }
-                };
-                saved.held = intact.held;
+                let mut saved = live.saved.clone();
+                saved.refused_revision = Some(revision);
+                saved.held = held;
+                saved.take_back(scope)?;
                 store.save_surface(&saved.change(scope)?)?;
                 live.saved = saved;
                 Ok(())
@@ -576,6 +560,7 @@ fn prepare(
         Some(previous) => {
             let mut saved = previous.clone();
             saved.revision += 1;
+            saved.undo = None;
             saved
         }
         None => Saved {
@@ -586,6 +571,7 @@ fn prepare(
             refused_revision: None,
             message: None,
             held: HeldFiles::new(),
+            undo: None,
             rendered: None,
             modals: BTreeMap::new(),
         },
@@ -623,7 +609,6 @@ impl Live {
         Self {
             saved,
             editing: false,
-            before: None,
             retry: Backoff::default(),
         }
     }
@@ -640,6 +625,20 @@ impl Saved {
     /// The files it may show, now or after a press. An ended surface shows nothing else.
     fn addresses(&self) -> BTreeSet<String> {
         self.snapshot.as_ref().map_or_default(addresses)
+    }
+
+    /// Undoes a press whose result Discord refused. The screen before it becomes a new version,
+    /// because an earlier try whose answer was lost may have changed the message.
+    fn take_back(&mut self, scope: &SurfaceKey) -> Result<()> {
+        if self.refused_revision == Some(self.revision)
+            && let Some(before) = self.undo.take()
+        {
+            self.snapshot = Some(before);
+            self.revision += 1;
+            let state = restore(Some(self))?;
+            self.rendered = render(&state, &scope.name, self)?.map(|rendered| rendered.body);
+        }
+        Ok(())
     }
 
     fn context(&self) -> Result<RenderContext> {
