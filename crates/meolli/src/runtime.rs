@@ -472,7 +472,11 @@ pub(crate) fn lock_state(path: &Path) -> Result<std::fs::File> {
         options.mode(0o600)
     };
     let file = options.open(path.with_extension("lock"))?;
-    file.try_lock()
-        .map_err(|error| format!("cannot lock the meolli state directory: {error}"))?;
+    file.try_lock().map_err(|error| {
+        format!(
+            "another meolli process, perhaps the meolli service, uses {}: {error}",
+            path.display()
+        )
+    })?;
     Ok(file)
 }

@@ -85,7 +85,7 @@ impl Snowflake {
 }
 
 /// The single guild text channel permitted by the manual test tier.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Target {
     guild: Snowflake,
@@ -132,6 +132,9 @@ pub enum Error {
     /// Discord setup requires user input or a change to the selected target.
     #[error("{0}")]
     Setup(&'static str),
+    /// The bot is in more than one server.
+    #[error("the bot is in several servers; choose one with --guild: {0}")]
+    SeveralGuilds(String),
     /// Effective permissions are missing on the selected private channel.
     #[error("the private channel is missing bot permissions: {0}")]
     SetupPermissions(String),

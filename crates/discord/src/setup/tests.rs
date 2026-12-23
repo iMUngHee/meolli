@@ -3,7 +3,7 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use super::{PROVISION, Setup, SetupTarget, USE_CHANNEL, setup_target};
-use crate::{DiscordClient, Error, Target, VIEW_CHANNEL};
+use crate::{DiscordClient, Error, Snowflake, Target, VIEW_CHANNEL};
 
 fn reply(method: Method, target: &str, status: StatusCode, body: Value) -> Reply {
     Reply {
@@ -54,8 +54,12 @@ fn verified_channel(permissions: u64) -> [Reply; 3] {
 }
 
 fn client(endpoint: &str, existing: bool) -> DiscordClient {
+    client_for(endpoint, existing, Some("10".parse().unwrap()))
+}
+
+fn client_for(endpoint: &str, existing: bool, guild: Option<Snowflake>) -> DiscordClient {
     let requested = SetupTarget {
-        guild: Some("10".parse().unwrap()),
+        guild,
         default_agent: Some("owner".into()),
         allowed_users: vec![],
     };
@@ -166,4 +170,114 @@ async fn missing_membership_offers_guild_locked_invite() {
     })
     .await
     .unwrap();
+}
+
+async fn inspect_without_guild(replies: Vec<Reply>) -> Result<Setup, Error> {
+    let server = FakeDiscord::start(replies, []).await.unwrap();
+    let endpoint = server.rest_url();
+    let found = tokio::task::spawn_blocking(move || {
+        client_for(&endpoint, false, None).inspect_setup(false)
+    })
+    .await
+    .unwrap();
+    server.verify().unwrap();
+    found
+}
+
+#[tokio::test]
+async fn the_only_server_is_used() {
+    let [app, actor, guild] = preflight();
+    let mut replies = vec![
+        app,
+        actor,
+        get("/users/@me/guilds", json!([{"id":"10","name":"Home"}])),
+        guild,
+        get(
+            "/guilds/10/channels",
+            json!([{"id":"14","topic":"Managed by meolli for bot 13"}]),
+        ),
+    ];
+    replies.extend(verified_channel(USE_CHANNEL));
+    let Setup::Ready(target) = inspect_without_guild(replies).await.unwrap() else {
+        panic!("expected the existing channel");
+    };
+    assert_eq!(target.guild.to_string(), "10");
+    assert_eq!(target.channel_id().to_string(), "14");
+}
+
+#[tokio::test]
+async fn a_bot_without_a_server_is_invited_to_any() {
+    let [app, actor, _] = preflight();
+    let replies = vec![app, actor, get("/users/@me/guilds", json!([]))];
+    let Setup::Invite { url, .. } = inspect_without_guild(replies).await.unwrap() else {
+        panic!("expected invite");
+    };
+    assert!(url.contains("client_id=20&scope=bot"));
+}
+
+#[tokio::test]
+async fn several_servers_need_a_choice() {
+    let [app, actor, _] = preflight();
+    let servers = json!([{"id":"10","name":"Home"},{"id":"11","name":"Work"}]);
+    let replies = vec![app, actor, get("/users/@me/guilds", servers)];
+    let error = inspect_without_guild(replies)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("--guild"));
+    assert!(error.contains("10 \"Home\"") && error.contains("11 \"Work\""));
+}
+
+#[tokio::test]
+async fn missing_message_content_intent_is_turned_on() {
+    let [_, actor, guild] = preflight();
+    let app = |method, flags: u64| {
+        reply(
+            method,
+            "/applications/@me",
+            StatusCode::OK,
+            json!({"id":"20","flags":flags}),
+        )
+    };
+    let mut replies = vec![
+        app(Method::GET, 1 << 23),
+        actor,
+        guild,
+        app(Method::PATCH, 1 << 23 | 1 << 19),
+    ];
+    replies.extend(verified_channel(USE_CHANNEL));
+    let server = FakeDiscord::start(replies, []).await.unwrap();
+    let endpoint = server.rest_url();
+    let found =
+        tokio::task::spawn_blocking(move || client(&endpoint, true).inspect_setup(true).unwrap())
+            .await
+            .unwrap();
+    assert!(matches!(found, Setup::Ready(_)));
+    server.verify().unwrap();
+    assert_eq!(server.bodies()[3], json!({"flags": 1 << 23 | 1 << 19}));
+}
+
+#[tokio::test]
+async fn a_refused_intent_change_names_the_manual_step() {
+    let [_, actor, guild] = preflight();
+    let replies = vec![
+        get("/applications/@me", json!({"id":"20","flags":0})),
+        actor,
+        guild,
+        reply(
+            Method::PATCH,
+            "/applications/@me",
+            StatusCode::BAD_REQUEST,
+            json!({"code":50035}),
+        ),
+    ];
+    let server = FakeDiscord::start(replies, []).await.unwrap();
+    let endpoint = server.rest_url();
+    let error = tokio::task::spawn_blocking(move || {
+        client(&endpoint, true).inspect_setup(true).unwrap_err()
+    })
+    .await
+    .unwrap();
+    server.verify().unwrap();
+    assert!(error.to_string().contains("Bot page"));
 }

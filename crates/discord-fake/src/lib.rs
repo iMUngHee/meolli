@@ -7,6 +7,7 @@ use std::io;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
+use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
@@ -39,6 +40,8 @@ struct Script {
     replies: VecDeque<Reply>,
     connections: VecDeque<Vec<GatewayStep>>,
     failures: Vec<String>,
+    /// The JSON body of each request so far, null for none.
+    bodies: Vec<Value>,
 }
 
 #[derive(Debug)]
@@ -67,6 +70,7 @@ impl FakeDiscord {
             replies: replies.into_iter().collect(),
             connections: connections.into_iter().collect(),
             failures: Vec::new(),
+            bodies: Vec::new(),
         }));
         let app = Router::new().fallback(http).with_state(Arc::clone(&state));
         let server = tokio::spawn(async move { axum::serve(listener, app).await });
@@ -111,6 +115,15 @@ impl FakeDiscord {
             ))
         }
     }
+
+    /// The JSON bodies of the requests so far, null for one without a body.
+    ///
+    /// # Panics
+    /// A previous fixture panic poisoned the script mutex.
+    #[must_use]
+    pub fn bodies(&self) -> Vec<Value> {
+        self.state.lock().expect("script mutex").bodies.clone()
+    }
 }
 
 impl Drop for FakeDiscord {
@@ -120,8 +133,16 @@ impl Drop for FakeDiscord {
     }
 }
 
-async fn http(State(state): State<Arc<Mutex<Script>>>, method: Method, uri: Uri) -> Response {
+async fn http(
+    State(state): State<Arc<Mutex<Script>>>,
+    method: Method,
+    uri: Uri,
+    body: Bytes,
+) -> Response {
     let mut script = state.lock().expect("script mutex");
+    script
+        .bodies
+        .push(serde_json::from_slice(&body).unwrap_or(Value::Null));
     let Some(reply) = script.replies.pop_front() else {
         script
             .failures

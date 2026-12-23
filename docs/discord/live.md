@@ -7,29 +7,42 @@ text channel. The bot needs access to the test channel and the permissions liste
 
 ## First setup
 
-Create an application in the [Discord Developer Portal](https://discord.com/developers/applications).
-Enable Message Content Intent on its Bot page and save the bot token in a
-private file. Use the server ID and the pager alias that should receive new
-conversations. The server owner is automatically allowed. Add each additional
-member with `--allow-user MEMBER_ID`.
+Create an application in the [Discord Developer Portal](https://discord.com/developers/applications)
+and save its bot token in a private file. Then run setup with the pager alias
+that should receive new conversations:
 
 ```sh
-meolli discord setup --guild SERVER_ID --agent PAGER_ALIAS --token-stdin < /path/to/private-bot-token
+meolli discord setup --agent PAGER_ALIAS --token-stdin < /path/to/private-bot-token
 ```
 
-If the command prints a Discord installation link, open it and approve the
-bot for that server. Run the same command again without `--token-stdin`.
-Setup requests channel and permission management, message deletion, thread
-management, sending, history and reactions. It checks the effective
-permissions when selecting the channel. The bot's authorization omits
-Administrator because that permission bypasses private channel overwrites.
+If the command prints a link, open it, pick the server and approve the bot.
+Setup notices the approval within a few seconds and goes on by itself. It
+waits up to 10 minutes; afterwards run the same command again. Approving is
+the only step in Discord, and a bot that is already in a server skips it.
+
+Setup uses the only server the bot is in. With several it lists them, and
+`--guild SERVER_ID` chooses one. It turns on the Message Content Intent when it
+is missing. The server owner is automatically allowed. Add each additional
+member with `--allow-user MEMBER_ID`. Setup requests channel and permission
+management, message deletion, thread management, sending, history and
+reactions. It checks the effective permissions when selecting the channel. The
+bot's authorization omits Administrator because that permission bypasses
+private channel overwrites.
 
 Setup reuses an existing verified configuration or creates a private
 `meolli` channel with its access rules in one request. It saves the
 configuration, pairs the `discord` peer with the local pager store, and
-installs the skill for Claude Code and Codex. Start the service with
-`meolli discord serve`. On a configured machine, `meolli discord setup`
-checks and restores the setup using its saved channel and default alias.
+installs the skill for Claude Code and Codex.
+
+On Linux with systemd, setup then installs the user service `meolli.service`,
+which runs `meolli discord serve`, starts at login and restarts after a
+failure. `journalctl --user -u meolli` shows its messages, and `systemctl --user
+disable --now meolli` turns it off. The unit names the program that ran setup,
+so run setup again after moving it. `--no-service` leaves the service out.
+Elsewhere start the connection with `meolli discord serve`.
+
+On a configured machine, `meolli discord setup` checks and restores the setup
+using its saved channel and default alias.
 
 An unresolved channel creation is checked again on each run. If it still
 cannot be found, inspect the selected server before passing
@@ -74,6 +87,10 @@ may have accepted the message. Inspect the test channel before issuing another c
 
 
 ## Durable connection smoke
+
+If `meolli discord setup` installed the service, run
+`systemctl --user stop meolli` first and `systemctl --user start meolli`
+afterwards. Otherwise both processes act on the same Discord events.
 
 Use the same configuration and an empty, private state directory for each
 independent test. Start the service and look for `Discord Gateway ready`.

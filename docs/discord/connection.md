@@ -106,6 +106,8 @@ The stage 3 [manual tier](live.md) exercises the private test channel's post, ed
 | `GET /channels/{id}/messages` | Fill gaps and find a message after an interrupted send. |
 | `POST /channels/{id}/messages/{id}/threads` | Start a public thread from a person's message (resources/channel.mdx:649-667). |
 | `POST /channels/{id}/threads` | Start a thread without a message; `type` must be 11 explicitly because the default is a private thread (resources/channel.mdx:669-689). |
+| `GET /users/@me/guilds` | Setup only: find the server when the bot is in one (resources/user.mdx:275). |
+| `PATCH /applications/@me` | Setup only: turn on the limited Message Content Intent. Only the limited intent flags can be changed this way (resources/application.mdx:281). |
 | `POST /users/@me/channels` | Open the DM channel with an allowed person, to post there or to read what was written during a gap. |
 | `POST /interactions/{id}/{token}/callback` | Interaction responses. |
 | `POST /webhooks/{application_id}/{token}` | Ephemeral follow-up messages carrying the rest of a stale-form notice when the submitted values pass 4000 characters ([renderer.md](renderer.md#stale-interactions); interactions/receiving-and-responding.mdx:419-477). |

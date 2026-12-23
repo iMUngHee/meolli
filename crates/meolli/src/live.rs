@@ -2,7 +2,7 @@
 
 use std::error::Error;
 use std::fs;
-use std::io::Read;
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use meolli_a2ui::MessageProcessor;
@@ -161,6 +161,21 @@ pub(crate) fn configuration_paths() -> Result<(PathBuf, PathBuf), Box<dyn Error>
     let config = std::env::var_os("MEOLLI_CONFIG")
         .map_or_else(|| config_dir.join("config.json"), PathBuf::from);
     Ok((config, config_dir.join("token")))
+}
+
+pub(crate) fn write_private(file: &Path, contents: &[u8]) -> io::Result<()> {
+    let dir = file
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    fs::create_dir_all(dir)?;
+    let mut draft = tempfile::NamedTempFile::new_in(dir)?;
+    draft.write_all(contents)?;
+    draft.as_file().sync_all()?;
+    draft.persist(file)?;
+    #[cfg(unix)]
+    fs::File::open(dir)?.sync_all()?;
+    Ok(())
 }
 
 pub(crate) fn read_token(path: &Path) -> Result<String, Box<dyn Error>> {

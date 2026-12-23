@@ -3,6 +3,7 @@
 mod install;
 mod live;
 mod runtime;
+mod service;
 mod setup;
 
 use std::error::Error;
@@ -54,7 +55,7 @@ enum Skill {
 
 #[derive(Debug, Subcommand)]
 enum Discord {
-    /// Set up the bot, private channel, pager connection and agent skill.
+    /// Set up the bot, private channel, pager connection, agent skill and background service.
     Setup(setup::Arguments),
     /// Run Discord events, interactions and durable recovery.
     Serve {

@@ -3,6 +3,8 @@
 #[cfg(test)]
 mod tests;
 
+use std::num::NonZeroU64;
+
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -18,6 +20,9 @@ const MANAGE_ROLES: u64 = 1 << 28;
 const MANAGE_THREADS: u64 = 1 << 34;
 const CREATE_PUBLIC_THREADS: u64 = 1 << 35;
 const SEND_MESSAGES_IN_THREADS: u64 = 1 << 38;
+/// Application flags. The limited one is for bots in fewer than 100 servers.
+const MESSAGE_CONTENT: u64 = 1 << 18;
+const MESSAGE_CONTENT_LIMITED: u64 = 1 << 19;
 const USE_CHANNEL: u64 = VIEW_CHANNEL
     | SEND_MESSAGES
     | MANAGE_MESSAGES
@@ -26,12 +31,15 @@ const USE_CHANNEL: u64 = VIEW_CHANNEL
     | MANAGE_THREADS
     | CREATE_PUBLIC_THREADS
     | SEND_MESSAGES_IN_THREADS;
+/// Stands for the server until setup has found it. Discord assigns no such ID.
+const UNKNOWN: Snowflake = Snowflake(NonZeroU64::MIN);
 const PROVISION: u64 = USE_CHANNEL | MANAGE_CHANNELS | MANAGE_ROLES;
 const MEMBER: u64 =
     VIEW_CHANNEL | SEND_MESSAGES | SEND_MESSAGES_IN_THREADS | READ_MESSAGE_HISTORY | ADD_REACTIONS;
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct SetupTarget {
+    /// Found by setup when the bot is in one server only.
     pub guild: Option<Snowflake>,
     pub default_agent: Option<String>,
     pub allowed_users: Vec<Snowflake>,
@@ -59,6 +67,12 @@ struct Application {
 }
 
 #[derive(Deserialize)]
+struct Membership {
+    id: Snowflake,
+    name: String,
+}
+
+#[derive(Deserialize)]
 struct EffectivePermissions {
     permissions: Permissions,
 }
@@ -75,6 +89,15 @@ impl Target {
         self.channel
     }
 
+    /// The channel's address in the Discord app.
+    #[must_use]
+    pub fn link(&self) -> String {
+        format!(
+            "https://discord.com/channels/{}/{}",
+            self.guild, self.channel
+        )
+    }
+
     #[must_use]
     pub fn default_agent(&self) -> Option<&str> {
         self.default_agent.as_deref()
@@ -82,7 +105,9 @@ impl Target {
 }
 
 impl Setup {
-    /// Inspects the requested bot and existing channel without changing Discord.
+    /// Inspects the requested bot and existing channel.
+    ///
+    /// The only change it makes in Discord is to turn on a missing Message Content Intent.
     ///
     /// # Errors
     /// Invalid configuration, unsafe Discord permissions, or an API failure.
@@ -98,9 +123,7 @@ impl Setup {
 
 fn setup_target(saved: Option<Target>, requested: SetupTarget) -> Result<(Target, bool), Error> {
     let Some(mut target) = saved else {
-        let guild = requested
-            .guild
-            .ok_or(Error::Setup("pass --guild for the first setup"))?;
+        let guild = requested.guild.unwrap_or(UNKNOWN);
         return Ok((
             Target {
                 guild,
@@ -138,12 +161,19 @@ impl DiscordClient {
     fn inspect_setup(mut self, existing: bool) -> Result<Setup, Error> {
         let app: Application = self.get("/applications/@me")?;
         let bot = self.bot_id()?;
-        let id = self.target.guild;
         if self.target.default_agent.is_none() {
             return Err(Error::Setup(
                 "pass --agent with the pager alias to receive Discord mail",
             ));
         }
+        if self.target.guild == UNKNOWN {
+            let Some(guild) = self.only_guild()? else {
+                return Ok(invite(app.id, None, None));
+            };
+            self.target.guild = guild;
+            self.target.channel = guild;
+        }
+        let id = self.target.guild;
         let guild: Guild = match self.get(&format!("/guilds/{id}")) {
             Ok(guild) => guild,
             Err(
@@ -155,17 +185,13 @@ impl DiscordClient {
                     status: 404,
                     code: Some(10_004),
                 },
-            ) => return Ok(invite(app.id, id, None)),
+            ) => return Ok(invite(app.id, Some(id), None)),
             Err(error) => return Err(error),
         };
         if guild.id != id {
             return Err(Error::InvalidResponse);
         }
-        if app.flags & ((1 << 18) | (1 << 19)) == 0 {
-            return Err(Error::Setup(
-                "enable Message Content Intent on the application's Bot page",
-            ));
-        }
+        self.enable_message_content(&app)?;
         if !existing {
             self.target.allowed_users.sort_unstable();
             self.target.allowed_users.dedup();
@@ -180,7 +206,7 @@ impl DiscordClient {
                 if matches!(error, Error::SetupPermissions(_))
                     && self.setup_guild_permissions(bot)? & USE_CHANNEL != USE_CHANNEL
                 {
-                    return Ok(invite(app.id, id, Some(error.to_string())));
+                    return Ok(invite(app.id, Some(id), Some(error.to_string())));
                 }
                 return Err(error);
             }
@@ -199,11 +225,47 @@ impl DiscordClient {
         if profile.discord.setup_guild_permissions(bot)? & PROVISION != PROVISION {
             return Ok(invite(
                 app.id,
-                id,
+                Some(id),
                 Some("The bot needs additional setup permissions in this server.".into()),
             ));
         }
         Ok(Setup::Create(Box::new(profile)))
+    }
+
+    /// The bot's server, or None when it has none yet.
+    fn only_guild(&self) -> Result<Option<Snowflake>, Error> {
+        let guilds: Vec<Membership> = self.get("/users/@me/guilds")?;
+        match guilds.as_slice() {
+            [] => Ok(None),
+            [guild] => Ok(Some(guild.id)),
+            guilds => {
+                let names: Vec<_> = guilds
+                    .iter()
+                    .map(|guild| format!("{} {:?}", guild.id, guild.name))
+                    .collect();
+                Err(Error::SeveralGuilds(names.join(", ")))
+            }
+        }
+    }
+
+    fn enable_message_content(&self, app: &Application) -> Result<(), Error> {
+        const ALLOWED: u64 = MESSAGE_CONTENT | MESSAGE_CONTENT_LIMITED;
+        if app.flags & ALLOWED != 0 {
+            return Ok(());
+        }
+        let changed: Result<Application, Error> = self.request(
+            &Method::PATCH,
+            "/applications/@me",
+            &[],
+            Some(&json!({"flags": app.flags | MESSAGE_CONTENT_LIMITED})),
+        );
+        match changed {
+            Ok(app) if app.flags & ALLOWED != 0 => Ok(()),
+            Err(error) if !error.is_refusal() => Err(error),
+            _ => Err(Error::Setup(
+                "enable Message Content Intent on the application's Bot page",
+            )),
+        }
     }
 
     fn setup_guild_permissions(&self, bot: Snowflake) -> Result<u64, Error> {
@@ -338,10 +400,14 @@ fn overwrite(id: Snowflake, kind: u8, allow: u64, deny: u64) -> Value {
     json!({"id":id,"type":kind,"allow":allow.to_string(),"deny":deny.to_string()})
 }
 
-fn invite(app: Snowflake, guild: Snowflake, reason: Option<String>) -> Setup {
+/// Without a server, the person picks one while approving.
+fn invite(app: Snowflake, guild: Option<Snowflake>, reason: Option<String>) -> Setup {
+    let choice = guild.map_or_else(String::new, |guild| {
+        format!("&guild_id={guild}&disable_guild_select=true")
+    });
     Setup::Invite {
         url: format!(
-            "https://discord.com/oauth2/authorize?client_id={app}&guild_id={guild}&disable_guild_select=true&scope=bot&permissions={PROVISION}"
+            "https://discord.com/oauth2/authorize?client_id={app}{choice}&scope=bot&permissions={PROVISION}"
         ),
         reason,
     }

@@ -1,22 +1,28 @@
-//! Saves verified Discord setup and connects the local pager peer and skill.
+//! Saves verified Discord setup and connects the local pager peer, skill and service.
 
 use std::error::Error;
 use std::fs;
-use std::io::{self, ErrorKind, Read, Write};
+use std::io::{self, ErrorKind, Read};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use clap::Args;
-use meolli_discord::{Setup, SetupTarget, Snowflake, Target};
+use meolli_discord::{Error as DiscordError, Setup, SetupTarget, Snowflake, Target};
 use meolli_store::Store;
 use serde_json::Value;
 
-use crate::live::{configuration_paths, read_token};
+use crate::live::{configuration_paths, read_token, write_private};
 use crate::runtime::relay::{Bridge, installed, valid_alias};
 use crate::runtime::{lock_state, state_path};
+use crate::service::{self, Service};
+
+/// How often and how long setup looks for the approval of an invite.
+const LOOK: Duration = Duration::from_secs(5);
+const PATIENCE: Duration = Duration::from_secs(600);
 
 #[derive(Debug, Args)]
 pub(crate) struct Arguments {
-    /// Discord server ID for the first installation.
+    /// Discord server ID for the first installation. Needed only when the bot is in several.
     #[arg(long)]
     guild: Option<Snowflake>,
     /// Pager alias that receives new conversations.
@@ -31,11 +37,77 @@ pub(crate) struct Arguments {
     /// Retry an unresolved create after checking the server for the original channel.
     #[arg(long)]
     retry_channel_create: bool,
+    /// Do not install or start the background service.
+    #[arg(long)]
+    no_service: bool,
 }
 
 pub(crate) fn run(args: Arguments) -> Result<(), Box<dyn Error>> {
-    let state = state_path()?;
-    let _lock = lock_state(&state)?;
+    let service = if args.no_service {
+        None
+    } else {
+        Service::find()?
+    };
+    // This may wait for a person, so a running service goes on meanwhile.
+    let target = configure(args)?;
+    let Some(service) = service else {
+        connect(&target)?;
+        println!("Run meolli discord serve to start the connection.");
+        return Ok(());
+    };
+    let ran = service.stop()?;
+    if let Err(error) = connect(&target).and_then(|()| service.install()) {
+        if ran && let Err(restart) = service::start() {
+            eprintln!("{restart}");
+        }
+        return Err(error);
+    }
+    println!("The meolli service is running and starts at every login.");
+    Ok(())
+}
+
+/// Repeats an inspection until the person has approved the invite it asks for.
+///
+/// Returns the last answer when that takes longer than `patience`.
+fn approved(
+    mut inspect: impl FnMut() -> Result<Setup, DiscordError>,
+    look: Duration,
+    patience: Duration,
+) -> Result<Setup, DiscordError> {
+    let started = Instant::now();
+    let mut shown = None;
+    loop {
+        match inspect() {
+            Ok(Setup::Invite { url, reason }) => {
+                if started.elapsed() >= patience {
+                    return Ok(Setup::Invite { url, reason });
+                }
+                let invite = (url, reason);
+                if shown.as_ref() != Some(&invite) {
+                    let (url, reason) = &invite;
+                    if let Some(reason) = reason {
+                        println!("{reason}");
+                    }
+                    println!(
+                        "Open this link and approve the bot. Setup then goes on by itself.\n{url}"
+                    );
+                    shown = Some(invite);
+                }
+            }
+            Err(error)
+                if shown.is_some() && !error.is_refusal() && started.elapsed() < patience =>
+            {
+                tracing::debug!(reason = %error, "Discord setup will look again");
+            }
+            result => return result,
+        }
+        std::thread::sleep(look);
+    }
+}
+
+/// Settles the channel with Discord and saves the configuration.
+fn configure(args: Arguments) -> Result<Target, Box<dyn Error>> {
+    let _lock = lock_state(&state_path()?.with_file_name("setup"))?;
     let (config, token_path) = configuration_paths()?;
     let pending = config.with_extension("setup-pending");
     let pending_intent: Option<Value> = read_json(&pending)?;
@@ -74,15 +146,10 @@ pub(crate) fn run(args: Arguments) -> Result<(), Box<dyn Error>> {
         default_agent: args.agent,
         allowed_users: args.allowed_users,
     };
-    let target = match Setup::inspect(&token, saved, requested)? {
-        Setup::Invite { url, reason } => {
-            if let Some(reason) = reason {
-                println!("{reason}");
-            }
-            println!(
-                "Approve the Discord bot installation, then rerun this command without --token-stdin.\n{url}"
-            );
-            return Ok(());
+    let inspect = || Setup::inspect(&token, saved.clone(), requested.clone());
+    let target = match approved(inspect, LOOK, PATIENCE)? {
+        Setup::Invite { .. } => {
+            return Err("nobody approved the bot; run the same command again to go on".into());
         }
         Setup::Ready(target) => target,
         Setup::Create(channel) => {
@@ -105,16 +172,22 @@ pub(crate) fn run(args: Arguments) -> Result<(), Box<dyn Error>> {
     if pending.try_exists()? {
         fs::remove_file(pending)?;
     }
+    Ok(target)
+}
+
+/// Pairs the local pager with the channel and installs the agent skill.
+fn connect(target: &Target) -> Result<(), Box<dyn Error>> {
+    let state = state_path()?;
+    let _lock = lock_state(&state)?;
     let store = Store::open(&state)?;
     let alias = target.default_agent().ok_or("missing pager alias")?;
     Bridge::open(&store, installed(), alias)?;
     let skill = crate::install::install()?;
-    println!("Discord channel {} is ready.", target.channel_id());
+    println!("Discord channel {} is ready.", target.link());
     println!(
         "Pager peer discord is paired. Skill installed at {}.",
         skill.display()
     );
-    println!("Run meolli discord serve to start the connection.");
     Ok(())
 }
 
@@ -128,17 +201,62 @@ fn read_json<T: serde::de::DeserializeOwned>(file: &Path) -> Result<Option<T>, B
     }
 }
 
-fn write_private(file: &Path, contents: &[u8]) -> io::Result<()> {
-    let dir = file
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    fs::create_dir_all(dir)?;
-    let mut draft = tempfile::NamedTempFile::new_in(dir)?;
-    draft.write_all(contents)?;
-    draft.as_file().sync_all()?;
-    draft.persist(file)?;
-    #[cfg(unix)]
-    fs::File::open(dir)?.sync_all()?;
-    Ok(())
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn invite() -> Setup {
+        Setup::Invite {
+            url: "https://discord.com/oauth2/authorize".into(),
+            reason: None,
+        }
+    }
+
+    #[test]
+    fn setup_goes_on_once_the_invite_is_approved() {
+        let target: Target = serde_json::from_value(serde_json::json!({
+            "guild":"10","channel":"14","allowed_users":["12"]}))
+        .unwrap();
+        let mut answers = vec![
+            Ok(Setup::Ready(target)),
+            Err(DiscordError::Transport),
+            Ok(invite()),
+            Ok(invite()),
+        ];
+        let found = approved(
+            || answers.pop().unwrap(),
+            Duration::ZERO,
+            Duration::from_secs(60),
+        );
+        assert!(matches!(found, Ok(Setup::Ready(_))));
+        assert!(answers.is_empty());
+    }
+
+    #[test]
+    fn setup_stops_when_nobody_approves() {
+        let found = approved(|| Ok(invite()), Duration::ZERO, Duration::from_millis(5));
+        assert!(matches!(found, Ok(Setup::Invite { .. })));
+        let mut asked = false;
+        let lost = approved(
+            || {
+                if std::mem::replace(&mut asked, true) {
+                    Err(DiscordError::Transport)
+                } else {
+                    Ok(invite())
+                }
+            },
+            Duration::ZERO,
+            Duration::from_millis(5),
+        );
+        assert!(matches!(lost, Err(DiscordError::Transport)));
+        let failed = approved(
+            || Err(DiscordError::Transport),
+            Duration::ZERO,
+            Duration::from_secs(60),
+        );
+        assert!(
+            matches!(failed, Err(DiscordError::Transport)),
+            "nothing was asked for yet"
+        );
+    }
 }
