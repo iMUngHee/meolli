@@ -81,7 +81,7 @@ If an edit fails because the message no longer exists (a person deleted it) or t
 
 If Discord refuses an edit for another reason (400 or 403), that version is not sent again: the agent receives one `VALIDATION_FAILED` error, the message keeps its last accepted content, and the next change is tried normally. A click that would have been answered with the refused version gets an ephemeral notice instead. If Discord refuses the first post, or it stays unknown whether the post succeeded ([connection.md](connection.md#idempotent-sends)), the surface ends and the agent receives the same kind of error. A failure of one surface never delays another place or another session's surface.
 
-A stored surface is checked again when the service starts, because a newer version may refuse what an older one accepted. Such a surface ends as with `deleteSurface`: its content stays without working controls, its session receives one `VALIDATION_FAILED` error with the reason, and other surfaces go on.
+A stored surface is checked again when the service starts, because a newer version may refuse what an older one accepted. Such a surface ends as with `deleteSurface`: its content stays without working controls, its session receives one `VALIDATION_FAILED` error with the reason, and other surfaces go on. One that is accepted but drawn differently becomes a new version, because the same `custom_id` could name another control in the new drawing; a click on the old message then counts as [stale](#stale-interactions).
 
 ## Conversion rules
 

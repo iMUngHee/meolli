@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use meolli_discord_fake::world::{Fault, HOME, SPOKEN};
 use meolli_store::{Store, SurfaceChange};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{AGENT, Harness, create, now_ms, update};
 
@@ -142,23 +142,17 @@ fn a_long_absence_is_filled_in_order_in_an_archived_thread() {
     assert_eq!(arrived, expected);
 }
 
-/// Makes the stored screen one that this version no longer accepts.
-fn outdate(harness: &Harness) {
+/// Changes the stored screen `old` into what an earlier version could have left.
+fn outdate(harness: &Harness, change: impl FnOnce(&mut Value)) {
     let mut store = Store::open(&harness.path("discord.sqlite")).unwrap();
     let surfaces = store.surfaces().unwrap();
     let (scope, mut body) = surfaces
         .into_iter()
         .find(|(scope, _)| scope.name == "old")
         .unwrap();
-    let parts = body.pointer_mut("/snapshot/createSurface/components");
-    let parts = parts.unwrap().as_array_mut().unwrap();
-    parts.push(json!({"id":"extra","component":"NoLongerThere"}));
-    store
-        .save_surface(&SurfaceChange {
-            scope,
-            body: Some(body),
-        })
-        .unwrap();
+    change(&mut body);
+    let body = Some(body);
+    store.save_surface(&SurfaceChange { scope, body }).unwrap();
 }
 
 #[test]
@@ -168,7 +162,11 @@ fn a_stored_screen_that_is_refused_now_ends_alone() {
     let board = harness.surface("board");
     let control = harness.control(old);
     harness.stop();
-    outdate(&harness);
+    outdate(&harness, |body| {
+        let parts = &mut body["snapshot"]["createSurface"]["components"];
+        let parts = parts.as_array_mut().unwrap();
+        parts.push(json!({"id":"extra","component":"NoLongerThere"}));
+    });
     harness.start();
     harness.settle();
     harness.until("the session learns that its screen ended", || {
@@ -194,4 +192,33 @@ fn a_stored_screen_that_is_refused_now_ends_alone() {
     harness.start();
     harness.settle();
     assert_eq!(reports(&harness), 1);
+}
+
+#[test]
+fn a_stored_screen_that_looks_different_now_gets_new_controls() {
+    let mut harness = Harness::started();
+    let old = harness.surface("old");
+    let control = harness.control(old);
+    harness.stop();
+    outdate(&harness, |body| {
+        body["rendered"]["components"][0]["content"] = json!("how it looked");
+    });
+    harness.start();
+    harness.settle();
+    harness.until("the screen is drawn again", || {
+        harness.control(old) != control
+    });
+    let before = harness.inbox().len();
+    harness.world.click(HOME, old, &control);
+    harness.settle();
+    assert_eq!(harness.inbox().len(), before + 1, "only the settling text");
+    harness.world.click(HOME, old, &harness.control(old));
+    harness.until("its new control works", || {
+        harness.received("meolli action")
+    });
+    let shown = harness.control(old);
+    harness.stop();
+    harness.start();
+    harness.settle();
+    assert_eq!(harness.control(old), shown, "nothing changed this time");
 }

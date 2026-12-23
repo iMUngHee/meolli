@@ -84,21 +84,25 @@ enum Step {
 }
 
 impl Surfaces {
-    /// Reads the stored surfaces. One that an earlier version accepted and this one refuses
-    /// ends here, so that no press or update of it can fail later.
+    /// Reads the stored surfaces, which an earlier version may have checked and drawn. One that
+    /// this version refuses ends here, so that no press or update of it can fail later.
     pub(super) fn load(store: &mut Store, files: Files) -> Result<Self> {
         let mut live = BTreeMap::new();
         for (scope, body) in store.surfaces()? {
             let mut saved: Saved = serde_json::from_value(body)?;
-            let states = saved.snapshot.iter().chain(&saved.undo);
-            if let Some(error) = states
-                .map(|state| restore(Some(state)))
-                .find_map(Result::err)
-            {
-                saved.end();
-                let problem =
-                    format!("this version of meolli refuses the surface, so it has ended: {error}");
-                report(store, &scope, (saved.marker, saved.revision), &problem)?;
+            let current = saved.is_current(&scope);
+            match &current {
+                Ok(true) => {}
+                Ok(false) => saved.redraw(&scope)?,
+                Err(error) => {
+                    saved.end();
+                    let problem = format!(
+                        "this version of meolli refuses the surface, so it has ended: {error}"
+                    );
+                    report(store, &scope, (saved.marker, saved.revision), &problem)?;
+                }
+            }
+            if !matches!(current, Ok(true)) {
                 store.save_surface(&saved.change(&scope)?)?;
             }
             live.insert(scope, Live::new(saved));
@@ -655,11 +659,31 @@ impl Saved {
             && let Some(before) = self.undo.take()
         {
             self.snapshot = Some(before);
-            self.revision += 1;
-            let state = restore(self.snapshot.as_ref())?;
-            self.rendered = render(&state, &scope.name, self)?.map(|rendered| rendered.body);
+            self.redraw(scope)?;
         }
         Ok(())
+    }
+
+    /// Whether this version accepts the stored state and draws it as the message shows it. In a
+    /// different drawing the same `custom_id` could name another control.
+    fn is_current(&self, scope: &SurfaceKey) -> Result<bool> {
+        if self.snapshot.is_none() {
+            return Ok(true);
+        }
+        restore(self.undo.as_ref())?;
+        Ok(self.draw(scope)? == self.rendered)
+    }
+
+    /// Draws the state as a new version, so that the controls of the one before are old.
+    fn redraw(&mut self, scope: &SurfaceKey) -> Result<()> {
+        self.revision += 1;
+        self.rendered = self.draw(scope)?;
+        Ok(())
+    }
+
+    fn draw(&self, scope: &SurfaceKey) -> Result<Option<Value>> {
+        let state = restore(self.snapshot.as_ref())?;
+        Ok(render(&state, &scope.name, self)?.map(|rendered| rendered.body))
     }
 
     fn context(&self) -> Result<RenderContext> {
