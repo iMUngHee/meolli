@@ -271,6 +271,22 @@ fn the_opening_counts_from_the_start_and_not_from_a_later_session() {
 }
 
 #[test]
+fn a_resumed_session_brings_nothing_from_before_the_opening() {
+    let mut harness = Harness::started();
+    harness.stop();
+    harness.world.say(ELSEWHERE, "before the opening");
+    harness.world.say(direct(PERSON), "a direct word");
+    // IDs of one millisecond do not show which came first.
+    std::thread::sleep(Duration::from_millis(5));
+    harness.whole = true;
+    harness.start();
+    received(&harness, "a direct word");
+    harness.world.say(ELSEWHERE, "after the opening");
+    received(&harness, "after the opening");
+    assert!(!harness.received("before the opening"));
+}
+
+#[test]
 fn what_was_written_while_the_server_was_closed_stays_unread() {
     let mut harness = harness();
     harness.world.say(ELSEWHERE, "while open");

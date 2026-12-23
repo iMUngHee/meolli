@@ -14,6 +14,7 @@ use meolli_store::{Record, Store};
 
 use super::access::Access;
 use super::backoff::Backoff;
+use super::history::Floors;
 use super::relay::Bridge;
 use super::relay_delivery::{send_text, show_replies};
 use super::surface::Surfaces;
@@ -59,6 +60,14 @@ impl Nudge {
     }
 }
 
+/// What a check says about the messages that came from a place.
+#[derive(Clone, Copy)]
+enum Verdict {
+    /// Those after this one count.
+    ServedAfter(Snowflake),
+    Refused,
+}
+
 /// Places whose last request failed for the moment.
 #[derive(Default)]
 pub(super) struct Places(BTreeMap<String, Backoff>);
@@ -86,6 +95,7 @@ pub(super) struct Outbound {
     store: Store,
     surfaces: Arc<Surfaces>,
     access: Arc<Access>,
+    floors: Floors,
     relay: Bridge,
     checks: Backoff,
     places: Places,
@@ -97,6 +107,7 @@ impl Outbound {
         store: Store,
         surfaces: Arc<Surfaces>,
         access: Arc<Access>,
+        floors: Floors,
         relay: Bridge,
     ) -> Self {
         Self {
@@ -104,6 +115,7 @@ impl Outbound {
             store,
             surfaces,
             access,
+            floors,
             relay,
             checks: Backoff::default(),
             places: Places::default(),
@@ -166,7 +178,7 @@ impl Outbound {
     fn check_arrivals(&mut self) -> Result<bool> {
         let arrivals = self.store.arrivals(&self.places.waiting(), BATCH)?;
         let full = arrivals.len() == BATCH as usize;
-        let mut verdicts = BTreeMap::<String, Option<bool>>::new();
+        let mut verdicts = BTreeMap::<String, Option<Verdict>>::new();
         for record in arrivals {
             let verdict = if let Some(verdict) = verdicts.get(&record.place) {
                 *verdict
@@ -176,8 +188,18 @@ impl Outbound {
                 verdict
             };
             match verdict {
-                Some(true) => self.store.accept_arrival(&record)?,
-                Some(false) => self.store.refuse_arrival(&record.origin)?,
+                Some(Verdict::ServedAfter(floor))
+                    if record.origin.parse::<Snowflake>()? > floor =>
+                {
+                    self.store.accept_arrival(&record)?;
+                }
+                // A resumed session also repeats what was written before the server was opened.
+                Some(Verdict::ServedAfter(_)) => {
+                    let place = &record.place;
+                    tracing::warn!(%place, "Discord message is from before the place was served");
+                    self.store.refuse_arrival(&record.origin)?;
+                }
+                Some(Verdict::Refused) => self.store.refuse_arrival(&record.origin)?,
                 None => {}
             }
         }
@@ -185,16 +207,16 @@ impl Outbound {
     }
 
     /// None when Discord could not answer for now.
-    fn check_place(&mut self, record: &Record) -> Result<Option<bool>> {
+    fn check_place(&mut self, record: &Record) -> Result<Option<Verdict>> {
         let place: Snowflake = record.place.parse()?;
-        Ok(match self.discord.verify_place(place) {
-            Ok(_) => {
+        Ok(match self.floors.of(&self.discord, place) {
+            Ok(floor) => {
                 self.places.reset(&record.place);
-                Some(true)
+                Some(Verdict::ServedAfter(floor))
             }
             Err(error) if error.is_refusal() => {
                 tracing::warn!(reason = %error, %place, "Discord message ignored");
-                Some(false)
+                Some(Verdict::Refused)
             }
             Err(error) => {
                 tracing::warn!(reason = %error, %place, "Discord message waits for its place");

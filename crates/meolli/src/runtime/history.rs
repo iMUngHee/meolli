@@ -81,6 +81,17 @@ impl Floors {
         };
         Ok(Self { home, server })
     }
+
+    /// The message after which a place is served, once Discord shows that it is.
+    pub(super) fn of(
+        self,
+        discord: &DiscordClient,
+        place: Snowflake,
+    ) -> std::result::Result<Snowflake, DiscordError> {
+        let kind = discord.verify_place(place)?;
+        let at_home = kind == ChannelKind::DirectMessage || discord.is_at_home(place)?;
+        Ok(if at_home { self.home } else { self.server })
+    }
 }
 
 impl Runtime {
@@ -304,13 +315,9 @@ impl Reader {
         place: Snowflake,
         cursor: Option<Snowflake>,
     ) -> std::result::Result<(), DiscordError> {
-        let kind = self.discord.verify_place(place)?;
-        let mut cursor = if kind == ChannelKind::DirectMessage || self.discord.is_at_home(place)? {
-            cursor.unwrap_or(self.floors.home)
-        } else {
-            // An older cursor is from before the server was closed and opened again.
-            cursor.map_or(self.floors.server, |cursor| cursor.max(self.floors.server))
-        };
+        let floor = self.floors.of(&self.discord, place)?;
+        // An older cursor is from before the server was closed and opened again.
+        let mut cursor = cursor.map_or(floor, |cursor| cursor.max(floor));
         loop {
             let mut page = self.discord.history(place, Some(cursor))?;
             let at_end = page.len() < 100;

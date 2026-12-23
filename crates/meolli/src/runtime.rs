@@ -113,6 +113,7 @@ fn run(
     store.recover_callbacks(now_ms()?)?;
     let surfaces = Arc::new(Surfaces::load(&store)?);
     let access = Arc::new(Access::default());
+    let floors = history::Floors::settle(&discord, &store)?;
     let (nudge, nudges) = Nudge::channel();
     let relay = relay::Bridge::open(&store, endpoints.pager)?.nudging(nudge.clone());
     if let Some(seed) = seed {
@@ -123,11 +124,12 @@ fn run(
         Store::open(&endpoints.state)?,
         Arc::clone(&surfaces),
         Arc::clone(&access),
+        floors,
         relay,
     );
     let service = Runtime {
         checkpoint: store.checkpoint()?,
-        floors: history::Floors::settle(&discord, &store)?,
+        floors,
         discord,
         store,
         recovery: history::Recovery::default(),
