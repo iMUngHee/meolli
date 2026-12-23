@@ -402,6 +402,7 @@ impl Surfaces {
         {
             let mut saved = live.saved.clone();
             saved.snapshot = None;
+            saved.undo = None;
             saved.revision += 1;
             saved.rendered = saved.rendered.as_ref().map(retire);
             store.save_surface(&saved.change(scope)?)?;
@@ -622,9 +623,11 @@ impl Saved {
         })
     }
 
-    /// The files it may show, now or after a press. An ended surface shows nothing else.
+    /// The files it may show, now, after a press or after one is taken back. An ended surface
+    /// shows nothing else.
     fn addresses(&self) -> BTreeSet<String> {
-        self.snapshot.as_ref().map_or_default(addresses)
+        let states = self.snapshot.iter().chain(&self.undo);
+        states.flat_map(addresses).collect()
     }
 
     /// Undoes a press whose result Discord refused. The screen before it becomes a new version,

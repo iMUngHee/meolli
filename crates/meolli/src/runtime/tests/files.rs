@@ -297,6 +297,53 @@ fn each_refused_version_is_reported() {
 }
 
 #[test]
+fn the_file_of_a_screen_that_may_come_back_is_kept() {
+    let mut harness = Harness::started();
+    let files = ["a.txt", "b.txt"].map(|name| attach(&harness, name, name));
+    let set =
+        json!({"functionCall":{"@call":"setValue","args":{"path":"/current","value":files[1]}}});
+    let create = json!({"version":"1.0","createSurface":{
+        "surfaceId":"viewer","catalogId":"urn:meolli:catalog:discord:v1",
+        "dataModel":{"current":files[0]},"components":[
+            {"id":"root","component":"Message","children":["title","row","file"]},
+            {"id":"title","component":"TextDisplay","content":"the viewer is open"},
+            {"id":"row","component":"ActionRow","children":["next"]},
+            {"id":"next","component":"Button","label":"Next","action":set},
+            {"id":"file","component":"File","url":{"@path":"/current"}}]}});
+    harness.delivered(harness.mail(AGENT, "home", &tagged(&create)));
+    let message = harness.find(HOME, "the viewer is open").unwrap();
+    let edits = format!("{SPOKEN}/messages/");
+    harness.world.fault(Fault::refuse("PATCH", &edits, 502, 0));
+    assert_eq!(press(&harness, message, 0), 6);
+    harness.stop();
+    let old = std::time::SystemTime::now() - Duration::from_hours(8 * 24);
+    for copy in std::fs::read_dir(harness.path("files")).unwrap() {
+        let copy = std::fs::File::open(copy.unwrap().path()).unwrap();
+        copy.set_modified(old).unwrap();
+    }
+    harness.start();
+    harness.settle();
+    harness.settle();
+    harness.world.heal();
+    harness
+        .world
+        .fault(Fault::refuse("PATCH", &edits, 413, 40_005).times(1));
+    harness.until("the session learns why", || {
+        harness.received("this version was not shown")
+    });
+    harness.settle();
+    assert_eq!(names(&harness, message), ["a.txt"]);
+    assert_eq!(
+        harness
+            .inbox()
+            .iter()
+            .filter(|mail| mail["body"].as_str().unwrap().contains("cannot be read"))
+            .count(),
+        0
+    );
+}
+
+#[test]
 fn only_files_that_no_tab_shows_are_deleted() {
     let mut harness = Harness::started();
     let files = ["a.txt", "b.txt", "c.txt"].map(|name| attach(&harness, name, name));
