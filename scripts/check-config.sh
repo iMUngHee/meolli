@@ -9,6 +9,7 @@ tool_versions() {
 	shellcheck --version | sed -n 2p
 	python3 --version
 	gosanja adapter describe rust | head -n 1
+	node --version
 }
 
 rule_files() {
@@ -56,6 +57,10 @@ rust_tests() {
 	MEOLLI_A2UI=$a2ui MEOLLI_DISCORD_OPENAPI=$openapi cargo nextest run --locked --offline --workspace
 }
 
+web_tests() {
+	(cd web && node build.mjs && node --test)
+}
+
 index_flags() {
 	local flagged
 	flagged=$(git ls-files -v | grep -v '^H ' || true)
@@ -73,8 +78,9 @@ register_checks() {
 	check "conformance selection" fast "regenerate selection.json as the message says, or make the harness register every selected case once" -- python3 scripts/check-conformance.py
 	check "crate dependencies" fast "follow the message: declare the crate in gosanja.toml or remove the dependency; ARCHITECTURE.md lists the allowed directions" -- python3 scripts/check-packages.py
 	check "source baseline" fast "update docs/sources.yaml and the docs/README.md Source baseline table together" -- python3 scripts/sources.py check
-	check "doc links" fast "fix the link or the heading it points to" -- python3 docs/checks/links.py AGENTS.md ARCHITECTURE.md CONVENTIONS.md README.md docs .agents/skills
-	check "shell scripts" fast "fix what shellcheck reports; activate the pinned shellcheck with mise trust && mise install" -- shellcheck scripts/check.sh scripts/check-config.sh .githooks/pre-push
+	check "doc links" fast "fix the link or the heading it points to" -- python3 docs/checks/links.py AGENTS.md ARCHITECTURE.md CONVENTIONS.md README.md docs .agents/skills web/PROTOCOL.md web/design-contract.md
+	check "shell scripts" fast "fix what shellcheck reports; activate the pinned shellcheck with mise trust && mise install" -- shellcheck scripts/check.sh scripts/check-config.sh .githooks/pre-push web/deploy.sh
+	check "web tests" full "fix the failing test or the code it covers; missing packages need npm ci --ignore-scripts in web/" -- web_tests
 	check "embedded schemas" full "copy the schema again from the pinned checkout, or update NOTICE with the pin" -- python3 scripts/check-embedded-schemas.py
 	check "rust doctests" full "fix the failing doc example" -- cargo test --locked --offline --workspace --doc
 	check "dependency policy" full "read the advisory, licence or source cargo-deny names and update the dependency or deny.toml with a reason" -- cargo deny --locked check

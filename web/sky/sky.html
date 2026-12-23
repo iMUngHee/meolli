@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tests</title>
+<style>
+:root{--text:#ddd;--dim:#a0a0a6;--sheet:#212223;--line:#2b2b2b;--pass:#22c55c;--fail:#f04444;--fail-text:#ff8a8a;--fail-back:#2b191a;--bar:64px;color-scheme:dark;scrollbar-color:#4a4a4a transparent}
+:root:has(#bar[hidden]){--bar:0px}
+*{box-sizing:border-box}
+::selection{background:#5865f2;color:#fff}
+html,body{margin:0;height:100%;overflow:hidden;background:radial-gradient(ellipse at 50% 45%,#191919 45%,#0e0e10);color:var(--text);font:15px/22px system-ui,"Noto Sans KR",sans-serif;-webkit-tap-highlight-color:transparent}
+#sky{position:fixed;inset:0;width:100%;height:100%;touch-action:none;display:block}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;min-height:44px}
+:focus-visible{outline:2px solid #fff;outline-offset:2px}
+#sky:focus-visible{outline-offset:-3px}
+#report:focus{outline:none}
+svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;display:block;flex:none}
+#counts{position:fixed;left:16px;top:12px;margin:0;font-size:17px;line-height:24px;font-variant-numeric:tabular-nums;pointer-events:none;text-shadow:0 1px 6px #000a}
+#each{display:flex;gap:4px 16px;flex-wrap:wrap}
+#counts b{font-weight:600}
+#counts small{color:var(--dim);font-size:13px;margin-right:6px}
+#failed,#failed small{color:var(--fail-text)}
+#note{position:fixed;inset:0;display:grid;place-items:center;margin:0;padding:16px;text-align:center;color:var(--dim);pointer-events:none;overflow-wrap:anywhere}
+.label{position:fixed;left:0;top:0;font-size:13px;line-height:18px;color:var(--dim);pointer-events:none;white-space:nowrap;text-shadow:0 1px 4px #000;transition:opacity .2s}
+#bar{position:fixed;left:0;right:0;bottom:0;height:var(--bar);display:flex;gap:8px;align-items:center;padding:0 16px 0 8px;background:linear-gradient(#19191900,#161617 40%)}
+#play{width:44px;display:grid;place-items:center;flex:none}
+#track{position:relative;flex:1;min-width:0;height:48px;cursor:pointer}
+#track canvas{position:absolute;inset:0;width:100%;height:100%}
+#moment{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer;touch-action:none}
+#track:has(:focus-visible){outline:2px solid #fff;outline-offset:2px;border-radius:6px}
+#time{font-variant-numeric:tabular-nums;font-size:13px;color:var(--dim);white-space:nowrap;text-align:right}
+#time b{font-weight:400;color:var(--text)}
+#live{font-size:13px;color:var(--dim);display:flex;align-items:center;justify-content:center;gap:6px;flex:none;min-width:68px;cursor:default;white-space:nowrap}
+#live i{width:8px;height:8px;border-radius:4px;background:#5a5a60}
+#live.on{color:var(--text)}#live.on i{background:var(--pass)}
+#live.away{color:#fff;cursor:pointer;min-height:36px;padding:0 12px;border:1px solid #5a5a60;border-radius:10px;background:var(--sheet);font-weight:600}
+#live.away i{display:none}
+#alarm{position:fixed;left:16px;right:16px;bottom:max(var(--bar),16px);min-height:48px;display:flex;align-items:center;gap:8px;padding:0 12px 0 14px;border:1px solid var(--fail);border-radius:10px;background:var(--fail-back);text-align:left;animation:rise .24s cubic-bezier(.2,.8,.2,1)}
+#alarmWhere{color:var(--fail-text);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:38%;flex:none}
+#alarmWhy{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@keyframes rise{from{transform:translateY(16px);opacity:0}}
+#report{position:fixed;left:0;right:0;bottom:var(--bar);max-height:calc(60% - var(--bar));display:flex;flex-direction:column;background:var(--sheet);border:solid var(--line);border-width:1px 0;border-radius:16px 16px 0 0;padding:4px 16px 0;transform:translateY(24px);opacity:0;visibility:hidden;transition:transform .2s cubic-bezier(.2,.8,.2,1),opacity .2s,visibility .2s}
+#report.open{transform:none;opacity:1;visibility:visible;transition:transform .2s cubic-bezier(.2,.8,.2,1),opacity .2s}
+#report header{display:flex;align-items:center;gap:8px;flex:none}
+#report>p,#report>h2{flex:none}
+#cause{margin:0 0 4px;font-size:17px;line-height:24px;font-weight:600;color:var(--fail-text);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+#sides{margin:0 0 8px;display:flex;flex-wrap:wrap;gap:4px 16px;font:13px/18px ui-monospace,monospace;overflow-wrap:anywhere;max-height:54px;overflow:hidden}
+#name{margin:0;font-size:15px;line-height:22px;font-weight:600;overflow-wrap:anywhere}
+#where,#result{margin:0;font-size:13px;line-height:18px;color:var(--dim);overflow-wrap:anywhere}
+#result{flex:1;min-width:0}
+#result.bad{color:var(--fail-text)}#result.good{color:#5fd48a}
+#close,#steps button{width:44px;display:grid;place-items:center;flex:none}
+#close{margin-right:-12px}
+#steps{display:flex;align-items:center;font-size:13px;color:var(--dim);font-variant-numeric:tabular-nums}
+#output{margin:12px 0 0;padding:12px;border-radius:10px;background:var(--fail-back);font:13px/18px ui-monospace,monospace;white-space:pre-wrap;overflow:auto;overflow-wrap:anywhere;min-height:42px;flex:0 1 auto}
+#foot{flex:none;padding:12px 0 16px;background:var(--sheet);position:sticky;bottom:0}
+#ask{width:100%;display:block;background:#5865f2;color:#fff;border-radius:10px;min-height:48px;font-weight:600}
+@media (hover:hover){#ask:hover{background:#4752c4}#play:hover,#close:hover,#steps button:hover{color:#fff;background:#ffffff14;border-radius:10px}#alarm:hover{background:#3a2022}#live.away:hover{border-color:#a0a0a6}}
+.spoken{position:fixed;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);margin:0}
+@media (min-width:900px){
+#alarm{left:auto;width:420px}
+#report{left:auto;right:16px;width:420px;bottom:calc(var(--bar) + 8px);max-height:calc(100% - var(--bar) - 72px);border-width:1px;border-radius:16px}
+}
+@media (max-height:699px){
+#report{overflow:auto}
+#output{flex:none;overflow:visible}
+#cause{-webkit-line-clamp:3}
+}
+@media (max-width:419px){#total{display:none}}
+@media (max-height:499px){
+:root{--bar:48px}
+#track{height:40px}
+#counts{top:8px;font-size:15px}
+}
+@media (max-height:499px) and (orientation:landscape){
+#alarm{left:auto;width:min(420px,60%)}
+#report{left:auto;right:0;width:45%;bottom:var(--bar);max-height:none;top:0;border-width:0 0 0 1px;border-radius:16px 0 0 0}
+#foot{padding:8px 0 12px}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+[hidden]{display:none!important}
+</style>
+<canvas id="sky" tabindex="0" role="img" data-name="scene"></canvas>
+<div id="labels" aria-hidden="true"></div>
+<div id="counts" hidden>
+<span id="each"><span><small data-word="passed"></small><b id="passed"></b></span><span id="failed" hidden><small data-word="failed"></small><b id="failures"></b></span><span id="remaining"><small id="leftWord"></small><b id="left"></b></span></span>
+<b id="all" hidden></b>
+</div>
+<p id="note"></p>
+<p id="spoken" class="spoken" aria-live="polite"></p>
+<p id="failure" class="spoken" aria-live="assertive"></p>
+<button id="alarm" title="F" hidden><span id="alarmWhere"></span><span id="alarmWhy"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+<section id="report" tabindex="-1" data-name="results">
+<header>
+<p id="result"></p>
+<div id="steps"><button id="before" data-name="previous"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button><span id="place"></span><button id="after" data-name="next" data-press="F"><svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button></div>
+<button id="close" data-name="close" data-press="Esc"><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+</header>
+<p id="cause"></p>
+<p id="sides"></p>
+<h2 id="name"></h2>
+<p id="where"></p>
+<pre id="output" tabindex="0"></pre>
+<div id="foot"><button id="ask" data-word="ask"></button></div>
+</section>
+<div id="bar" hidden>
+<button id="play"><svg viewBox="0 0 24 24"><path id="glyph" d="M7 4v16l13-8z"/></svg></button>
+<div id="track"><canvas></canvas><input id="moment" type="range" min="0" max="1000" value="0" data-name="moment"></div>
+<div id="time"><b id="now"></b><span id="total"></span></div>
+<button id="live" title="L"><i></i><span id="state"></span></button>
+</div>
+<script>/*SCRIPT*/</script>
+</html>

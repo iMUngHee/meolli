@@ -1,0 +1,14 @@
+{
+  "name": "meolli-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "three": "0.188.0",
+    "wrangler": "4.177.0"
+  }
+}

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#191919">
+<meta name="robots" content="noindex">
+<title>meolli</title>
+<link rel="icon" href="/icon.png">
+<link rel="stylesheet" href="/page.css">
+<header>
+<button id="title">meolli</button>
+<a id="waits" data-word="waits" target="_blank" rel="noopener noreferrer" hidden></a>
+<span id="state" role="status"></span>
+<button id="reconnect" data-word="retry" hidden></button>
+</header>
+<main>
+<iframe id="app" title="meolli" sandbox="allow-scripts"></iframe>
+<section id="broken" hidden><p data-word="broken"></p><div class="row"><button id="report" data-word="report"></button><button id="reopen" class="main" data-word="reopen"></button></div></section>
+<section id="notice" hidden><img src="/icon.png" width="96" height="96" alt=""><p id="reason" role="status"></p><button id="retry" class="main" data-word="retry" hidden></button></section>
+</main>
+<dialog id="draft" aria-labelledby="heading">
+<h2 id="heading" tabindex="-1" autofocus data-word="heading"></h2>
+<div id="write">
+<p data-word="explain"></p>
+<textarea id="text" aria-labelledby="heading" spellcheck="false"></textarea>
+<p id="count"></p>
+</div>
+<p id="news" role="status"></p>
+<div class="row"><button id="cancel"></button><button id="post" class="main"></button><a id="discord" class="main" data-word="discord" target="_blank" rel="noopener noreferrer" hidden></a></div>
+</dialog>
+<script src="/page.js"></script>
+</html>
