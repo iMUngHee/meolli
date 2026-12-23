@@ -72,7 +72,7 @@ impl Version {
             let taken = |name: &String| {
                 files_after.kept.contains_key(name) || added.values().any(|other| other == name)
             };
-            let mut name = file.name().to_owned();
+            let mut name = file.name();
             let mut number = 2;
             while taken(&name) {
                 name = format!("{number}-{}", file.name());

@@ -25,8 +25,8 @@ pub struct FileRef<'a> {
 }
 
 impl<'a> FileRef<'a> {
-    /// Reads a reference: 24 lowercase hexadecimal digits, and a name that Discord keeps as
-    /// it is.
+    /// Reads a reference: 24 lowercase hexadecimal digits, and a name without characters that
+    /// Discord would change.
     #[must_use]
     pub fn parse(text: &'a str) -> Option<Self> {
         let (id, name) = text.strip_prefix(SCHEME)?.split_once('/')?;
@@ -35,7 +35,7 @@ impl<'a> FileRef<'a> {
         (id.len() == ID_LENGTH
             && id.bytes().all(hex)
             && (1..=MAX_NAME).contains(&name.len())
-            && !name.starts_with(DROPPED)
+            && !name.starts_with('.')
             && name.bytes().all(plain))
         .then_some(Self { id, name })
     }
@@ -54,14 +54,7 @@ impl<'a> FileRef<'a> {
                 }
             })
             .collect();
-        let plain = plain.trim_end_matches('.');
-        let end = &plain[plain.len().saturating_sub(MAX_NAME - UNNAMED.len())..];
-        let (stem, ending) = end.split_at(end.rfind('.').unwrap_or(end.len()));
-        let stem = match stem.trim_start_matches(DROPPED) {
-            "" => UNNAMED,
-            stem => stem,
-        };
-        format!("{SCHEME}{id}/{stem}{ending}")
+        format!("{SCHEME}{id}/{}", kept_name(&plain))
     }
 
     #[must_use]
@@ -69,10 +62,23 @@ impl<'a> FileRef<'a> {
         self.id
     }
 
+    /// The name to upload it under.
     #[must_use]
-    pub fn name(&self) -> &'a str {
-        self.name
+    pub fn name(&self) -> String {
+        kept_name(self.name)
     }
+}
+
+/// What Discord leaves of a name of plain characters, or a name in place of nothing.
+fn kept_name(plain: &str) -> String {
+    let plain = plain.trim_end_matches('.');
+    let end = &plain[plain.len().saturating_sub(MAX_NAME - UNNAMED.len())..];
+    let (stem, ending) = end.split_at(end.rfind('.').unwrap_or(end.len()));
+    let stem = match stem.trim_start_matches(DROPPED) {
+        "" => UNNAMED,
+        stem => stem,
+    };
+    format!("{stem}{ending}")
 }
 
 /// The references a rendered body shows, each once, in their order.
@@ -152,7 +158,7 @@ mod tests {
         ] {
             let text = made(file);
             let reference = FileRef::parse(&text).unwrap();
-            assert_eq!((reference.id(), reference.name()), (ID, name));
+            assert_eq!((reference.id(), reference.name().as_str()), (ID, name));
         }
         let long = made(&format!(".{}", "보".repeat(300)));
         assert!(FileRef::parse(&long).is_some());
@@ -160,12 +166,15 @@ mod tests {
         let long = FileRef::parse(&long).unwrap();
         assert!(long.name().len() <= MAX_NAME);
         assert!(long.name().ends_with("x.png"));
+        for (written, name) in [("_a.png", "a.png"), ("___.pdf", "file.pdf")] {
+            let text = format!("meolli-file:{ID}/{written}");
+            assert_eq!(FileRef::parse(&text).unwrap().name(), name);
+        }
         for bad in [
             format!("meolli-file:{ID}"),
             format!("meolli-file:{ID}/"),
             format!("meolli-file:{ID}/../token"),
             format!("meolli-file:{ID}/a b"),
-            format!("meolli-file:{ID}/_a.png"),
             "meolli-file:../token/a.png".into(),
             format!("meolli-file:{}/a.png", ID.to_uppercase()),
             format!("https://example.com/{ID}/a.png"),
