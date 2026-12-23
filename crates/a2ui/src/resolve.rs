@@ -7,6 +7,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 
 use crate::catalog::function_calls;
+use crate::coerce::Coercion;
 use crate::pointer::resolve as resolve_path;
 use crate::processor::{StoredComponent, Surface};
 use crate::schema::pointer_token;
@@ -138,21 +139,6 @@ pub struct Tree {
     /// What resolution reported without failing: unknown component types, cyclic
     /// references and function calls it did not evaluate, each naming the surface.
     pub problems: Vec<A2uiError>,
-}
-
-/// Coerces a resolved `DynamicBoolean` value by the table in `a2ui_protocol.md`, section
-/// "`DynamicBoolean` and `CheckRule` Coercion".
-fn coerce_boolean(value: &Value) -> bool {
-    match value {
-        Value::Bool(b) => *b,
-        Value::String(s) => s.eq_ignore_ascii_case("true"),
-        Value::Number(n) => n.as_f64().is_some_and(|f| f != 0.0),
-        Value::Object(fields) => fields
-            .get("valid")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-        Value::Null | Value::Array(_) => false,
-    }
 }
 
 /// An agent-written literal with each `@@` key unescaped to its literal `@` key.
@@ -416,14 +402,18 @@ impl Resolver<'_> {
                 component_id: parent.component_id.clone(),
                 data_path: parent.data_path.clone(),
             }),
-            Some(Slot::Dynamic { boolean }) if !has_below => {
-                Prop::Binding(self.binding(value, &parent.data_path, boolean, &parent.path, at))
+            Some(Slot::Dynamic(coercion)) if !has_below => {
+                Prop::Binding(self.binding(value, &parent.data_path, coercion, &parent.path, at))
             }
-            Some(Slot::Dynamic { .. }) => self.structure(parent, value, at, slots, true)?,
+            Some(Slot::Dynamic(_)) => self.structure(parent, value, at, slots, true)?,
             None if has_below => self.structure(parent, value, at, slots, in_dynamic)?,
-            None if in_dynamic => {
-                Prop::Binding(self.binding(value, &parent.data_path, false, &parent.path, at))
-            }
+            None if in_dynamic => Prop::Binding(self.binding(
+                value,
+                &parent.data_path,
+                Coercion::None,
+                &parent.path,
+                at,
+            )),
             None => Prop::Value(unescape_keys(value)),
         })
     }
@@ -472,7 +462,7 @@ impl Resolver<'_> {
         &mut self,
         value: &Value,
         scope: &str,
-        boolean: bool,
+        coercion: Coercion,
         node_path: &str,
         at: &str,
     ) -> Binding {
@@ -504,12 +494,10 @@ impl Resolver<'_> {
                 write,
             )
         };
-        let value = if boolean {
-            Value::Bool(coerce_boolean(&resolved))
-        } else {
-            resolved
-        };
-        Binding { value, write }
+        Binding {
+            value: coercion.apply(resolved),
+            write,
+        }
     }
 
     fn child(
@@ -697,7 +685,7 @@ mod tests {
     }
 
     #[test]
-    fn index_tokens_join_root_and_empty_key_arrays() {
+    fn index_tokens_join_the_root_and_a_path_with_extra_slashes() {
         let text = json!({"id": "item", "component": "Text", "text": {"@path": "name"}});
         let mut p = processor(
             &json!([{"id": "root", "component": "Column", "children": {"componentId": "item", "path": "/"}}, text]),
@@ -709,15 +697,15 @@ mod tests {
         assert_eq!(item.data_path, "/0");
         assert_eq!(binding(&item, "text").write.as_deref(), Some("/0/name"));
         let p = processor(
-            &json!([{"id": "root", "component": "Column", "children": {"componentId": "item", "path": "/lists/"}}, text]),
-            &json!({"lists": {"": [{"name": "B"}]}}),
+            &json!([{"id": "root", "component": "Column", "children": {"componentId": "item", "path": "/lists//"}}, text]),
+            &json!({"lists": [{"name": "B"}]}),
         );
         let item = children(&tree(&p).root.unwrap(), "children").remove(0);
-        assert_eq!(item.data_path, "/lists//0");
+        assert_eq!(item.data_path, "/lists/0");
         let text = binding(&item, "text");
         assert_eq!(
             (text.value, text.write.as_deref()),
-            (json!("B"), Some("/lists//0/name"))
+            (json!("B"), Some("/lists/0/name"))
         );
     }
 
@@ -835,7 +823,7 @@ mod tests {
             root.props.get("style"),
             Some(&Prop::Value(json!({"@type": "custom"})))
         );
-        assert_eq!(binding(&root, "text").value, json!({"@@x": 1}));
+        assert_eq!(binding(&root, "text").value, json!("{\"@@x\":1}"));
         let Some(Prop::Object(accessibility)) = root.props.get("@accessibility") else {
             panic!("no accessibility");
         };

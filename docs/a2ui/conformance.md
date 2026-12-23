@@ -4,14 +4,14 @@ Which official A2UI conformance cases meolli runs, which it skips and why, and w
 
 ## Summary
 
-- **Scope:** every suite that `conformance/manifest_corpora.json` includes: 71 suites, 2063 cases. A suite listed in two corpora (`core/accessibility.yaml`, `core/adapter_conformance.yaml` are in both `core` and `adapter`) is decided once.
-- **Result at the pinned commit:** 432 cases run, 1631 skipped. Every case matches a rule; no run case tags a feature meolli defers or excludes unless its rule names the tag and says why; every run case that contains a function call or template is matched by a rule marked validation-only; every skipped case that tags a feature meolli implements names how that behaviour is covered instead.
+- **Scope:** every suite that `conformance/manifest_corpora.json` includes: 73 suites, 2155 cases. A suite listed in two corpora (`core/accessibility.yaml`, `core/adapter_conformance.yaml` are in both `core` and `adapter`) is decided once.
+- **Result at the pinned commit:** 437 cases run, 1718 skipped. Every case matches a rule; no run case tags a feature meolli defers or excludes unless its rule names the tag and says why; every run case that contains a function call or template is matched by a rule marked validation-only; every skipped case that tags a feature meolli implements names how that behaviour is covered instead.
 - **Why so many skips:** the skipped cases are mostly in pre-1.0, streaming, Express, A2A, ADK, legacy, function and RPC suites, and in renderer suites for web and native frameworks. The v1.0 core and direct JSON suites, which carry meolli's behaviour, mostly run.
 - **Case identity:** `suite path + upstream case ID`, using the same rule as upstream `conformance/scripts/check_executed_cases.py` (lines 146-158): list-form suites use `name`; `tests:`-form suites use `id`, or `name` when `id` is absent.
 
 ## How decisions are recorded
 
-Most cases carry no feature tags (1578 of 2063), so tags alone cannot decide them. Decisions are rules, applied in order; the first rule that matches a case decides it. A rule matches on:
+Most cases carry no feature tags (1613 of 2155), so tags alone cannot decide them. Decisions are rules, applied in order; the first rule that matches a case decides it. A rule matches on:
 
 - `suite`: a path pattern under `conformance/` (`**` matches any depth);
 - `versions`: the case's declared protocol version, read from the case, its `args`, its inline `catalog`, or the suite header, with a leading `v` dropped; `?` when none is declared;
@@ -56,7 +56,7 @@ The rules live in [conformance-rules.yaml](conformance-rules.yaml), in the order
 | R24 | `agent/request_processor.yaml`; cases `test_direct_json_create_format_accepts_several_v0_9_catalogs` | skip | Pre-1.0 catalogs. | - |
 | R25 | `agent/skill.yaml`; text contains `express` | skip | Express format (F-AGT-21 later). | Skill generation is covered by the direct JSON skill cases. |
 | R26 | `agent/skill.yaml`; features `F-AGT-05` | skip | Several catalogs in one skill (F-AGT-05 excluded). | Single-catalog skill generation, including the monolithic skill matching the prompt snippet, is covered by the remaining direct JSON skill cases. |
-| R27 | `core/data_model.yaml`; text contains `expect_notified`, `"op": "subscribe"`, `"op": "dispose"`, `"watch":` | skip | Asserts per-path observer notifications, including values delivered to a watched path (F-CORE-40 excluded). | The value semantics these cases also exercise (root replacement, deletion, path normalization, defensive copies) are asserted by the other data_model cases and by meolli's data model tests. |
+| R27 | `core/data_model.yaml`; text contains `expect_notified`, `"op": "subscribe"`, `"op": "dispose"`, `"watch":` | skip | Asserts per-path observer notifications, including values delivered to a watched path (F-CORE-40 excluded). | The value semantics these cases also exercise (root replacement, deletion, defensive copies) are asserted by the other data_model cases and by meolli's data model tests; path normalization, by meolli's pointer tests. |
 | R28 | `core/data_model.yaml` | run | Data model reads and writes (F-CORE-03, F-CORE-14, F-CORE-18). The suite is labelled v0.9 but the data model API does not depend on the protocol version. | - |
 | R29 | `core/data_context.yaml` | run | Relative path resolution (F-CORE-15). Labelled v0.9; path resolution does not depend on the protocol version. | - |
 | R30 | `core/multi_catalog.yaml`; cases `test_multi_catalog_function_call_catalog_id_override`, `test_multi_catalog_format_string_index_and_catalog_call_without_default` | skip | Assert the evaluated output of formatDate, formatString, pluralize and @index (F-CORE-19, F-CORE-21, F-CORE-22 later). | Catalog resolution for function calls is asserted by the remaining multi_catalog cases and the message_processor_v1_0 function-call cases. |
@@ -83,20 +83,23 @@ The rules live in [conformance-rules.yaml](conformance-rules.yaml), in the order
 | R51 | `core/validator_v0_8.yaml` | skip | Pre-1.0 protocol. | The v1.0 counterparts (message_processor_v1_0, validator_v1_0) cover the same behaviours for v1.0. |
 | R52 | `core/validator_v0_9.yaml` | skip | Pre-1.0 protocol. | The v1.0 counterparts (message_processor_v1_0, validator_v1_0) cover the same behaviours for v1.0. |
 | R53 | `agent/**`; features `F-AGT-05` | skip | Several catalogs in one prompt (F-AGT-05 excluded). | Single-catalog prompt generation is covered by the remaining agent/direct_json/prompt_generator.yaml cases. |
-| R54 | `core/**`; features `F-CORE-21`; calls validation-only; allowed tags `F-CORE-21` | run | Validates the shape of an @index call; evaluating @index stays later (F-CORE-21). | - |
-| R55 | `**`; versions `0.8`, `0.9`, `0.9.1` | skip | Pre-1.0 protocol (F-CORE-07 keeps v1.0 only). | v1.0 cases in the same suites cover the behaviour for v1.0. |
-| R56 | `core/*.yaml`; calls validation-only | run | v1.0 core behaviour in scope (composition, data deletion, pointers, error responses, reserved keys, validation, processing, catalogs, common types, multi-catalog resolution). | - |
-| R57 | `agent/catalog_provider.yaml`; calls validation-only; intended absence `test_file_system_provider_missing_file` | run | Catalog providers (F-AGT-13), including the intended-absence case. | - |
-| R58 | `agent/catalog_transformer.yaml`; calls validation-only | run | Catalog transformers (F-AGT-01 to F-AGT-03). | - |
-| R59 | `agent/direct_json/*.yaml`; calls validation-only | run | Direct JSON format (F-AGT-19, F-AGT-07, F-AGT-44, F-AGT-50). | - |
-| R60 | `agent/skill.yaml` | run | Skill documents with the direct JSON format and export (F-AGT-06). | - |
-| R61 | `agent/request_processor.yaml`; calls validation-only | run | Direct JSON format creation (F-AGT-12, F-AGT-14). | - |
+| R54 | `agent/experimental/**` | skip | The catalog inspector is an experimental API for listing a catalog's properties by kind; meolli's prompts carry the catalog schema itself. | - |
+| R55 | `core/url_security_policy.yaml` | skip | A proposal no official SDK claims yet (F-CORE-47 excluded). | - |
+| R56 | `core/**`; features `F-CORE-46` | skip | Validation rules for one call (F-CORE-46 excluded). | The strict and relaxed rules themselves are covered by the remaining validator_v1_0 and message_processor_v1_0 cases, which set them per processor. |
+| R57 | `core/**`; features `F-CORE-21`; calls validation-only; allowed tags `F-CORE-21` | run | Validates the shape of an @index call; evaluating @index stays later (F-CORE-21). | - |
+| R58 | `**`; versions `0.8`, `0.9`, `0.9.1` | skip | Pre-1.0 protocol (F-CORE-07 keeps v1.0 only). | v1.0 cases in the same suites cover the behaviour for v1.0. |
+| R59 | `core/*.yaml`; calls validation-only | run | v1.0 core behaviour in scope (composition, data deletion, pointers, error responses, reserved keys, validation, processing, catalogs, common types, multi-catalog resolution). | - |
+| R60 | `agent/catalog_provider.yaml`; calls validation-only; intended absence `test_file_system_provider_missing_file` | run | Catalog providers (F-AGT-13), including the intended-absence case. | - |
+| R61 | `agent/catalog_transformer.yaml`; calls validation-only | run | Catalog transformers (F-AGT-01 to F-AGT-03). | - |
+| R62 | `agent/direct_json/*.yaml`; calls validation-only | run | Direct JSON format (F-AGT-19, F-AGT-07, F-AGT-44, F-AGT-50). | - |
+| R63 | `agent/skill.yaml` | run | Skill documents with the direct JSON format and export (F-AGT-06). | - |
+| R64 | `agent/request_processor.yaml`; calls validation-only | run | Direct JSON format creation (F-AGT-12, F-AGT-14). | - |
 
 ## What the run cases need from the harness
 
 The harness implements these actions, with the run-case count for each (from the cross-check output below): `process_messages`, `validate`, `data_model`, `resolve_path`, `dispatch_action`, `from_json`, `round_trip`, `select_catalog`, `get_renderer_data_model` and `validate_common_type` on the core side; `compile`, `decompile`, `unwrap`, `wrap`, `has_format_content`, `parse_response`, `generate_prompt_snippet`, `create_format`, `provide_catalog`, `transform_catalog`, `skill_set`, `export_to_directory` and `monolithic_skill_equals_prompt_snippet` on the agent side. The case formats are defined in the suite headers and `conformance/conformance_harness_implementation_guide.md`.
 
-No `resolve_nodes` case runs: most steps of the `node_resolution` suite assert callback counts or node identity, which a snapshot resolver does not produce. meolli's snapshot resolver replays instead run 30 of its 32 scenarios and check the node tree, the data, the events and the reported errors after every step. `function_action_without_event` (a function action, F-RND-07) and `reactive_check_props_on_node` (checks, F-CORE-27) are left out; in `direct_data_binding_and_function_call_schemas` the `@index` property is expected to be an unevaluated read-only binding with value `null` (F-CORE-21).
+No `resolve_nodes` case runs: most steps of the `node_resolution` suite assert callback counts or node identity, which a snapshot resolver does not produce. meolli's snapshot resolver replays instead run 32 of its 34 scenarios and check the node tree, the data, the events and the reported errors after every step. `function_action_without_event` (a function action, F-RND-07) and `reactive_check_props_on_node` (checks, F-CORE-27) are left out; in `direct_data_binding_and_function_call_schemas` the `@index` property is expected to be an unevaluated read-only binding with value `null` (F-CORE-21).
 
 ## Tests meolli owns because of skips
 
@@ -112,7 +115,7 @@ The follow-ups above name these meolli test sets. They are planned in [roadmap.m
 
 ## Fixtures
 
-Run cases use fixtures as follows (from the cross-check output): 149 reference files that exist in the pinned checkout (including catalogs listed under `catalogPaths`), 1 relies on an intended absence (`agent/catalog_provider.yaml::test_file_system_provider_missing_file`), and 282 need no external file.
+Run cases use fixtures as follows (from the cross-check output): 148 reference files that exist in the pinned checkout (including catalogs listed under `catalogPaths`), 1 relies on an intended absence (`agent/catalog_provider.yaml::test_file_system_provider_missing_file`), and 288 need no external file.
 
 Whether the harness reads the pinned checkout in place or vendors the needed files into the repository is a project setup decision. Vendoring copies Apache-2.0 material, which brings the license's notice and attribution conditions; the setup plan records how they are met. If files are vendored, the intended-absence path must stay absent.
 
@@ -127,11 +130,11 @@ python3 docs/checks/conformance.py /path/to/a2ui docs
 Output at the pinned commit:
 
 ```text
-suites=71 cases=2063 run=432 skip=1631 unmatched=0 duplicate_keys=0
-rules=61 table_rows=61 table_mismatch=[]
+suites=73 cases=2155 run=437 skip=1718 unmatched=0 duplicate_keys=0
+rules=64 table_rows=64 table_mismatch=[]
 unused_rules=[] unknown_listed_cases=[]
-run_cases_with_function_calls=150 (validation only, per rule)
+run_cases_with_function_calls=155 (validation only, per rule)
 run_case_conflicts=0 skipped_include_without_followup=0
-run_case_fixtures={'file': 149, 'intended_absence': 1, 'none': 282} intended_absence=['agent/catalog_provider.yaml::test_file_system_provider_missing_file']
-harness_actions_for_run_cases={"agent:compile": 39, "agent:create_format": 5, "agent:decompile": 11, "agent:export_to_directory": 4, "agent:generate_prompt_snippet": 12, "agent:has_format_content": 4, "agent:monolithic_skill_equals_prompt_snippet": 1, "agent:parse_response": 6, "agent:provide_catalog": 9, "agent:skill_set": 1, "agent:transform_catalog": 15, "agent:unwrap": 22, "agent:wrap": 4, "core:data_model": 31, "core:dispatch_action": 10, "core:from_json": 35, "core:get_renderer_data_model": 1, "core:process_messages": 91, "core:resolve_path": 11, "core:round_trip": 5, "core:select_catalog": 6, "core:validate": 97, "core:validate_common_type": 12}
+run_case_fixtures={'file': 148, 'intended_absence': 1, 'none': 288} intended_absence=['agent/catalog_provider.yaml::test_file_system_provider_missing_file']
+harness_actions_for_run_cases={"agent:compile": 39, "agent:create_format": 5, "agent:decompile": 11, "agent:export_to_directory": 4, "agent:generate_prompt_snippet": 12, "agent:has_format_content": 4, "agent:monolithic_skill_equals_prompt_snippet": 1, "agent:parse_response": 6, "agent:provide_catalog": 9, "agent:skill_set": 1, "agent:transform_catalog": 15, "agent:unwrap": 22, "agent:wrap": 4, "core:data_model": 31, "core:dispatch_action": 10, "core:from_json": 38, "core:get_renderer_data_model": 1, "core:process_messages": 92, "core:resolve_path": 11, "core:round_trip": 5, "core:select_catalog": 6, "core:validate": 97, "core:validate_common_type": 13}
 ```

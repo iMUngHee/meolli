@@ -36,6 +36,10 @@ The generated response MUST follow these rules:
     This specific ordering allows the streaming parser to yield and render the UI incrementally as it arrives.
 ";
 
+/// The rule the reference adds from protocol v1.0 on, which makes component IDs identifiers.
+const COMPONENT_ID_RULE: &str = "- Component IDs MUST be identifiers made of letters, digits and underscores, not starting with a digit (UAX #31): `price_label` or `priceLabel` are valid, `price-label` and `1st_item` are NOT.
+";
+
 /// The prompt snippet for `catalogs`.
 ///
 /// `examples` (each one turn: a list of messages) are rendered in order, and the
@@ -80,7 +84,7 @@ pub(crate) fn base_rules(
     }
     let documents: Vec<Value> = catalogs.iter().map(document).collect();
     Ok(format!(
-        "{WORKFLOW_RULES}\n\n{}",
+        "{WORKFLOW_RULES}{COMPONENT_ID_RULE}\n\n{}",
         schema_block(&protocol_sections(&documents, allowed_messages))
     ))
 }

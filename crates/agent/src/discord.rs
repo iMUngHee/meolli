@@ -17,9 +17,8 @@ const INSTRUCTIONS: &str = r#"
 - Text outside the A2UI blocks is posted as prose. Group a parent and newly referenced
   children in the same component update. Within one conversation, choose a unique
   surfaceId and reuse it for updates to that surface.
-- Use one identifier for each component and reuse it in child references. For portable
-  component IDs, use letters, digits and underscores, beginning with a letter or
-  underscore (for example reviewButton). Use root as the Message component's ID.
+- Use one identifier for each component and reuse it in child references. Use root as the
+  Message component's ID.
 - A line beginning `meolli action` introduces an `<a2ui-event>` block with the action name,
   surface, component and context. The optional `<a2ui-data-model>` block holds the
   surface's current data. A `meolli error` line describes a refused part or message.

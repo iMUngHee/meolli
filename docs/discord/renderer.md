@@ -81,6 +81,8 @@ If an edit fails because the message no longer exists (a person deleted it) or t
 
 If Discord refuses an edit for another reason (400 or 403), that version is not sent again: the agent receives one `VALIDATION_FAILED` error, the message keeps its last accepted content, and the next change is tried normally. A click that would have been answered with the refused version gets an ephemeral notice instead. If Discord refuses the first post, or it stays unknown whether the post succeeded ([connection.md](connection.md#idempotent-sends)), the surface ends and the agent receives the same kind of error. A failure of one surface never delays another place or another session's surface.
 
+A stored surface is checked again when the service starts, because a newer version may refuse what an older one accepted. Such a surface ends as with `deleteSurface`: its content stays without working controls, its session receives one `VALIDATION_FAILED` error with the reason, and other surfaces go on.
+
 ## Conversion rules
 
 The field-level mapping is in [catalog.md](catalog.md#field-decisions). The renderer adds:
@@ -128,7 +130,7 @@ A plain text part longer than 4000 characters is split at paragraph boundaries, 
 
 ## Validation settings
 
-The renderer runs the core with these `ValidationConfig` flags (BP:862-904 in [core.md](../a2ui/core.md)):
+The renderer runs the core with these `ValidationConfig` flags (BP:905-947 in [core.md](../a2ui/core.md)):
 
 | Flag | Value | Why |
 |---|---|---|

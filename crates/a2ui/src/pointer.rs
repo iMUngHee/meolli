@@ -8,7 +8,8 @@ const FORBIDDEN_SEGMENTS: [&str; 3] = ["__proto__", "constructor", "prototype"];
 
 /// An absolute JSON Pointer split into unescaped reference tokens.
 ///
-/// `/` and the empty string both name the document root. Parsing rejects a pointer that
+/// `/` and the empty string both name the document root, and extra slashes mean nothing:
+/// `//a//b/` is `/a/b` (`a2ui_protocol.md`, "Path normalization"). Parsing rejects a pointer that
 /// does not start with `/`, an escape other than `~0` or `~1`, and any of the forbidden
 /// segments `__proto__`, `constructor` and `prototype`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,19 +24,13 @@ impl Pointer {
     ///
     /// A [`ErrorKind::Data`] error for a relative or malformed pointer or a forbidden segment.
     pub fn parse(path: &str) -> Result<Self, A2uiError> {
-        if path.is_empty() || path == "/" {
-            return Ok(Self {
-                segments: Vec::new(),
-            });
-        }
-        let Some(rest) = path.strip_prefix('/') else {
+        if !path.is_empty() && !path.starts_with('/') {
             return Err(A2uiError::new(
                 ErrorKind::Data,
                 format!("Invalid JSON Pointer '{path}': an absolute pointer starts with '/'"),
             ));
-        };
-        let segments = rest
-            .split('/')
+        }
+        let segments = tokens(path)
             .map(|raw| unescape(raw, path))
             .collect::<Result<Vec<_>, _>>()?;
         if let Some(bad) = segments
@@ -55,6 +50,11 @@ impl Pointer {
     pub fn segments(&self) -> &[String] {
         &self.segments
     }
+}
+
+/// The tokens of `path` as written, without the empty ones that extra slashes make.
+fn tokens(path: &str) -> impl Iterator<Item = &str> {
+    path.split('/').filter(|token| !token.is_empty())
 }
 
 fn unescape(raw: &str, path: &str) -> Result<String, A2uiError> {
@@ -83,21 +83,16 @@ fn unescape(raw: &str, path: &str) -> Result<String, A2uiError> {
 ///
 /// An absolute `path` (starting with `/`) ignores the context. `""` and `"."` name the
 /// context itself. Any other relative path is appended to the context, so `name` in
-/// `/user` is `/user/name`. A trailing `/` on the context is ignored except for the root.
+/// `/user` is `/user/name`. Pointers to the same place come back as the same string.
 #[must_use]
 pub fn resolve(path: &str, context: &str) -> String {
-    if path.starts_with('/') {
-        return path.to_owned();
-    }
-    let base = context.trim_end_matches('/');
-    if path.is_empty() || path == "." {
-        return if base.is_empty() {
-            "/".to_owned()
-        } else {
-            base.to_owned()
-        };
-    }
-    format!("{base}/{path}")
+    let (context, path) = match path {
+        "." => (context, ""),
+        _ if path.starts_with('/') => ("", path),
+        _ => (context, path),
+    };
+    let tokens: Vec<_> = tokens(context).chain(tokens(path)).collect();
+    format!("/{}", tokens.join("/"))
 }
 
 #[cfg(test)]
@@ -123,9 +118,13 @@ mod tests {
     }
 
     #[test]
-    fn keeps_empty_segments() {
-        assert_eq!(segments("/a//b"), ["a", "", "b"]);
-        assert_eq!(segments("/a/"), ["a", ""]);
+    fn extra_slashes_name_the_same_place() {
+        assert_eq!(segments("//a///b//"), ["a", "b"]);
+        assert_eq!(segments("/a/"), ["a"]);
+        assert_eq!(segments("///"), Vec::<String>::new());
+        assert_eq!(resolve("//a///b//", "/user"), "/a/b");
+        assert_eq!(resolve("a//b/", "/user//x/"), "/user/x/a/b");
+        assert_eq!(resolve("//", "/user"), "/");
     }
 
     #[test]

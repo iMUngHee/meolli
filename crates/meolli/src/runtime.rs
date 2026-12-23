@@ -112,7 +112,7 @@ fn run(
     discord.verify_place(discord.home_channel())?;
     let mut store = Store::open(&endpoints.state)?;
     store.recover_callbacks(now_ms()?)?;
-    let surfaces = Arc::new(Surfaces::load(&store, Files::beside(&endpoints.state))?);
+    let surfaces = Arc::new(Surfaces::load(&mut store, Files::beside(&endpoints.state))?);
     let access = Arc::new(Access::default());
     let floors = history::Floors::settle(&discord, &store)?;
     let (nudge, nudges) = Nudge::channel();

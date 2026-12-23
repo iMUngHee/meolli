@@ -635,6 +635,7 @@ pub fn select(case: &Value, _repo: &Repo, name: &str) -> Outcome {
         .filter_map(Value::as_str)
         .map(str::to_owned)
         .collect();
+    let is_held = |id: &str| supported.iter().any(|s| s == id);
     let result = (|| {
         if let Some(Value::Object(catalogs)) = args.get("catalogs") {
             for id in &supported {
@@ -656,11 +657,11 @@ pub fn select(case: &Value, _repo: &Repo, name: &str) -> Outcome {
                 .get("@catalogId")
                 .or_else(|| component.get("catalogId"))
                 .and_then(Value::as_str);
-            selected = Some(select_catalog(named, default, &supported, surface_id)?.to_owned());
+            selected = Some(select_catalog(named, default, is_held, surface_id)?.to_owned());
         }
         if let Some(call) = args.get("functionCall") {
             let named = call.get("catalogId").and_then(Value::as_str);
-            selected = Some(select_catalog(named, default, &supported, surface_id)?.to_owned());
+            selected = Some(select_catalog(named, default, is_held, surface_id)?.to_owned());
         }
         Ok(selected)
     })();

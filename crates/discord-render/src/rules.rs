@@ -13,7 +13,7 @@ use meolli_a2ui::{
 use serde_json::Value;
 
 use crate::catalog;
-use crate::component::{bound, plain, value};
+use crate::component::{bound, label, string, value};
 use crate::files::FileRef;
 use crate::render::is_resolved;
 use crate::shown;
@@ -453,14 +453,14 @@ impl Walker {
             self.media(node, "/url", &url);
         }
         let own = self.text_limit(node, "description", false, 1024);
-        let label = self.label(node);
+        let label = label(node);
         if own.is_none() {
             self.alt_label_limit(node, label.as_deref());
         }
     }
 
     fn gallery(&mut self, node: &Node) {
-        let label = self.label(node);
+        let label = label(node);
         let Some((items, bound)) = self.entries(node, "items", GALLERY_ITEM) else {
             return;
         };
@@ -768,30 +768,17 @@ impl Walker {
         }
     }
 
-    /// The string value of the dynamic property `name`, reporting a value that is not a
-    /// string, or a missing one when `required`.
+    /// The text of the dynamic property `name`, reporting a missing one when `required`.
     fn text(&mut self, node: &Node, name: &str, required: bool) -> Option<String> {
-        match value(node, name) {
-            Some(Value::String(text)) => Some(text),
-            Some(_) => {
-                self.find(
-                    node,
-                    &format!("/{name}"),
-                    format!("{name} must resolve to text"),
-                );
-                None
-            }
-            None => {
-                if required {
-                    self.find(
-                        node,
-                        &format!("/{name}"),
-                        format!("{name} must resolve to text"),
-                    );
-                }
-                None
-            }
+        let text = string(node, name);
+        if text.is_none() && required {
+            self.find(
+                node,
+                &format!("/{name}"),
+                format!("{name} must resolve to text"),
+            );
         }
+        text
     }
 
     fn text_limit(
@@ -817,25 +804,6 @@ impl Walker {
             );
         }
         Some(text)
-    }
-
-    /// The resolved `@accessibility.label`, reporting one that is not a string.
-    fn label(&mut self, node: &Node) -> Option<String> {
-        let Some(Prop::Object(accessibility)) = node.props.get("@accessibility") else {
-            return None;
-        };
-        match accessibility.get("label").and_then(plain) {
-            None | Some(Value::Null) => None,
-            Some(Value::String(label)) => Some(label),
-            Some(_) => {
-                self.find(
-                    node,
-                    "/@accessibility/label",
-                    "@accessibility.label must resolve to text",
-                );
-                None
-            }
-        }
     }
 
     /// The label used as alt text where no description is given (F-RND-15).

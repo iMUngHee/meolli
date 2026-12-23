@@ -84,12 +84,25 @@ enum Step {
 }
 
 impl Surfaces {
-    pub(super) fn load(store: &Store, files: Files) -> Result<Self> {
-        let live = store
-            .surfaces()?
-            .into_iter()
-            .map(|(scope, body)| Ok((scope, Live::new(serde_json::from_value(body)?))))
-            .collect::<Result<_>>()?;
+    /// Reads the stored surfaces. One that an earlier version accepted and this one refuses
+    /// ends here, so that no press or update of it can fail later.
+    pub(super) fn load(store: &mut Store, files: Files) -> Result<Self> {
+        let mut live = BTreeMap::new();
+        for (scope, body) in store.surfaces()? {
+            let mut saved: Saved = serde_json::from_value(body)?;
+            let states = saved.snapshot.iter().chain(&saved.undo);
+            if let Some(error) = states
+                .map(|state| restore(Some(state)))
+                .find_map(Result::err)
+            {
+                saved.end();
+                let problem =
+                    format!("this version of meolli refuses the surface, so it has ended: {error}");
+                report(store, &scope, (saved.marker, saved.revision), &problem)?;
+                store.save_surface(&saved.change(&scope)?)?;
+            }
+            live.insert(scope, Live::new(saved));
+        }
         Ok(Self {
             live: Mutex::new(live),
             edited: Condvar::new(),
@@ -401,10 +414,7 @@ impl Surfaces {
             .filter(|live| live.saved.snapshot.is_some())
         {
             let mut saved = live.saved.clone();
-            saved.snapshot = None;
-            saved.undo = None;
-            saved.revision += 1;
-            saved.rendered = saved.rendered.as_ref().map(retire);
+            saved.end();
             store.save_surface(&saved.change(scope)?)?;
             live.saved = saved;
         }
@@ -548,7 +558,7 @@ fn prepare(
             let problem = format!("The surface {} belongs to {owner}.", scope.name);
             return Err(A2uiError::new(ErrorKind::Integrity, problem).into());
         }
-        restore(old)?
+        restore(old.and_then(|old| old.snapshot.as_ref()))?
     };
     for message in messages {
         state.process(message).map_err(|failure| failure.error)?;
@@ -630,6 +640,14 @@ impl Saved {
         states.flat_map(addresses).collect()
     }
 
+    /// Keeps the content on screen without its controls.
+    fn end(&mut self) {
+        self.snapshot = None;
+        self.undo = None;
+        self.revision += 1;
+        self.rendered = self.rendered.as_ref().map(retire);
+    }
+
     /// Undoes a press whose result Discord refused. The screen before it becomes a new version,
     /// because an earlier try whose answer was lost may have changed the message.
     fn take_back(&mut self, scope: &SurfaceKey) -> Result<()> {
@@ -638,7 +656,7 @@ impl Saved {
         {
             self.snapshot = Some(before);
             self.revision += 1;
-            let state = restore(Some(self))?;
+            let state = restore(self.snapshot.as_ref())?;
             self.rendered = render(&state, &scope.name, self)?.map(|rendered| rendered.body);
         }
         Ok(())
@@ -663,9 +681,9 @@ fn surface_id(message: &Value) -> Option<&str> {
     .find_map(|method| message[method]["surfaceId"].as_str())
 }
 
-fn restore(saved: Option<&Saved>) -> Result<MessageProcessor<DiscordCheck>> {
+fn restore(snapshot: Option<&Value>) -> Result<MessageProcessor<DiscordCheck>> {
     let mut state = processor();
-    if let Some(snapshot) = saved.and_then(|saved| saved.snapshot.as_ref()) {
+    if let Some(snapshot) = snapshot {
         state.process(snapshot).map_err(|failure| failure.error)?;
     }
     Ok(state)

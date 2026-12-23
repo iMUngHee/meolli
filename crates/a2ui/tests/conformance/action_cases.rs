@@ -53,6 +53,7 @@ pub fn dispatch(case: &Value, _: &crate::support::Repo, name: &str) -> Outcome {
     let source = ActionSource {
         surface_id: &surface_id,
         component_id: &component_id,
+        catalog_id: None,
         data_path: &scope,
     };
     let at = Timestamp::parse(TIMESTAMP).map_err(|e| format!("{name}: {e}"))?;

@@ -7,6 +7,7 @@
 mod action;
 mod binding;
 mod catalog;
+mod coerce;
 mod data_model;
 mod error;
 mod identifier;

@@ -3,7 +3,8 @@
 use std::time::Duration;
 
 use meolli_discord_fake::world::{Fault, HOME, SPOKEN};
-use meolli_store::Store;
+use meolli_store::{Store, SurfaceChange};
+use serde_json::json;
 
 use super::{AGENT, Harness, create, now_ms, update};
 
@@ -139,4 +140,58 @@ fn a_long_absence_is_filled_in_order_in_an_archived_thread() {
         .filter(|line| line.starts_with("> gap "))
         .collect();
     assert_eq!(arrived, expected);
+}
+
+/// Makes the stored screen one that this version no longer accepts.
+fn outdate(harness: &Harness) {
+    let mut store = Store::open(&harness.path("discord.sqlite")).unwrap();
+    let surfaces = store.surfaces().unwrap();
+    let (scope, mut body) = surfaces
+        .into_iter()
+        .find(|(scope, _)| scope.name == "old")
+        .unwrap();
+    let parts = body.pointer_mut("/snapshot/createSurface/components");
+    let parts = parts.unwrap().as_array_mut().unwrap();
+    parts.push(json!({"id":"extra","component":"NoLongerThere"}));
+    store
+        .save_surface(&SurfaceChange {
+            scope,
+            body: Some(body),
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_stored_screen_that_is_refused_now_ends_alone() {
+    let mut harness = Harness::started();
+    let old = harness.surface("old");
+    let board = harness.surface("board");
+    let control = harness.control(old);
+    harness.stop();
+    outdate(&harness);
+    harness.start();
+    harness.settle();
+    harness.until("the session learns that its screen ended", || {
+        harness.received("NoLongerThere")
+    });
+    harness.until("the old screen stays without its control", || {
+        let posts = harness.world.posts(HOME);
+        let post = posts.iter().find(|(id, _)| *id == old).unwrap();
+        post.1[1]["components"][0]["disabled"] == true && harness.shows(HOME, "old is open")
+    });
+    harness.world.click(HOME, old, &control);
+    harness.world.click(HOME, board, &harness.control(board));
+    harness.until("the other screen still works", || {
+        harness.received("meolli action")
+    });
+    let reports = |harness: &Harness| {
+        let inbox = harness.inbox().into_iter();
+        inbox
+            .filter(|mail| mail.to_string().contains("NoLongerThere"))
+            .count()
+    };
+    harness.stop();
+    harness.start();
+    harness.settle();
+    assert_eq!(reports(&harness), 1);
 }

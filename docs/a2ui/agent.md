@@ -35,32 +35,32 @@ Decision values are the same as in [core.md](core.md#decisions): **Include**, **
 
 | ID | Decision | Rationale | Related |
 |---|---|---|---|
-| F-AGT-01 | Include | The catalog transformer pipeline (AB:104-121, AB:675-682). Implemented for the conformance cases; the Discord catalog reaches the skill document and the check whole. | F-AGT-02, F-AGT-14 |
-| F-AGT-02 | Include | Component pruning by allowlist (AB:123-139). Unused for the Discord catalog, whose components all render. The "dangling child reference rewriting" in the title is not specified in the pinned blueprint and is not implemented. | F-AGT-01 |
-| F-AGT-03 | Include | Function pruning by allowlist (AB:141-157). Unused for the Discord catalog, whose one function is `setValue`. | F-AGT-01, F-CORE-22 |
-| F-AGT-04 | Include | The prompt generator with base rules, catalog instructions and examples (AB:169-230; SG:96-109). Its output is the body of the skill document. | F-AGT-06, F-AGT-19, F-AGT-50 |
-| F-AGT-05 | Exclude | Multi-catalog prompt generation (SG:32-34; AB:227-228). meolli has one catalog; the single-catalog path of F-AGT-04 covers it. | F-CORE-10 |
+| F-AGT-01 | Include | The catalog transformer pipeline (AB:106-123, AB:885-892). Implemented for the conformance cases; the Discord catalog reaches the skill document and the check whole. | F-AGT-02, F-AGT-14 |
+| F-AGT-02 | Include | Component pruning by allowlist (AB:125-141). Unused for the Discord catalog, whose components all render. The "dangling child reference rewriting" in the title is not specified in the pinned blueprint and is not implemented. | F-AGT-01 |
+| F-AGT-03 | Include | Function pruning by allowlist (AB:143-159). Unused for the Discord catalog, whose one function is `setValue`. | F-AGT-01, F-CORE-22 |
+| F-AGT-04 | Include | The prompt generator with base rules, catalog instructions and examples (AB:171-232; SG:96-109). Its output is the body of the skill document. | F-AGT-06, F-AGT-19, F-AGT-50 |
+| F-AGT-05 | Exclude | Multi-catalog prompt generation (SG:32-34; AB:229-230). meolli has one catalog; the single-catalog path of F-AGT-04 covers it. | F-CORE-10 |
 | F-AGT-06 | Include | Skill and skill set models, YAML frontmatter, safe directory export (SG:111-252). This is how a Claude Code or Codex session learns the catalog. Where the skill is installed is decided at project setup. | F-AGT-04, F-AGT-49 |
-| F-AGT-07 | Include | The parser interface: detect, unwrap, compile and `parse_response`, which keeps text and payload parts in their written order (AB:280-388). A pager body from the session mixes prose and `<a2ui-json>` blocks, so meolli needs exactly this. The repairs in `unwrap` and `compile` (fences, stray line breaks) are kept. | F-AGT-19, F-AGT-44 |
-| F-AGT-08 | Exclude | Incremental stream parsing (AB:401-487). The session sends a whole message; nothing streams. | F-AGT-20 |
-| F-AGT-09 | Include | Validation through the core processor and payload validator, with no wrapper of its own (AB:493-518). The check and the renderer share one implementation. | F-CORE-43, F-AGT-63 |
-| F-AGT-10 | Later | Validation against surfaces created in earlier messages (AB:520-524). The check runs as a fresh process per message, so it validates statelessly and assumes unknown surfaces exist; the renderer's processor catches the rest and reports an `error`. A later option is a check that asks the running meolli for the current surface state. | F-AGT-63, F-CORE-12 |
-| F-AGT-11 | Include | Reject-all form: a `callRendererFunction` from the session must name an agent-callable function (AB:526-528), and the Discord catalog declares none, so the check rejects every such call. | F-CORE-05 |
-| F-AGT-12 | Include | The inference format interface with one implementation, direct JSON (AB:534-570). Keeps the door open for Express without changing callers. | F-AGT-19, F-AGT-21 |
-| F-AGT-13 | Include | Catalog providers that load from a file or memory and assert the expected catalog ID and protocol version (AB:576-659). The Discord catalog is loaded this way; a mismatch is a catalog error. | F-CORE-08 |
-| F-AGT-14 | Include | `CatalogConfig`: the catalog, its transformers and the examples (AB:661-709). | F-AGT-01, F-AGT-13 |
-| F-AGT-15 | Exclude | The generator facade built around per-request capability negotiation (AB:711-756). meolli negotiates nothing (F-CORE-31). | F-AGT-17 |
-| F-AGT-16 | Exclude | The per-request processor facade (AB:758-797). The pieces it bundles (prompt text, `parse_response`) are used directly. | F-AGT-04, F-AGT-07 |
-| F-AGT-17 | Exclude | Catalog resolution from renderer capabilities (AB:803-834). No capabilities are exchanged. | F-CORE-31 |
-| F-AGT-18 | Exclude | Reading renderer capabilities from transport metadata (AB:836-860). pager carries no such metadata. | F-CORE-31 |
-| F-AGT-19 | Include | Direct JSON: `<a2ui-json>` blocks holding a JSON array of v1.0 messages, the prompt with protocol and catalog schemas, and the compile repairs (AB:868-1050). Chosen because it is the format the protocol schemas validate directly and it needs no grammar. | F-AGT-04, F-AGT-07 |
-| F-AGT-20 | Exclude | Direct JSON streaming (AB:881-892, AB:1040-1049). Nothing streams. | F-AGT-08 |
-| F-AGT-21 | Later | Express, the compact notation (AB:1054-1088; `specification/proposals/express/`). Fewer tokens and errors written for the model; its spec is still a proposal. Taken up if the composition evaluation in [roadmap.md](../roadmap.md) misses its targets. | F-AGT-12, F-AGT-24 |
-| F-AGT-22 | Exclude | Express streaming (AB:1090-1098). Nothing streams. | F-AGT-21 |
-| F-AGT-23 | Later | Express data-model compilation (AB:1102-1108). Follows F-AGT-21. | F-AGT-21 |
-| F-AGT-24 | Later | The Express grammar and parser parity (AB:1110-1114). Follows F-AGT-21. | F-AGT-21 |
+| F-AGT-07 | Include | The parser interface: detect, unwrap, compile and `parse_response`, which keeps text and payload parts in their written order (AB:282-390). A pager body from the session mixes prose and `<a2ui-json>` blocks, so meolli needs exactly this. The repairs in `unwrap` and `compile` (fences, stray line breaks) are kept. | F-AGT-19, F-AGT-44 |
+| F-AGT-08 | Exclude | Incremental stream parsing (AB:403-489). The session sends a whole message; nothing streams. | F-AGT-20 |
+| F-AGT-09 | Include | Validation through the core processor and payload validator, with no wrapper of its own (AB:495-520). The check and the renderer share one implementation. | F-CORE-43, F-AGT-63 |
+| F-AGT-10 | Later | Validation against surfaces created in earlier messages (AB:709-713). The check runs as a fresh process per message, so it validates statelessly and assumes unknown surfaces exist; the renderer's processor catches the rest and reports an `error`. A later option is a check that asks the running meolli for the current surface state. | F-AGT-63, F-CORE-12 |
+| F-AGT-11 | Include | Reject-all form: a `callRendererFunction` from the session must name an agent-callable function (AB:736-738), and the Discord catalog declares none, so the check rejects every such call. | F-CORE-05 |
+| F-AGT-12 | Include | The inference format interface with one implementation, direct JSON (AB:744-780). Keeps the door open for Express without changing callers. | F-AGT-19, F-AGT-21 |
+| F-AGT-13 | Include | Catalog providers that load from a file or memory and assert the expected catalog ID and protocol version (AB:786-869). The Discord catalog is loaded this way; a mismatch is a catalog error. | F-CORE-08 |
+| F-AGT-14 | Include | `CatalogConfig`: the catalog, its transformers and the examples (AB:871-919). | F-AGT-01, F-AGT-13 |
+| F-AGT-15 | Exclude | The generator facade built around per-request capability negotiation (AB:921-982). meolli negotiates nothing (F-CORE-31). | F-AGT-17 |
+| F-AGT-16 | Exclude | The per-request processor facade (AB:984-1084). The pieces it bundles (prompt text, `parse_response`) are used directly. | F-AGT-04, F-AGT-07 |
+| F-AGT-17 | Exclude | Catalog resolution from renderer capabilities (AB:1090-1121). No capabilities are exchanged. | F-CORE-31 |
+| F-AGT-18 | Exclude | Reading renderer capabilities from transport metadata (AB:1123-1147). pager carries no such metadata. | F-CORE-31 |
+| F-AGT-19 | Include | Direct JSON: `<a2ui-json>` blocks holding a JSON array of v1.0 messages, the prompt with protocol and catalog schemas, and the compile repairs (AB:1165-1347). Chosen because it is the format the protocol schemas validate directly and it needs no grammar. | F-AGT-04, F-AGT-07 |
+| F-AGT-20 | Exclude | Direct JSON streaming (AB:1178-1189, AB:1337-1346). Nothing streams. | F-AGT-08 |
+| F-AGT-21 | Later | Express, the compact notation (AB:1351-1385; `specification/proposals/express/`). Fewer tokens and errors written for the model; its spec is still a proposal. Taken up if the composition evaluation in [roadmap.md](../roadmap.md) misses its targets. | F-AGT-12, F-AGT-24 |
+| F-AGT-22 | Exclude | Express streaming (AB:1387-1395). Nothing streams. | F-AGT-21 |
+| F-AGT-23 | Later | Express data-model compilation (AB:1399-1405). Follows F-AGT-21. | F-AGT-21 |
+| F-AGT-24 | Later | The Express grammar and parser parity (AB:1407-1411). Follows F-AGT-21. | F-AGT-21 |
 | F-AGT-25 | Exclude | Legacy v0.8 schema manager and toolset. New SDKs must not implement legacy runners (HG:25). | F-CORE-07 |
-| F-AGT-26 | Exclude | The typesafe builder for statically typed code (TB:25, TB:153-216). Surfaces are written by language-model sessions, not by Rust code. | F-AGT-54 |
+| F-AGT-26 | Exclude | The typesafe builder for statically typed code (TB:73). Surfaces are written by language-model sessions, not by Rust code. | F-AGT-54 |
 | F-AGT-27 | Exclude | A2A extension URIs. meolli's transport is pager, not A2A. | none |
 | F-AGT-28 | Exclude | A2A data parts. A2A only. | none |
 | F-AGT-29 | Exclude | A2A part serialization. A2A only. | none |
@@ -71,32 +71,32 @@ Decision values are the same as in [core.md](core.md#decisions): **Include**, **
 | F-AGT-34 | Exclude | ADK event converter. ADK only. | none |
 | F-AGT-35 | Exclude | ADK subagent surface map. ADK only. | none |
 | F-AGT-36 | Exclude | ADK executor lifecycle. ADK only. | none |
-| F-AGT-37 | Exclude | Agent-side renderer state across turns (ARA:26-32). meolli's renderer holds the real state; a second copy on the agent side would only drift. | F-AGT-10 |
-| F-AGT-38 | Exclude | Attaching renderer state to an in-process renderer (ARA:26-32, ARA:68-84). For apps that are agent and renderer in one process; the session and meolli are separate. | F-AGT-37 |
+| F-AGT-37 | Exclude | Agent-side renderer state across turns (ARA:23-29). meolli's renderer holds the real state; a second copy on the agent side would only drift. | F-AGT-10 |
+| F-AGT-38 | Exclude | Attaching renderer state to an in-process renderer (ARA:23-29, ARA:45-61). For apps that are agent and renderer in one process; the session and meolli are separate. | F-AGT-37 |
 | F-AGT-39 | Exclude | Injecting a surface's data model into the prompt. Not specified at its blueprint anchor and marked uncovered upstream. The data model reaches the session with actions instead (F-AGT-59). | F-AGT-59 |
-| F-AGT-40 | Exclude | Streamed answers for agent-and-renderer apps (ARA:34-38). Nothing streams. | F-AGT-38 |
+| F-AGT-40 | Exclude | Streamed answers for agent-and-renderer apps (ARA:31-35). Nothing streams. | F-AGT-38 |
 | F-AGT-41 | Exclude | Agent functions and their registry (AF:53-107). The Discord catalog declares no agent function and pager carries no RPC. | F-CORE-24 |
 | F-AGT-42 | Exclude | The agent-side RPC loop (AF:31-47). No RPC. | F-AGT-41 |
-| F-AGT-44 | Include | Format-locked tags: the parser reads only `<a2ui-json>`; any other tag is text (AB:284, AB:323). Part of F-AGT-07. | F-AGT-07 |
-| F-AGT-45 | Exclude | Tolerance inside a streamed block (AB:416-424). For whole messages, an unreadable block is a parse error reported by the check. | F-AGT-20 |
+| F-AGT-44 | Include | Format-locked tags: the parser reads only `<a2ui-json>`; any other tag is text (AB:286, AB:325). Part of F-AGT-07. | F-AGT-07 |
+| F-AGT-45 | Exclude | Tolerance inside a streamed block (AB:418-426). For whole messages, an unreadable block is a parse error reported by the check. | F-AGT-20 |
 | F-AGT-46 | Exclude | Express streaming resilience. Nothing streams. | F-AGT-22 |
-| F-AGT-47 | Later | Express decompile and recompile round trip (AB:1175-1184). Follows F-AGT-21. | F-AGT-21 |
+| F-AGT-47 | Later | Express decompile and recompile round trip (AB:1489-1498). Follows F-AGT-21. | F-AGT-21 |
 | F-AGT-48 | Later | Parse-time scaling budgets. Surfaces are small (40 components at most); measured only if parsing cost ever shows up. | F-AGT-19 |
-| F-AGT-49 | Include | Examples are validated against the catalog when the skill document is generated (AB:1123-1126), so the skill never teaches a broken example. | F-AGT-06, F-AGT-50 |
-| F-AGT-50 | Include | Examples rendered in order under `### Examples:` (AB:177-182). | F-AGT-04 |
+| F-AGT-49 | Include | Examples are validated against the catalog when the skill document is generated (AB:1420-1423), so the skill never teaches a broken example. | F-AGT-06, F-AGT-50 |
+| F-AGT-50 | Include | Examples rendered in order under `### Examples:` (AB:179-184). | F-AGT-04 |
 | F-AGT-51 | Later | Express inline `createSurface` compilation. Follows F-AGT-21. | F-AGT-21 |
 | F-AGT-52 | Later | Express argument ordering. Follows F-AGT-21. | F-AGT-21 |
 | F-AGT-53 | Later | Express function call compilation. Follows F-AGT-21. | F-AGT-21 |
 | F-AGT-54 | Exclude | Builder component references. Follows F-AGT-26. | F-AGT-26 |
-| F-AGT-55 | Include | Narrowed to what its tagged conformance cases test: the file-system provider loading one file, failing on a missing file and on malformed JSON. The recursive discovery in the title is not in the pinned blueprint (AB:604-630 loads one path) and is not implemented. | F-AGT-13 |
+| F-AGT-55 | Include | Narrowed to what its tagged conformance cases test: the file-system provider loading one file, failing on a missing file and on malformed JSON. The recursive discovery in the title is not in the pinned blueprint (AB:814-840 loads one path) and is not implemented. | F-AGT-13 |
 | F-AGT-56 | Exclude | Agent-side delete and recreate tracking. Follows F-AGT-37; the renderer handles recreate through F-CORE-01 and F-CORE-04. | F-AGT-37 |
 | F-AGT-57 | Include | Inbound actions reach the session as text in the format below. The pinned sources route actions to callbacks as objects (AF:187-194) and specify no text for a model, so meolli defines it. | F-CORE-23 |
-| F-AGT-58 | Include | Inbound errors reach the session as text in the format below, written so the session can fix and resend (SP:1412-1436). No text format is specified upstream. | F-CORE-26 |
-| F-AGT-59 | Include | When a surface has `sendDataModel`, the data-model envelope travels with the action text, so the session sees modal and select values (SP:1638-1645). | F-CORE-32 |
+| F-AGT-58 | Include | Inbound errors reach the session as text in the format below, written so the session can fix and resend (SP:1431-1455). No text format is specified upstream. | F-CORE-26 |
+| F-AGT-59 | Include | When a surface has `sendDataModel`, the data-model envelope travels with the action text, so the session sees modal and select values (SP:1671-1678). | F-CORE-32 |
 | F-AGT-60 | Exclude | Inbound `callAgentFunction` dispatch (AF:113-149). No agent functions. | F-AGT-41 |
 | F-AGT-61 | Exclude | Outbound `callRendererFunction` correlation (AF:197-267). No renderer functions. | F-AGT-11 |
 | F-AGT-62 | Exclude | ADK RPC routing. ADK only. | none |
-| F-AGT-63 | Include | Agent-side output validation: undeclared components and functions, missing or undeclared properties, broken graphs (AF:155; AB:499-507). This is the check. | F-AGT-09 |
+| F-AGT-63 | Include | Agent-side output validation: undeclared components and functions, missing or undeclared properties, broken graphs (AF:155; AB:501-509). This is the check. | F-AGT-09 |
 | F-AGT-64 | Exclude | ADK part converter. ADK only. | none |
 
 ## The skill document
@@ -191,7 +191,7 @@ Which pager fields carry the sender and the reply address is in [relay-peer.md](
 - The text formats for actions and errors are meolli's to define; the pinned sources specify callbacks, not text (AF:187-194).
 - `meolli send` wraps the check and `pager send` so the check cannot be skipped by accident.
 
-Counter-evidence considered: Express is the default format of the official generator facades (AB:734, AB:775) and is designed to cost fewer tokens. It was not chosen first because its specification is still a proposal and it needs a grammar, compiler and decompiler; direct JSON validates against the protocol schemas directly. Express stays a lever, third after catalog descriptions and examples, if the evaluation in [roadmap.md](../roadmap.md) falls short. A stateful check (F-AGT-10) was also considered; a fresh process per message cannot hold state, and the renderer already reports what the stateless check misses.
+Counter-evidence considered: Express is the default format of the official generator facades (AB:945, AB:1003) and is designed to cost fewer tokens. It was not chosen first because its specification is still a proposal and it needs a grammar, compiler and decompiler; direct JSON validates against the protocol schemas directly. Express stays a lever, third after catalog descriptions and examples, if the evaluation in [roadmap.md](../roadmap.md) falls short. A stateful check (F-AGT-10) was also considered; a fresh process per message cannot hold state, and the renderer already reports what the stateless check misses.
 
 Affected: F-AGT-04, F-AGT-06, F-AGT-07, F-AGT-10, F-AGT-19, F-AGT-21, F-AGT-57, F-AGT-58, F-AGT-63. Affected cases: `agent/direct_json/*.yaml` (except streaming and scaling), the direct JSON cases of `agent/skill.yaml` and `agent/request_processor.yaml` run; `agent/express/**`, streaming suites and `agent/agent_functions.yaml` are skipped (rules in [conformance.md](conformance.md#rules)).
 

@@ -101,6 +101,8 @@ pub struct ActionSource<'a> {
     pub surface_id: &'a str,
     /// The component that carries the action.
     pub component_id: &'a str,
+    /// The component's catalog, when it is not the surface's default one.
+    pub catalog_id: Option<&'a str>,
     /// The data scope, `/` for the surface root.
     pub data_path: &'a str,
 }
@@ -165,6 +167,9 @@ pub fn dispatch_action(
     body.insert("name".to_owned(), json!(name));
     body.insert("surfaceId".to_owned(), json!(surface));
     body.insert("sourceComponentId".to_owned(), json!(source.component_id));
+    if let Some(catalog) = source.catalog_id {
+        body.insert("catalogId".to_owned(), json!(catalog));
+    }
     body.insert("timestamp".to_owned(), json!(at.as_str()));
     body.insert("context".to_owned(), Value::Object(context));
     if let Some(written) = event.get("userMessage").filter(|v| !v.is_null()) {
@@ -250,6 +255,7 @@ mod tests {
         ActionSource {
             surface_id: "s",
             component_id: "btn",
+            catalog_id: None,
             data_path,
         }
     }

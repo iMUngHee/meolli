@@ -392,13 +392,18 @@ fn alt_text(own: Option<&Value>, labelled: &Node) -> Option<Value> {
     if let Some(own) = own.filter(|v| v.is_string()) {
         return Some(own.clone());
     }
-    let Some(Prop::Object(accessibility)) = labelled.props.get("@accessibility") else {
+    label(labelled).map(Value::String)
+}
+
+/// The resolved `@accessibility.label`.
+pub(crate) fn label(node: &Node) -> Option<String> {
+    let Some(Prop::Object(accessibility)) = node.props.get("@accessibility") else {
         return None;
     };
-    accessibility
-        .get("label")
-        .and_then(plain)
-        .filter(Value::is_string)
+    match accessibility.get("label").and_then(plain)? {
+        Value::String(label) => Some(label),
+        _ => None,
+    }
 }
 
 fn gallery_items(gallery: &Node) -> Option<Value> {

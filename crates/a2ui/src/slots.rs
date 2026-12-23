@@ -11,6 +11,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use jsonschema::Validator;
 use serde_json::{Value, json};
 
+use crate::coerce::Coercion;
 use crate::schema::{self, Bundled, pointer_token};
 use crate::{A2uiError, ErrorKind};
 
@@ -51,12 +52,9 @@ pub(crate) enum Slot {
     ChildList,
     /// An action, resolved when it is invoked.
     Action,
-    /// A dynamic value: a literal, a data binding or a function call. `boolean` values are
-    /// coerced to booleans when resolved.
-    Dynamic {
-        /// Whether the value is a `DynamicBoolean`.
-        boolean: bool,
-    },
+    /// A dynamic value: a literal, a data binding or a function call, and what its value
+    /// becomes when resolved.
+    Dynamic(Coercion),
 }
 
 impl Slot {
@@ -70,8 +68,9 @@ impl Slot {
             Self::ChildList => 0,
             Self::Child => 1,
             Self::Action => 2,
-            Self::Dynamic { boolean: true } => 3,
-            Self::Dynamic { boolean: false } => 4,
+            Self::Dynamic(Coercion::Boolean) => 3,
+            Self::Dynamic(Coercion::String) => 4,
+            Self::Dynamic(Coercion::None) => 5,
         }
     }
 }
@@ -154,7 +153,7 @@ impl SchemaRoot {
             "ComponentId" | "Child" => Some(Slot::Child),
             "ChildList" => Some(Slot::ChildList),
             "Action" => Some(Slot::Action),
-            "DataBinding" | "FunctionCall" => Some(Slot::Dynamic { boolean: false }),
+            "DataBinding" | "FunctionCall" => Some(Slot::Dynamic(Coercion::None)),
             _ => None,
         }
     }
@@ -210,11 +209,26 @@ impl SchemaRoot {
             .is_some_and(|name| matches!(name, "DataBinding" | "FunctionCall"))
     }
 
-    fn is_boolean_branch(&self, branch: &Value) -> bool {
-        self.through_aliases(branch)
-            .get("type")
-            .and_then(Value::as_str)
-            == Some("boolean")
+    /// What a union of bindings and `literals` turns a bound value into: the one type all
+    /// its literals have, when that is a boolean or a string.
+    fn coercion<'a>(&self, literals: impl IntoIterator<Item = &'a Value>) -> Coercion {
+        let mut coercions = literals.into_iter().map(|branch| {
+            match self
+                .through_aliases(branch)
+                .get("type")
+                .and_then(Value::as_str)
+            {
+                Some("boolean") => Coercion::Boolean,
+                Some("string") => Coercion::String,
+                _ => Coercion::None,
+            }
+        });
+        let first = coercions.next().unwrap_or(Coercion::None);
+        if coercions.all(|other| other == first) {
+            first
+        } else {
+            Coercion::None
+        }
     }
 
     /// The slots in `value`, read against the subschema at `pointer`, after settling
@@ -325,8 +339,8 @@ impl SchemaRoot {
 /// Keeps one slot per position and settles slots whose positions nest, independently of
 /// the order the schema lists them in:
 ///
-/// - at one position, `ChildList`, `Child`, `Action`, boolean `Dynamic`, `Dynamic` win in
-///   that order;
+/// - at one position, `ChildList`, `Child`, `Action`, `Dynamic` of a boolean, of a
+///   string and of anything else win in that order;
 /// - a graph slot ends the walk: nothing below it is kept;
 /// - an `Action` with a graph slot below it gives way to it; otherwise it drops the value
 ///   slots below it, as an action is resolved whole when it is invoked;
@@ -533,8 +547,7 @@ impl<'a> Walk<'a> {
             .enumerate()
             .filter(|(i, _)| !binding[*i])
             .collect();
-        let boolean =
-            !literals.is_empty() && literals.iter().all(|(_, b)| self.root.is_boolean_branch(b));
+        let coercion = self.root.coercion(literals.iter().map(|(_, b)| *b));
         if !is_binding_shape(value)
             && let Some((i, branch)) = literals
                 .iter()
@@ -546,7 +559,7 @@ impl<'a> Walk<'a> {
                 return Ok(());
             }
         }
-        self.push(path, Slot::Dynamic { boolean });
+        self.push(path, Slot::Dynamic(coercion));
         Ok(())
     }
 }
@@ -587,8 +600,9 @@ mod tests {
 
     const NONE: [(String, Slot); 0] = [];
     const CHILD: Slot = Slot::Child;
-    const DYNAMIC: Slot = Slot::Dynamic { boolean: false };
-    const BOOLEAN: Slot = Slot::Dynamic { boolean: true };
+    const DYNAMIC: Slot = Slot::Dynamic(Coercion::None);
+    const BOOLEAN: Slot = Slot::Dynamic(Coercion::Boolean);
+    const STRING: Slot = Slot::Dynamic(Coercion::String);
 
     fn at(path: &str, slot: Slot) -> (String, Slot) {
         (path.to_owned(), slot)
@@ -645,11 +659,11 @@ mod tests {
         let written = json!({"@call": "f", "args": {"child": "x"}});
         assert_eq!(slots_of(&call, &written), [at("/p", DYNAMIC)]);
         let string = catalog(&json!({"$ref": "common_types.json#/$defs/DynamicString"}));
-        assert_eq!(slots_of(&string, &json!("hello")), [at("/p", DYNAMIC)]);
+        assert_eq!(slots_of(&string, &json!("hello")), [at("/p", STRING)]);
     }
 
     #[test]
-    fn boolean_unions_need_boolean_literals_seen_through_aliases() {
+    fn a_union_takes_the_one_type_of_its_literals_seen_through_aliases() {
         let boolean = catalog(&json!({"$ref": "common_types.json#/$defs/DynamicBoolean"}));
         assert_eq!(slots_of(&boolean, &json!(true)), [at("/p", BOOLEAN)]);
         let value = catalog(&json!({"$ref": "common_types.json#/$defs/DynamicValue"}));
@@ -734,12 +748,17 @@ mod tests {
             );
         }
         let boolean = json!({"$ref": "common_types.json#/$defs/DynamicBoolean"});
-        for parts in [[&value, &boolean], [&boolean, &value]] {
+        let string = json!({"$ref": "common_types.json#/$defs/DynamicString"});
+        for (parts, slot) in [
+            ([&value, &boolean], BOOLEAN),
+            ([&boolean, &value], BOOLEAN),
+            ([&value, &string], STRING),
+            ([&string, &value], STRING),
+            ([&boolean, &string], BOOLEAN),
+            ([&string, &boolean], BOOLEAN),
+        ] {
             let c = catalog(&json!({"allOf": parts}));
-            assert_eq!(
-                slots_of(&c, &json!({"@path": "/flag"})),
-                [at("/p", BOOLEAN)]
-            );
+            assert_eq!(slots_of(&c, &json!({"@path": "/v"})), [at("/p", slot)]);
         }
         let flag = json!({"type": "object", "properties": {"flag": {"$ref": "common_types.json#/$defs/DynamicBoolean"}}});
         for parts in [[&value, &flag], [&flag, &value]] {
@@ -829,10 +848,6 @@ mod tests {
                 json!({"$ref": "#/$defs/a2uiCommonType_ComponentId"}),
                 json!({}),
             ),
-            (
-                json!({"$ref": "#/$defs/a2uiFunctionCallEnvelope"}),
-                json!({}),
-            ),
         ];
         let refused = refused.into_iter().chain([
             (json!({"allOf": [{"$ref": "#target"}]}), json!({})),
@@ -882,6 +897,6 @@ mod tests {
             .into_iter()
             .map(|f| (f.path, f.slot))
             .collect::<Vec<_>>();
-        assert_eq!(found, [at("/hidden", BOOLEAN), at("/label", DYNAMIC)]);
+        assert_eq!(found, [at("/hidden", BOOLEAN), at("/label", STRING)]);
     }
 }

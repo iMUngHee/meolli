@@ -82,7 +82,6 @@ impl StoredComponent {
 pub struct Surface {
     id: String,
     default_catalog: Option<String>,
-    catalogs: Vec<String>,
     send_data_model: bool,
     metadata: Option<Value>,
     components: BTreeMap<String, StoredComponent>,
@@ -90,6 +89,19 @@ pub struct Surface {
 }
 
 impl Surface {
+    fn action_source<'a>(&'a self, action: &'a NodeAction) -> ActionSource<'a> {
+        ActionSource {
+            surface_id: action.surface_id(),
+            component_id: action.component_id(),
+            catalog_id: self
+                .components
+                .get(action.component_id())
+                .map(|component| component.catalog_id.as_str())
+                .filter(|id| self.default_catalog.as_deref() != Some(id)),
+            data_path: action.data_path(),
+        }
+    }
+
     /// The surface ID.
     #[must_use]
     pub fn id(&self) -> &str {
@@ -309,11 +321,7 @@ impl Preview<'_> {
         }
         crate::action::dispatch_action(
             action.action(),
-            &ActionSource {
-                surface_id: action.surface_id(),
-                component_id: action.component_id(),
-                data_path: action.data_path(),
-            },
+            &self.surface.action_source(action),
             &self.surface.data_model,
             metadata,
             at,
@@ -414,21 +422,21 @@ pub fn check_catalog_version(catalog_id: &str, version: Option<&str>) -> Result<
     )))
 }
 
-/// Picks the catalog an item belongs to: the one it names, which the surface must support,
+/// Picks the catalog an item belongs to: the one it names, which the processor must hold,
 /// else the surface default.
 ///
 /// # Errors
 ///
-/// A [`ErrorKind::Catalog`] error when the named catalog is not supported by the surface,
+/// A [`ErrorKind::Catalog`] error when the processor does not hold the named catalog,
 /// or when nothing is named and the surface has no default.
 pub fn select_catalog<'a>(
     named: Option<&'a str>,
     default: Option<&'a str>,
-    supported: &[String],
+    is_held: impl FnOnce(&str) -> bool,
     surface_id: &str,
 ) -> Result<&'a str, A2uiError> {
     match (named, default) {
-        (Some(id), _) if supported.iter().any(|s| s == id) => Ok(id),
+        (Some(id), _) if is_held(id) => Ok(id),
         (Some(id), _) => Err(catalog_error(format!(
             "Catalog not found: {id}. Catalog '{id}' is not supported by surface '{surface_id}'."
         ))),
@@ -558,11 +566,7 @@ impl<H: PreCommit> MessageProcessor<H> {
         let surface = self.existing(action.surface_id())?;
         crate::action::dispatch_action(
             action.action(),
-            &ActionSource {
-                surface_id: action.surface_id(),
-                component_id: action.component_id(),
-                data_path: action.data_path(),
-            },
+            &surface.action_source(action),
             &surface.data_model,
             metadata,
             at,
@@ -579,8 +583,7 @@ impl<H: PreCommit> MessageProcessor<H> {
             .map_err(|refusal| refusal.for_surface(&candidate.id))
     }
 
-    /// Adds a catalog. Surfaces created afterwards may use it; existing surfaces keep the
-    /// catalogs they were created with.
+    /// Adds a catalog, for the surfaces the processor already holds and for later ones.
     ///
     /// # Errors
     ///
@@ -773,7 +776,6 @@ impl<H: PreCommit> MessageProcessor<H> {
         let mut surface = Surface {
             id: surface_id.to_owned(),
             default_catalog: catalog_id,
-            catalogs: self.catalogs.keys().cloned().collect(),
             send_data_model,
             metadata,
             components: BTreeMap::new(),
@@ -911,7 +913,7 @@ impl<H: PreCommit> MessageProcessor<H> {
         let catalog_id = select_catalog(
             named,
             surface.default_catalog.as_deref(),
-            &surface.catalogs,
+            |id| self.catalogs.contains_key(id),
             &surface.id,
         )?
         .to_owned();
@@ -930,6 +932,13 @@ impl<H: PreCommit> MessageProcessor<H> {
         }
 
         let schema_instance = schema_instance(catalog, &type_name, fields, &properties);
+        // Before the schema, which reports a broken call or binding only as no matching branch.
+        self.check_values(
+            surface,
+            &Value::Object(properties.clone()),
+            "",
+            allow_unknown,
+        )?;
         check_declared_component(
             catalog,
             &catalog_id,
@@ -940,12 +949,6 @@ impl<H: PreCommit> MessageProcessor<H> {
             allow_unknown,
         )?;
 
-        self.check_values(
-            surface,
-            &Value::Object(properties.clone()),
-            "",
-            allow_unknown,
-        )?;
         if let Some(accessibility) = envelope.get("accessibility") {
             crate::validate_common_type("AccessibilityAttributes", accessibility)
                 .map_err(|e| e.within("/@accessibility"))?;
@@ -1000,7 +1003,7 @@ impl<H: PreCommit> MessageProcessor<H> {
             let call_catalog = select_catalog(
                 named_call,
                 surface.default_catalog.as_deref(),
-                &surface.catalogs,
+                |id| self.catalogs.contains_key(id),
                 &surface.id,
             )
             .map_err(|e| e.within(&path))?;
@@ -1381,6 +1384,41 @@ mod tests {
     }
 
     #[test]
+    fn an_action_names_a_catalog_other_than_the_default() {
+        let button = |id: &str| {
+            let action = json!({"$ref": "common_types.json#/$defs/Action"});
+            Catalog::from_json(
+                &json!({"protocolVersion": "1.0", "catalogId": id, "components": {
+                    "Go": {"type": "object", "properties": {"component": {"const": "Go"}, "action": action}}
+                }}),
+                &CatalogOptions::default(),
+            )
+            .unwrap()
+        };
+        let mut p = MessageProcessor::new(vec![button("a")], None).unwrap();
+        p.process(
+            &json!({"version": "1.0", "createSurface": {"surfaceId": "s", "catalogId": "a"}}),
+        )
+        .unwrap();
+        p.add_catalog(button("b")).unwrap();
+        let at = Timestamp::parse("2026-12-06T10:15:30Z").unwrap();
+        for (named, expected) in [("a", None), ("b", Some("b"))] {
+            p.process(&json!({"version": "1.0", "updateComponents": {"surfaceId": "s", "components": [
+                {"id": "root", "component": "Go", "@catalogId": named, "action": {"event": {"name": "go"}}}
+            ]}}))
+            .unwrap();
+            let root = p.view("s").unwrap().resolve(10).unwrap().root.unwrap();
+            let Some(crate::Prop::Action(action)) = root.props.get("action") else {
+                panic!("no action")
+            };
+            let sent = p.dispatch(action, None, &at).unwrap();
+            crate::validate_outbound(&sent).unwrap();
+            let catalog = sent["action"].get("catalogId").and_then(Value::as_str);
+            assert_eq!(catalog, expected);
+        }
+    }
+
+    #[test]
     fn a_refused_inline_create_creates_nothing() {
         let mut p = MessageProcessor::new(vec![catalog()], Some(ValidationConfig::STRICT)).unwrap();
         let bad = json!({"version": "1.0", "createSurface": {"surfaceId": "t", "catalogId": "c", "dataModel": {"a": 1}, "components": [{"id": "root", "component": "Text"}]}});
@@ -1557,21 +1595,18 @@ mod tests {
 
     #[test]
     fn selects_named_then_default_catalogs() {
-        let supported = vec!["a".to_owned(), "b".to_owned()];
+        let is_held = |id: &str| ["a", "b"].contains(&id);
         assert_eq!(
-            select_catalog(Some("b"), Some("a"), &supported, "s").unwrap(),
+            select_catalog(Some("b"), Some("a"), is_held, "s").unwrap(),
             "b"
         );
-        assert_eq!(
-            select_catalog(None, Some("a"), &supported, "s").unwrap(),
-            "a"
-        );
-        let e = select_catalog(Some("x"), Some("a"), &supported, "s").unwrap_err();
+        assert_eq!(select_catalog(None, Some("a"), is_held, "s").unwrap(), "a");
+        let e = select_catalog(Some("x"), Some("a"), is_held, "s").unwrap_err();
         assert!(
             e.message()
                 .contains("Catalog 'x' is not supported by surface 's'."),
             "{e}"
         );
-        select_catalog(None, None, &supported, "s").unwrap_err();
+        select_catalog(None, None, is_held, "s").unwrap_err();
     }
 }

@@ -72,6 +72,11 @@ impl ValidationConfig {
     }
 }
 
+/// The most nodes a component graph may expand to, counting a component once for every path
+/// that reaches it. A few components that list each other several times over stay within the
+/// depth limit and still expand without end.
+const MAX_EXPANDED_NODES: usize = 10_000;
+
 /// One component of a candidate graph, as the graph checks see it.
 #[derive(Debug, Clone)]
 pub(crate) struct GraphNode {
@@ -178,8 +183,9 @@ pub(crate) fn check_composition(
     Ok(())
 }
 
-/// The topology checks: root presence, dangling references, cycles and depth, and
-/// reachability from the root, in that order, each relaxable by `config`.
+/// The topology checks: root presence, dangling references, cycles and depth, reachability
+/// from the root, and the expanded size, in that order. `config` relaxes all but cycles and
+/// size.
 pub(crate) fn check_topology(
     graph: &BTreeMap<String, GraphNode>,
     config: ValidationConfig,
@@ -205,7 +211,7 @@ pub(crate) fn check_topology(
             }
         }
     }
-    check_cycles(
+    let expanded = check_cycles(
         graph,
         config.depth_limit(),
         has_root && !config.allow_missing_root,
@@ -220,6 +226,12 @@ pub(crate) fn check_topology(
                 ),
             ));
         }
+    }
+    if expanded > MAX_EXPANDED_NODES {
+        return Err(A2uiError::new(
+            ErrorKind::Recursion,
+            format!("Expanded component tree limit exceeded: node count > {MAX_EXPANDED_NODES}"),
+        ));
     }
     Ok(())
 }
@@ -256,12 +268,13 @@ fn reachable_from_root(graph: &BTreeMap<String, GraphNode>) -> BTreeSet<&str> {
 
 /// Fails on a cycle and on a path deeper than `max_depth` child links. With `from_root`
 /// the walk starts at the root, so a cycle the root cannot reach is left to the
-/// reachability check; otherwise it starts at every component.
+/// reachability check; otherwise it starts at every component. Returns the largest number of
+/// nodes a walked component expands to.
 fn check_cycles(
     graph: &BTreeMap<String, GraphNode>,
     max_depth: usize,
     from_root: bool,
-) -> Result<(), A2uiError> {
+) -> Result<usize, A2uiError> {
     let mut walk = Walk {
         graph,
         max_depth,
@@ -269,28 +282,37 @@ fn check_cycles(
         stack: Vec::new(),
     };
     if from_root {
-        walk.visit(ROOT_ID)?;
-    } else {
-        for id in graph.keys() {
-            walk.visit(id)?;
-        }
+        return Ok(walk.visit(ROOT_ID)?.expanded);
     }
-    Ok(())
+    let mut largest = 0;
+    for id in graph.keys() {
+        largest = largest.max(walk.visit(id)?.expanded);
+    }
+    Ok(largest)
 }
 
-/// A depth-first walk that remembers each finished component's depth (the longest chain of
-/// child links below it) and the path it is on.
+/// What the walk found below one component.
+#[derive(Clone, Copy)]
+struct Below {
+    /// The longest chain of child links.
+    depth: usize,
+    /// The nodes the component expands to, itself included.
+    expanded: usize,
+}
+
+/// A depth-first walk that remembers what is below each finished component and the path it
+/// is on.
 struct Walk<'a> {
     graph: &'a BTreeMap<String, GraphNode>,
     max_depth: usize,
-    done: BTreeMap<&'a str, usize>,
+    done: BTreeMap<&'a str, Below>,
     stack: Vec<&'a str>,
 }
 
 impl<'a> Walk<'a> {
-    fn visit(&mut self, id: &'a str) -> Result<usize, A2uiError> {
-        if let Some(depth) = self.done.get(id) {
-            return Ok(*depth);
+    fn visit(&mut self, id: &'a str) -> Result<Below, A2uiError> {
+        if let Some(below) = self.done.get(id) {
+            return Ok(*below);
         }
         if let Some(start) = self.stack.iter().position(|s| *s == id) {
             let mut cycle: Vec<&str> = self.stack[start..].to_vec();
@@ -301,10 +323,14 @@ impl<'a> Walk<'a> {
             ));
         }
         let Some(node) = self.graph.get(id) else {
-            return Ok(0);
+            return Ok(Below {
+                depth: 0,
+                expanded: 1,
+            });
         };
         self.stack.push(id);
         let mut depth = 0;
+        let mut expanded: usize = 1;
         for child in &node.children {
             if child.id == id {
                 return Err(A2uiError::new(
@@ -312,7 +338,9 @@ impl<'a> Walk<'a> {
                     format!("Self-reference detected: component '{id}' lists itself as a child"),
                 ));
             }
-            depth = depth.max(self.visit(&child.id)? + 1);
+            let below = self.visit(&child.id)?;
+            depth = depth.max(below.depth + 1);
+            expanded = expanded.saturating_add(below.expanded);
         }
         self.stack.pop();
         if depth > self.max_depth {
@@ -324,8 +352,9 @@ impl<'a> Walk<'a> {
                 ),
             ));
         }
-        self.done.insert(id, depth);
-        Ok(depth)
+        let below = Below { depth, expanded };
+        self.done.insert(id, below);
+        Ok(below)
     }
 }
 
@@ -432,6 +461,36 @@ mod tests {
             check_topology(&chain(5), config).unwrap_err().kind(),
             ErrorKind::Recursion
         );
+    }
+
+    #[test]
+    fn a_graph_expands_only_so_far() {
+        // Each level lists the next one ten times: n levels expand to 1 + 10 + ... + 10^(n-1).
+        let fan = |levels: usize| {
+            let mut nodes = BTreeMap::new();
+            for i in 0..levels {
+                let id = if i == 0 {
+                    ROOT_ID.to_owned()
+                } else {
+                    format!("l{i}")
+                };
+                let child = format!("l{}", i + 1);
+                let children = if i + 1 < levels {
+                    vec![child.as_str(); 10]
+                } else {
+                    vec![]
+                };
+                nodes.insert(id, node("Column", &children, Some(i)));
+            }
+            nodes
+        };
+        for config in [ValidationConfig::STRICT, ValidationConfig::RELAXED] {
+            check_topology(&fan(4), config).unwrap();
+            for levels in [5, 40] {
+                let e = check_topology(&fan(levels), config).unwrap_err();
+                assert_eq!(e.code(), "RECURSION_LIMIT_EXCEEDED");
+            }
+        }
     }
 
     #[test]

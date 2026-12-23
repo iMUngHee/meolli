@@ -100,7 +100,7 @@ Slot rules:
 - Minimums: `minValues: 0` on a select, `FileUpload` or `CheckboxGroup` requires `required: false` (reference.mdx:313, 2241, 2457), and `minValues` may not exceed `maxValues`. For entity selects, a non-empty bound selection must have between `minValues` and `maxValues` entries, because Discord's range applies to the `default_values` array (reference.mdx:618); an empty selection sends no `default_values`.
 - Forwarding uploads: a `FileUpload`'s bound path must be read by its `Modal.action` context or the surface must set `sendDataModel`; otherwise the uploaded files could never reach the agent.
 - Bound values: a value bound to an input must have the type in [Input values and actions](#input-values-and-actions) (or be absent, meaning nothing selected); a default that names an option not in `options`, or a mistyped value, is a `VALIDATION_FAILED` at the property's binding.
-- Dynamic values: every dynamic value the renderer reads must resolve to its type. A `DynamicString` that resolves to something other than a string is refused; `TextDisplay.content`, `Thumbnail.url`, `Label.label`, `Modal.title` and a link button's `url` must resolve to a string; a bound `options` or `items` array must hold objects of the catalog's item shape, with the same fields and types as the literal form. Without this rule the renderer would leave a field out and Discord would refuse the message.
+- Dynamic values: every dynamic value the renderer reads must resolve to its type. A `DynamicString` takes any value but `null` as text ([core.md](../a2ui/core.md), F-CORE-45), and its length and URL are checked after that; `TextDisplay.content`, `Thumbnail.url`, `Label.label`, `Modal.title` and a link button's `url` must not resolve to `null`; a bound `options` or `items` array must hold objects of the catalog's item shape, with the same fields and types as the literal form. Without this rule the renderer would leave a field out and Discord would refuse the message.
 
 Count and length limits (line numbers in the field table below):
 
@@ -127,12 +127,12 @@ When a placement breaks both the child's `allowedParents` and the parent's `allo
 
 The catalog document is checked against `specification/v1_0/json/catalog_definition.json` and the spec's catalog rules (SP is `specification/v1_0/docs/a2ui_protocol.md` in the A2UI checkout):
 
-- `catalogId` is required and equals `$id` (SP:541-546); `protocolVersion` is `"1.0"` (F-CORE-08).
-- Root keys are limited to the allowed set (SP:643-656).
-- Each component's `component` property is a `const` equal to its map key (SP:604-616), and no component is named `Surface` (the `propertyNames` rule in `catalog_definition.json`).
-- External `$ref` targets only `common_types.json` definitions (SP:585-603); component-local shapes (emoji, select options, gallery items) are written inline.
+- `catalogId` is required and equals `$id` (SP:545-550); `protocolVersion` is `"1.0"` (F-CORE-08).
+- Root keys are limited to the allowed set (SP:649-662).
+- Each component's `component` property is a `const` equal to its map key (SP:610-622), and no component is named `Surface` (the `propertyNames` rule in `catalog_definition.json`).
+- External `$ref` targets only `common_types.json` definitions (SP:591-609); component-local shapes (emoji, select options, gallery items) are written inline.
 - Component definitions do not use top-level `anyOf` or `oneOf` (`ComponentDefinition` in `catalog_definition.json`).
-- Names are UAX #31 identifiers (SP:550-561), which is why catalog properties use `minValues`, `accentColor` and similar instead of Discord's snake case.
+- Names are UAX #31 identifiers (SP:554-565), which is why catalog properties use `minValues`, `accentColor` and similar instead of Discord's snake case.
 
 The machine-checked examples below cover the schema rules. The `const` discriminator and root-key rules are checked by the same command; the `$ref` allow-list and the UAX #31 names are checked by reading the excerpt and are re-checked by the core's catalog loader when it exists.
 
@@ -142,7 +142,7 @@ The examples are machine-checked by the command in [Cross-check](#cross-check). 
 
 ### Catalog excerpt
 
-The catalog definition for the components the payload examples use. The full catalog is [crates/discord-render/catalog/discord.json](../../crates/discord-render/catalog/discord.json); each component here must equal its definition there, apart from `description` and `title`, which the cross-check confirms. As the spec requires (SP:575-585), `anyComponent` and `anyFunction` sit in the root `$defs`; `anyFunction` lists `setValue`, the only function of the catalog; the catalog-less `@index` call shape remains valid in values.
+The catalog definition for the components the payload examples use. The full catalog is [crates/discord-render/catalog/discord.json](../../crates/discord-render/catalog/discord.json); each component here must equal its definition there, apart from `description` and `title`, which the cross-check confirms. As the spec requires (SP:581-591), `anyComponent` and `anyFunction` sit in the root `$defs`; `anyFunction` lists `setValue`, the only function of the catalog; the catalog-less `@index` call shape remains valid in values.
 
 <!-- example: catalog -->
 ```json
@@ -702,7 +702,7 @@ The `Source` column cites the field's row in `developers/components/reference.md
 
 ### H1: one surface is one Discord message, rooted at a `Message` component
 
-**Adopted.** A surface has exactly one root reached from the reserved `Surface` (SP:180, SP:819-822), while a Components V2 message body is a list of top-level components (lines 12-18). A root component whose `children` are that list bridges the two, and `allowedParents: ["Surface"]` keeps `Message` at the root.
+**Adopted.** A surface has exactly one root reached from the reserved `Surface` (SP:184, SP:824-827), while a Components V2 message body is a list of top-level components (lines 12-18). A root component whose `children` are that list bridges the two, and `allowedParents: ["Surface"]` keeps `Message` at the root.
 
 Alternatives considered: a surface per Discord top-level component would split one message into several surfaces and lose atomic updates; letting `Container` be the root would force every message into a single container, which Discord does not require.
 
@@ -710,7 +710,7 @@ Affected: the `Message` row in [Components](#components), F-CORE-11, F-CORE-12 i
 
 ### H2: a modal is a `Modal` component holding its trigger button and its content
 
-**Modified.** The pattern holds, but the v1 basic catalog's `Modal` uses `trigger` and `content` (`catalogs/basic/v1/catalog.json:354-366` in the A2UI checkout); `entryPointChild` is the v0.8 name. meolli's `Modal` uses the same names and adds `title` and a required `action`, because a Discord modal has a title (`developers/interactions/receiving-and-responding.mdx:322`) and its submission must reach the agent.
+**Modified.** The pattern holds, but the v1 basic catalog's `Modal` uses `trigger` and `content` (`catalogs/basic/v1/catalog.json:358-370` in the A2UI checkout); `entryPointChild` is the v0.8 name. meolli's `Modal` uses the same names and adds `title` and a required `action`, because a Discord modal has a title (`developers/interactions/receiving-and-responding.mdx:322`) and its submission must reach the agent.
 
 Counter-evidence considered: a Discord modal can only be opened as the first response to an interaction (callback type 9, `developers/interactions/receiving-and-responding.mdx:277-281`), so the content must already be on the surface when the button is clicked; a design where the agent sends the modal after the click cannot meet the deadline. A button property pointing at a separate modal component was also considered; it is not an A2UI pattern and would need a new reference kind.
 
@@ -723,7 +723,7 @@ Affected: `Modal`, `Button`, `ActionRow`, `Section` rows; F-CORE-23 and F-CORE-3
 - Slot-dependent rules (`Section.accessory` versus `Section.children`, `Modal.trigger` versus `Modal.content`, a single input per `Label`, buttons versus a select in an `ActionRow`) cannot be expressed per slot in the pinned sources, so the Discord check enforces them too.
 - The Discord check runs inside the atomic validation step, on the candidate tree, so a rejected message leaves the surface unchanged. This requires a pre-commit hook in the core.
 
-Counter-evidence considered: the phrase "inside this container or slot" in the spec's description of `allowedChildren` (SP:818) suggests per-slot constraints, but no example, schema rule or conformance case uses them, so relying on them would be untestable against the official suites.
+Counter-evidence considered: the phrase "inside this container or slot" in the spec's description of `allowedChildren` (SP:823) suggests per-slot constraints, but no example, schema rule or conformance case uses them, so relying on them would be untestable against the official suites.
 
 Affected: [Slot rules and Discord limits](#slot-rules-and-discord-limits), [Error reporting](#error-reporting), F-CORE-12 in [core.md](../a2ui/core.md), the pre-commit hook in [renderer.md](renderer.md). Affected cases: `core/composition_constraints.yaml` runs for the type-level rules; slot rules have no upstream case and are covered by the invalid examples above and the stage 2 rejection tests.
 
@@ -733,7 +733,7 @@ One read-only command checks that every component type in the pinned reference h
 
 - the catalog excerpt against `catalog_definition.json`, plus the `catalogId` and `$id` match, allowed root keys, `const` discriminators, and an `anyComponent` that lists every component;
 - the full catalog document against the same rules, with `component` required in every component and each component listed once in `anyComponent`, and against this document: the component names and their `allowedParents` and `allowedChildren` equal [Components](#components), every Represent row in [Field decisions](#field-decisions) has its property, every input in [Input values and actions](#input-values-and-actions) binds `value` as a `DataBinding`, and the excerpt's components equal the full catalog's apart from `description` and `title`;
-- each payload against `agent_to_renderer.json`, with the full catalog served as `catalog.json` (SP:146-153);
+- each payload against `agent_to_renderer.json`, and each of its components against the full catalog (SP:150-157);
 - the composition rules (child `allowedParents` first, then the parent's `allowedChildren`, then the root against `Surface`);
 - two rules of the Discord check: the action row slot rule and the address a `File` must have;
 - each result against its `expect:` comment, exiting 1 on any difference.

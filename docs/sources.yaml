@@ -3,8 +3,8 @@
 # Bump procedure: docs/README.md, "Updating the baseline".
 a2ui:
   repository: https://github.com/a2ui-project/a2ui
-  commit: 53a931343970b374ee4a213ef036282afd5f27b4
-  date: 2026-12-04
+  commit: e5b34f59902b75d491eb3a9221aefa97351d8ab4
+  date: 2026-12-21
   license: Apache-2.0
   policy: Bump only to a commit an official SDK release tag points to (tags such as npm/web_core/vX or python/a2ui-core/vX).
   watch:

@@ -51,7 +51,12 @@
  },
  {
   "suite": "core/add_catalog.yaml",
-  "case": "test_add_catalog_keeps_catalogs_of_earlier_surface",
+  "case": "test_add_catalog_does_not_leak_incompatible_version_to_active_surface",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/add_catalog.yaml",
+  "case": "test_add_catalog_propagates_to_earlier_compatible_surface",
   "action": "process_messages"
  },
  {
@@ -131,6 +136,16 @@
  },
  {
   "suite": "core/catalog.yaml",
+  "case": "test_v10_catalog_from_json_root_metadata_invalid_uax31_key_error",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
+  "case": "test_v10_catalog_from_json_root_metadata_unrecognized_field_error",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
   "case": "test_v10_catalog_from_json_uax31_validation",
   "action": "from_json"
  },
@@ -206,6 +221,11 @@
  },
  {
   "suite": "core/catalog.yaml",
+  "case": "test_v10_published_foundation_catalog_is_self_contained",
+  "action": "from_json"
+ },
+ {
+  "suite": "core/catalog.yaml",
   "case": "test_v10_published_mcp_catalog_is_self_contained",
   "action": "from_json"
  },
@@ -272,6 +292,11 @@
  {
   "suite": "core/common_types.yaml",
   "case": "test_v10_component_common_rejects_null_catalog_id",
+  "action": "validate_common_type"
+ },
+ {
+  "suite": "core/common_types.yaml",
+  "case": "test_v10_component_id_is_unicode_identifier",
   "action": "validate_common_type"
  },
  {
@@ -801,6 +826,21 @@
  },
  {
   "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_expanded_node_limit_at_limit",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_expanded_node_limit_dag_bomb_error",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
+  "case": "test_expanded_node_limit_one_past_limit_error",
+  "action": "process_messages"
+ },
+ {
+  "suite": "core/message_processor_v1_0.yaml",
   "case": "test_global_recursion_depth_limit_exceeded_error",
   "action": "validate"
  },
@@ -887,21 +927,6 @@
  {
   "suite": "core/message_processor_v1_0.yaml",
   "case": "test_v10_call_to_undeclared_function_without_strict_mode_accepted",
-  "action": "process_messages"
- },
- {
-  "suite": "core/message_processor_v1_0.yaml",
-  "case": "test_v10_call_validation_config_leaves_out_rules_as_strict",
-  "action": "process_messages"
- },
- {
-  "suite": "core/message_processor_v1_0.yaml",
-  "case": "test_v10_call_validation_config_relaxes_strict_processor",
-  "action": "process_messages"
- },
- {
-  "suite": "core/message_processor_v1_0.yaml",
-  "case": "test_v10_call_validation_config_tightens_permissive_processor",
   "action": "process_messages"
  },
  {
@@ -996,7 +1021,7 @@
  },
  {
   "suite": "core/message_processor_v1_0.yaml",
-  "case": "test_v10_custom_envelope_properties_declared_in_combiner_branches",
+  "case": "test_v10_custom_envelope_properties_on_flat_component_schema",
   "action": "process_messages"
  },
  {

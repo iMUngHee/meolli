@@ -30,7 +30,8 @@ suites = {p for spec in manifest.values() for pattern in spec['include']
 # (docs/a2ui/conformance.md, "Fixtures").
 INTENDED_ABSENT = {('conformance/agent/catalog_provider.yaml', 'test_data/catalogs/catalog_not_here.json')}
 # (suite, value): action context values that look like paths.
-NOT_FILES = {('conformance/core/actions.yaml', '/custom/file.txt'),
+NOT_FILES = {('conformance/core/url_security_policy.yaml', 'a.png'),
+             ('conformance/core/actions.yaml', '/custom/file.txt'),
              ('conformance/core/actions.yaml', '/documents/report.md')}
 key = re.compile(r'(Path|File|fixture|path|file|Dir|dir)$')
 refs = []

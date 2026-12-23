@@ -62,7 +62,7 @@ Every decision is made against the pinned sources below. The machine-readable co
 
 | Source | Location | Pinned at | License |
 |---|---|---|---|
-| A2UI official repository | https://github.com/a2ui-project/a2ui | commit `53a931343970b374ee4a213ef036282afd5f27b4` (2026-12-04) | Apache-2.0 |
+| A2UI official repository | https://github.com/a2ui-project/a2ui | commit `e5b34f59902b75d491eb3a9221aefa97351d8ab4` (2026-12-21) | Apache-2.0 |
 | Discord API documentation source | https://github.com/discord/discord-api-docs | commit `5d4d5365b96f83c5b823072cf134e69d06429170` (2026-12-22) | CC BY-SA 4.0 |
 | Discord OpenAPI | https://github.com/discord/discord-api-spec | commit `654230017d4f5ee3e6a59a769ffc40cf61001e3f` (2026-11-24) | MIT |
 | pager (the owner's inter-session messaging tool) | https://github.com/iMUngHee/pager | commit `eaf92625bc3f279463194338318d0d16d02b5a5a` (2026-12-22) | MIT |
@@ -167,7 +167,18 @@ Amended 2026-12-24: the Discord documentation pin moved from `bb64849` to `5d4d5
 
 Amended 2026-12-24: sessions can show files of their machine ([renderer.md](discord/renderer.md#files)), and people can change what a message shows without the session ([catalog.md](discord/catalog.md#controls-that-need-no-answer)). `File` is rendered and no longer pruned from the skill, and the catalog declares one function, `setValue`. How Discord treats the files of an edited message differs from its documentation in the empty `attachments` of the answer; the observed rules are in renderer.md.
 
-Cross-document points checked by reading: run-case counts per stage in [roadmap.md](roadmap.md) (303 core and 133 agent) add up to the 436 run cases; the `File` decision is the same in the catalog, renderer and agent documents; catalog derivation is skipped in conformance and not implemented in the core; the reaction permission appears in both the connection and relay documents.
+Amended 2026-12-24: the A2UI pin moved from `53a9313` to `e5b34f5` (148 commits; the tags `python/a2ui-core/v0.10.0`, `python/a2ui-agent-sdk/v0.15.0` and `python/a2ui-agent-experimental/v0.2.1` point to it). The suites grew to 73 with 2155 cases: 437 run (304 core, 133 agent) and 1718 are skipped, by 64 rules. New in the rules are skips for the catalog inspector, the URL security policy (F-CORE-47) and validation rules for one call (F-CORE-46); 32 of the 34 `node_resolution` scenarios are replayed. What changed in the core:
+
+- a `DynamicString` value other than `null` becomes text, where the Discord check used to refuse it;
+- a component graph may expand to at most 10,000 nodes;
+- a catalog added later serves the surfaces that already exist;
+- an `action` names the component's catalog when it is not the surface's default;
+- component IDs are checked by the published schemas too, and malformed `metadata` in a catalog is a catalog error instead of a validation error;
+- the published schemas no longer refer to a catalog, so the core's stand-in for one is gone.
+
+The prompt snippet has the reference's new rule on component IDs. The fixture check reports 459 present files, 1 intended absence and 5 values that are not files (`a.png` in `core/url_security_policy.yaml` is new).
+
+Cross-document points checked by reading: run-case counts per stage in [roadmap.md](roadmap.md) (304 core and 133 agent) add up to the 437 run cases; the `File` decision is the same in the catalog, renderer and agent documents; catalog derivation is skipped in conformance and not implemented in the core; the reaction permission appears in both the connection and relay documents.
 
 ### Fresh-session verification (2026-12-05)
 

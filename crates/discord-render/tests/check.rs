@@ -1145,15 +1145,36 @@ fn bound_value_cases() -> Vec<Case> {
 
 fn dynamic_cases() -> Vec<Case> {
     vec![
-        refuse(
+        accept(
             "dynamic.type",
             message_with(
                 &json!({"n": 5}),
                 &["t"],
                 &[json!({"id": "t", "component": "TextDisplay", "content": {"@path": "/n"}})],
             ),
+        ),
+        refuse(
+            "dynamic.type",
+            message_with(
+                &json!({"n": ["x".repeat(4000)]}),
+                &["t"],
+                &[json!({"id": "t", "component": "TextDisplay", "content": {"@path": "/n"}})],
+            ),
             "/components/1/content",
-            "content must resolve to text",
+            "4000",
+        ),
+        refuse(
+            "dynamic.type",
+            message_with(
+                &json!({"n": {"url": "https://example.com"}}),
+                &["r"],
+                &[
+                    json!({"id": "r", "component": "ActionRow", "children": ["b"]}),
+                    json!({"id": "b", "component": "Button", "label": "Docs", "style": "link", "url": {"@path": "/n"}}),
+                ],
+            ),
+            "/components/2/url",
+            "http",
         ),
         refuse(
             "dynamic.required",
@@ -1673,7 +1694,7 @@ fn path_cases() -> Vec<Case> {
                 &["t"],
                 &[json!({"id": "t", "component": "TextDisplay", "content": {"@path": "/n"}})],
             )],
-            step: Step::Process(set("/n", &json!(5))),
+            step: Step::Process(set("/n", &json!(null))),
             refused: Some((
                 "VALIDATION_FAILED",
                 "/value".to_owned(),

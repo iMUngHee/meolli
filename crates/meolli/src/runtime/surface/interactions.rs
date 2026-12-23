@@ -264,7 +264,7 @@ fn decide(interaction: &Interaction<'_>, found: Option<(&SurfaceKey, &Saved)>) -
             click(&processor(), None, interaction.data, &origin)
         });
     };
-    let state = restore(Some(saved))?;
+    let state = restore(saved.snapshot.as_ref())?;
     let context = saved.context()?;
     if interaction.event.kind == 5 {
         return Ok(submit(
@@ -338,7 +338,7 @@ fn update_surface(
         saved.undo = waits
             .then(|| saved.undo.take().or_else(|| saved.snapshot.clone()))
             .flatten();
-        let mut state = restore(Some(&saved))?;
+        let mut state = restore(saved.snapshot.as_ref())?;
         state
             .write_all(&scope.name, &response.writes)
             .map_err(|failure| failure.first().clone())?;

@@ -15,46 +15,10 @@ use crate::{A2uiError, ErrorDetail, ErrorKind};
 /// The `$id` of the embedded common types schema.
 pub(crate) const COMMON_TYPES_ID: &str = "https://a2ui.org/specification/v1_0/common_types.json";
 
-/// The document common types resolve `catalog.json#/$defs/anyFunction` against.
-const CATALOG_PLACEHOLDER_ID: &str = "https://a2ui.org/specification/v1_0/catalog.json";
-
-/// The `$defs` entry a bundled catalog holds the call envelope under, apart from its own
-/// `anyFunction` union.
-const FUNCTION_ENVELOPE_DEF: &str = "a2uiFunctionCallEnvelope";
-
 static COMMON_TYPES: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../schemas/common_types.json"))
         .expect("the embedded common_types.json is valid JSON")
 });
-
-/// What a function call looks like to a component schema.
-///
-/// The blueprint has a component's schema check a v1.0 call only as an envelope, so a call
-/// into another catalog is not rejected by the component's own catalog; the calls a catalog
-/// runs itself are checked separately against their function definitions. `@index` is left
-/// to the `IndexSystemFunction` branch of `FunctionCall`, so the two branches stay exclusive.
-fn function_envelope() -> Value {
-    json!({
-        "type": "object",
-        "properties": {
-            "@call": {"type": "string", "not": {"const": "@index"}},
-            "args": {"type": "object"}
-        },
-        "required": ["@call"]
-    })
-}
-
-/// What any component looks like to the envelope schema: an object naming its type, with
-/// every property evaluated so the envelope's `unevaluatedProperties` leaves them to the
-/// catalog that owns the component.
-fn component_envelope() -> Value {
-    json!({
-        "type": "object",
-        "properties": {"component": {"type": "string"}},
-        "required": ["component"],
-        "additionalProperties": true
-    })
-}
 
 /// The `$id` of the embedded agent-to-renderer message schema.
 pub(crate) const AGENT_TO_RENDERER_ID: &str =
@@ -89,12 +53,6 @@ static RENDERER_TO_AGENT: LazyLock<Value> = LazyLock::new(|| {
 static COMMON_REGISTRY: LazyLock<Registry<'static>> = LazyLock::new(|| {
     Registry::new()
         .add(COMMON_TYPES_ID, COMMON_TYPES.clone())
-        .and_then(|r| {
-            r.add(
-                CATALOG_PLACEHOLDER_ID,
-                json!({"$defs": {"anyFunction": function_envelope(), "anyComponent": component_envelope()}}),
-            )
-        })
         .and_then(|r| r.add(AGENT_TO_RENDERER_ID, AGENT_TO_RENDERER.clone()))
         .and_then(|r| r.add(RENDERER_TO_AGENT_ID, RENDERER_TO_AGENT.clone()))
         .and_then(jsonschema::RegistryBuilder::prepare)
@@ -130,6 +88,11 @@ pub fn validate_common_type(definition: &str, value: &Value) -> Result<(), A2uiE
         .map_err(|e| schema_error(ErrorKind::Validation, &format!("Invalid {definition}"), &e))
 }
 
+/// The pattern the common types give a component ID.
+fn component_id_pattern() -> Option<&'static str> {
+    COMMON_TYPES["$defs"]["ComponentId"]["pattern"].as_str()
+}
+
 /// The reference SDKs' code for one schema finding, and the pointer it is reported at: a
 /// missing property at that property, an unexpected one at the first such property.
 pub(crate) fn detail(error: &jsonschema::ValidationError<'_>) -> ErrorDetail {
@@ -149,7 +112,14 @@ pub(crate) fn detail(error: &jsonschema::ValidationError<'_>) -> ErrorDetail {
         ),
         _ => ("invalid_value", at.to_owned()),
     };
-    let raw = error.to_string();
+    let raw = match error.kind() {
+        // An agent can act on the rule; the pattern only encodes it.
+        K::Pattern { pattern } if Some(pattern.as_str()) == component_id_pattern() => format!(
+            "Component id '{}' must be a valid UAX #31 identifier",
+            error.instance().as_str().unwrap_or_default()
+        ),
+        _ => error.to_string(),
+    };
     let message = match (code, raw.split_once("is not of type \"")) {
         ("type_mismatch", Some((_, rest))) => {
             let field = path.rsplit('/').next().unwrap_or_default();
@@ -242,7 +212,7 @@ pub fn validate_outbound(message: &Value) -> Result<(), A2uiError> {
 }
 
 /// The prefix of the `$defs` names bundling gives common types a catalog's own definitions
-/// shadow. Catalogs may not use it, nor [`FUNCTION_ENVELOPE_DEF`].
+/// shadow. Catalogs may not use it.
 const GENERATED_DEF_PREFIX: &str = "a2uiCommonType_";
 
 /// Keywords that let a reference resolve somewhere other than a `#/` JSON Pointer, which
@@ -375,7 +345,7 @@ fn check_reference_forms(document: &Value) -> Result<(), A2uiError> {
 }
 
 fn is_generated_name(name: &str) -> bool {
-    name == FUNCTION_ENVELOPE_DEF || name.starts_with(GENERATED_DEF_PREFIX)
+    name.starts_with(GENERATED_DEF_PREFIX)
 }
 
 /// Rewrites every `$ref` string under `node` with `map`, stopping at the first one `map`
@@ -436,9 +406,8 @@ pub(crate) struct Bundled {
 /// local reference to a copy under `$defs`, together with the common types those copies
 /// use. A copy takes the common type's own name, or a generated name when the catalog
 /// defines that name itself, so a qualified reference keeps naming the standard type
-/// (`a2ui_protocol.md`, "Catalog-local definitions"). The common types' reference to the
-/// catalog's function union becomes the call envelope. `$id` and `$schema` are dropped so
-/// local references resolve within the document.
+/// (`a2ui_protocol.md`, "Catalog-local definitions"). `$id` and `$schema` are dropped so local
+/// references resolve within the document.
 ///
 /// # Errors
 ///
@@ -465,17 +434,12 @@ pub(crate) fn bundle(document: &Value) -> Result<Bundled, A2uiError> {
     let mut copied: BTreeMap<String, Value> = BTreeMap::new();
     let mut common: BTreeMap<String, String> = BTreeMap::new();
     let mut queue: Vec<(String, String)> = needed.into_iter().collect();
-    let mut uses_envelope = false;
     while let Some((bundled, name)) = queue.pop() {
         if copied.contains_key(&bundled) {
             continue;
         }
         let mut definition = COMMON_TYPES["$defs"][&name].clone();
         rewrite_refs(&mut definition, &mut |r| {
-            if r == "catalog.json#/$defs/anyFunction" {
-                uses_envelope = true;
-                return Some(format!("#/$defs/{FUNCTION_ENVELOPE_DEF}"));
-            }
             let local = r.strip_prefix("#/$defs/")?;
             let (target, tail) = local.split_once('/').map_or((local, ""), |(n, t)| (n, t));
             let target_bundled = bundled_name(target, &own_defs);
@@ -494,9 +458,6 @@ pub(crate) fn bundle(document: &Value) -> Result<Bundled, A2uiError> {
         })?;
         common.insert(bundled.clone(), name);
         copied.insert(bundled, definition);
-    }
-    if uses_envelope {
-        copied.insert(FUNCTION_ENVELOPE_DEF.to_owned(), function_envelope());
     }
     if copied.is_empty() {
         return Ok(Bundled { doc: out, common });
@@ -623,7 +584,6 @@ mod tests {
         assert!(is_self_contained(&resolved));
         assert!(resolved.get("$id").is_none());
         assert!(resolved["$defs"].get("FunctionCall").is_some());
-        assert!(resolved["$defs"].get(FUNCTION_ENVELOPE_DEF).is_some());
         for bad in [
             "basic_catalog.json#/components/Text",
             "https://example.com/x.json#/a",
@@ -691,7 +651,7 @@ mod tests {
         .unwrap()
         .doc;
         assert!(resolved["$defs"].get("ComponentId").is_some());
-        assert!(resolved["$defs"].get(FUNCTION_ENVELOPE_DEF).is_none());
+        assert!(resolved["$defs"].get("FunctionCall").is_none());
         assert!(is_self_contained(&resolved));
         let plain = bundle(&json!({"components": {"A": {"type": "object"}}}))
             .unwrap()

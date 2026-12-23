@@ -139,8 +139,8 @@ impl Function {
 /// Loading checks the document as untrusted input: the catalog ID, the root keys, UAX #31
 /// identifiers for component, property, function and argument names, the component type
 /// constants, external references (only the common types), user-activation metadata and
-/// component metadata. When `$defs.anyComponent` or `$defs.anyFunction` lists its entries,
-/// only those entries are loaded.
+/// the metadata of the catalog and its components. When `$defs.anyComponent` or
+/// `$defs.anyFunction` lists its entries, only those entries are loaded.
 #[derive(Debug, Clone)]
 pub struct Catalog(Arc<CatalogData>);
 
@@ -274,23 +274,14 @@ fn check_component(name: &str, definition: &Value) -> Result<(), A2uiError> {
         }
     }
     if let Some(metadata) = definition.get("metadata") {
-        let Some(fields) = metadata.as_object() else {
-            return Err(validation_error(format!(
-                "Component '{name}': metadata must be an object"
-            )));
-        };
-        if let Some(unknown) = fields.keys().find(|k| *k != "extensions") {
-            return Err(validation_error(format!(
-                "Component '{name}': metadata may hold only extensions, not '{unknown}'"
-            )));
-        }
-        if let Some(extensions) = fields.get("extensions") {
-            schema::validate_common_type("Extensions", extensions).map_err(|e| {
-                validation_error(format!("Component '{name}' metadata: {}", e.message()))
-            })?;
-        }
+        check_metadata(metadata, &format!("Component '{name}'"))?;
     }
     Ok(())
+}
+
+fn check_metadata(metadata: &Value, owner: &str) -> Result<(), A2uiError> {
+    crate::processor::check_metadata(metadata)
+        .map_err(|e| catalog_error(format!("{owner}: {}", e.message())))
 }
 
 fn check_function(name: &str, definition: &Value) -> Result<Function, A2uiError> {
@@ -352,8 +343,7 @@ impl Catalog {
     ///
     /// # Errors
     ///
-    /// A [`ErrorKind::Catalog`] error for a document that breaks a loading rule, and a
-    /// [`ErrorKind::Validation`] error for invalid component metadata.
+    /// A [`ErrorKind::Catalog`] error for a document that breaks a loading rule.
     pub fn from_json(document: &Value, options: &CatalogOptions) -> Result<Self, A2uiError> {
         let Some(root) = document.as_object() else {
             return Err(catalog_error(
@@ -385,6 +375,9 @@ impl Catalog {
             }
         };
 
+        if let Some(metadata) = root.get("metadata") {
+            check_metadata(metadata, "The catalog")?;
+        }
         let declared_components = section(root, "components")?;
         for (name, definition) in declared_components {
             check_component(name, definition)?;
@@ -896,12 +889,13 @@ mod tests {
             json!({"catalogId": "c", "functions": {"f": {"parameters": {"1x": {}}}}}),
             json!({"catalogId": "c", "functions": {"f": {"allowedCallers": "agentOnly", "requiresUserActivation": true}}}),
             json!({"catalogId": "c", "extra": 1}),
+            json!({"catalogId": "c", "components": {"A": {"metadata": {"extensions": {"bad-key": 1}}}}}),
+            json!({"catalogId": "c", "metadata": {"extensions": {"bad-key": 1}}}),
+            json!({"catalogId": "c", "metadata": {"displayName": "C"}}),
         ];
         for doc in &bad {
             assert_eq!(load(doc).unwrap_err().kind(), ErrorKind::Catalog, "{doc}");
         }
-        let metadata = json!({"catalogId": "c", "components": {"A": {"metadata": {"extensions": {"bad-key": 1}}}}});
-        assert_eq!(load(&metadata).unwrap_err().kind(), ErrorKind::Validation);
     }
 
     #[test]

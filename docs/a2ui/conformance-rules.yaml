@@ -107,7 +107,7 @@
   has: [expect_notified, '"op": "subscribe"', '"op": "dispose"', '"watch":']
   decision: skip
   reason: "Asserts per-path observer notifications, including values delivered to a watched path (F-CORE-40 excluded)."
-  followup: "The value semantics these cases also exercise (root replacement, deletion, path normalization, defensive copies) are asserted by the other data_model cases and by meolli's data model tests."
+  followup: "The value semantics these cases also exercise (root replacement, deletion, defensive copies) are asserted by the other data_model cases and by meolli's data model tests; path normalization, by meolli's pointer tests."
 - suite: "core/data_model.yaml"
   decision: run
   reason: "Data model reads and writes (F-CORE-03, F-CORE-14, F-CORE-18). The suite is labelled v0.9 but the data model API does not depend on the protocol version."
@@ -220,6 +220,17 @@
   decision: skip
   reason: "Several catalogs in one prompt (F-AGT-05 excluded)."
   followup: "Single-catalog prompt generation is covered by the remaining agent/direct_json/prompt_generator.yaml cases."
+- suite: "agent/experimental/**"
+  decision: skip
+  reason: "The catalog inspector is an experimental API for listing a catalog's properties by kind; meolli's prompts carry the catalog schema itself."
+- suite: "core/url_security_policy.yaml"
+  decision: skip
+  reason: "A proposal no official SDK claims yet (F-CORE-47 excluded)."
+- suite: "core/**"
+  features_any: [F-CORE-46]
+  decision: skip
+  reason: "Validation rules for one call (F-CORE-46 excluded)."
+  followup: "The strict and relaxed rules themselves are covered by the remaining validator_v1_0 and message_processor_v1_0 cases, which set them per processor."
 - suite: "core/**"
   features_any: [F-CORE-21]
   decision: run

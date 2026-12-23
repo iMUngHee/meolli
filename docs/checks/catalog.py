@@ -5,7 +5,7 @@ Usage: python3 docs/checks/catalog.py <a2ui checkout> <discord-api-docs checkout
 Checks that every component type and every structure field in the pinned
 Discord components reference has a row in the document, then runs the marked
 examples: the catalog excerpt against catalog_definition.json, each payload
-against agent_to_renderer.json with the excerpt as catalog.json, the
+against agent_to_renderer.json and its components against the catalog, the
 composition rules, the action row slot rule and the File address rule.
 The full catalog (the fourth argument) must meet the same catalog rules, list each
 component once in anyComponent, require `component`, match the Components table, have
@@ -69,7 +69,9 @@ print(f'marker_problems={marker_problems}')
 ex = dict(re.findall(r'<!-- example: ([\w-]+) -->\n(?:<!--[^\n]*-->\n)*```json\n(.*?)\n```', text, re.S))
 ex = {k: json.loads(v) for k, v in ex.items()}
 J = f'{a2ui}/specification/v1_0/json'
-load = lambda n: json.load(open(f'{J}/{n}'))
+# Python's `re` has no \p{XID_Start} and \p{XID_Continue}; word characters are the same for ASCII,
+# which is all the examples use.
+load = lambda n: json.loads(open(f'{J}/{n}').read().replace(r'[\\p{XID_Start}_]', r'[^\\W\\d]').replace(r'[\\p{XID_Continue}]', r'\\w'))
 ct, cdef, a2r = load('common_types.json'), load('catalog_definition.json'), load('agent_to_renderer.json')
 cat = ex['catalog']
 base = 'https://a2ui.org/specification/v1_0/'
@@ -158,9 +160,13 @@ cat = full
 expect = {m[0]: (m[1], m[2] or None) for m in re.findall(r'<!-- expect: ([\w-]+) (\S+)(?: (\S+))? -->', text)}
 for e in errs[:5]: print('  ', e.message[:160])
 slot_ref = lambda s: s.get('$ref', '').split('#/$defs/')[-1] if s.get('$ref', '').startswith('common_types.json') else None
+# The message schema leaves components to their catalog.
+component_schema = {'allOf': [{'$ref': base + 'common_types.json#/$defs/ComponentCommon'},
+                              {'$ref': base + 'catalog.json#/$defs/anyComponent'}], 'unevaluatedProperties': False}
 def check(name):
     msg = ex[name]['createSurface']; comps = msg['components']
-    serrs = list(Draft202012Validator(a2r, registry=reg).iter_errors(ex[name]))
+    serrs = [e for schema, instances in ((a2r, [ex[name]]), (component_schema, comps))
+             for instance in instances for e in Draft202012Validator(schema, registry=reg).iter_errors(instance)]
     byid = {c['id']: (i, c) for i, c in enumerate(comps)}
     result = None
     for pi, p in enumerate(comps):  # composition: child allowedParents first, then parent allowedChildren
