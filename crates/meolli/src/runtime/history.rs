@@ -191,16 +191,30 @@ impl Reader {
         for listed in [
             self.discord.active_threads(),
             self.discord.archived_threads(),
-            self.discord.direct_messages(),
         ] {
             match listed {
-                Ok(listed) => {
-                    for place in listed {
-                        places.entry(place).or_insert(None);
+                Ok(threads) => {
+                    for thread in threads {
+                        places.entry(thread).or_insert(None);
                     }
                 }
                 Err(error) => {
-                    tracing::warn!(reason = %error, "Discord places will be listed again");
+                    tracing::warn!(reason = %error, "Discord threads will be listed again");
+                    complete = false;
+                }
+            }
+        }
+        // No listing contains DMs.
+        for person in self.discord.allowed_users() {
+            match self.discord.open_dm(*person) {
+                Ok(place) => {
+                    places.entry(place).or_insert(None);
+                }
+                Err(error) if error.is_refusal() => {
+                    tracing::warn!(reason = %error, %person, "Discord refused a DM channel");
+                }
+                Err(error) => {
+                    tracing::warn!(reason = %error, %person, "Discord DM channel will be opened again");
                     complete = false;
                 }
             }

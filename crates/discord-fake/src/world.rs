@@ -26,11 +26,22 @@ pub const PERSON: u64 = 12;
 pub const BOT: u64 = 13;
 /// A guild channel the service does not serve.
 pub const ELSEWHERE: u64 = 14;
-/// The direct message channel between the person and the bot.
-pub const DM: u64 = 15;
+/// Added to a person's ID, this gives the ID of their direct message channel with the bot.
+const DIRECT: u64 = 1000;
 
 const EPOCH_MS: u64 = 1_420_070_400_000;
 const VIEW_CHANNEL: &str = "1024";
+
+/// The direct message channel between a person and the bot.
+#[must_use]
+pub const fn direct(person: u64) -> u64 {
+    DIRECT + person
+}
+
+/// The person at the other end of a direct message channel.
+fn recipient(place: u64) -> Option<u64> {
+    place.checked_sub(DIRECT).filter(|person| *person < DIRECT)
+}
 
 /// A deviation from normal service for the requests it matches.
 #[derive(Debug, Clone)]
@@ -38,6 +49,8 @@ pub struct Fault {
     pub method: &'static str,
     /// The start of the request target.
     pub path: String,
+    /// The person the request has to name, if it matters.
+    pub person: Option<String>,
     /// The refusal to answer with. None delays the ordinary answer.
     pub refusal: Option<(u16, u64)>,
     pub delay: Duration,
@@ -51,6 +64,7 @@ impl Fault {
         Self {
             method,
             path: path.into(),
+            person: None,
             refusal: Some((status, code)),
             delay: Duration::ZERO,
             times: None,
@@ -62,10 +76,18 @@ impl Fault {
         Self {
             method,
             path: path.into(),
+            person: None,
             refusal: None,
             delay,
             times: None,
         }
+    }
+
+    /// Limits the fault to requests that open this person's direct message channel.
+    #[must_use]
+    pub fn naming(mut self, person: u64) -> Self {
+        self.person = Some(person.to_string());
+        self
     }
 
     #[must_use]
@@ -278,7 +300,7 @@ impl World {
             json!({
                 "id":id.to_string(),"application_id":BOT.to_string(),"type":3,
                 "guild_id":GUILD.to_string(),"channel_id":place.to_string(),
-                "member":{"user":person()},"message":{"id":message.to_string()},
+                "member":{"user":person(PERSON)},"message":{"id":message.to_string()},
                 "token":format!("token-{id}"),"data":data,
             }),
         );
@@ -334,14 +356,15 @@ fn lock(state: &State) -> MutexGuard<'_, Guild> {
     state.lock().expect("the fake's state")
 }
 
-fn person() -> Value {
-    json!({"id":PERSON.to_string(),"username":"person","global_name":"Person Name"})
+fn person(id: u64) -> Value {
+    json!({"id":id.to_string(),"username":"person","global_name":"Person Name"})
 }
 
 fn person_message(id: u64, place: u64, text: &str) -> Value {
-    let guild = (place != DM).then(|| GUILD.to_string());
+    let recipient = recipient(place);
+    let guild = recipient.is_none().then(|| GUILD.to_string());
     json!({"id":id.to_string(),"channel_id":place.to_string(),"guild_id":guild,
-        "author":person(),"content":text,"attachments":[],"components":[]})
+        "author":person(recipient.unwrap_or(PERSON)),"content":text,"attachments":[],"components":[]})
 }
 
 struct Answer {
@@ -382,7 +405,10 @@ async fn http(Shared(state): Shared<State>, method: Method, uri: Uri, body: Byte
             received: Instant::now(),
             answered: None,
         });
-        (state.seen.len() - 1, state.take_fault(&method, target))
+        (
+            state.seen.len() - 1,
+            state.take_fault(&method, target, &body),
+        )
     };
     if let Some(fault) = &fault {
         tokio::time::sleep(fault.delay).await;
@@ -416,11 +442,15 @@ impl Guild {
         id + (self.last_id & 0xfff)
     }
 
-    fn take_fault(&mut self, method: &Method, target: &str) -> Option<Fault> {
-        let index = self
-            .faults
-            .iter()
-            .position(|fault| fault.method == method.as_str() && target.starts_with(&fault.path))?;
+    fn take_fault(&mut self, method: &Method, target: &str, body: &Value) -> Option<Fault> {
+        let index = self.faults.iter().position(|fault| {
+            fault.method == method.as_str()
+                && target.starts_with(&fault.path)
+                && fault
+                    .person
+                    .as_ref()
+                    .is_none_or(|person| body["recipient_id"] == *person)
+        })?;
         let fault = &mut self.faults[index];
         let taken = fault.clone();
         if let Some(times) = &mut fault.times {
@@ -433,7 +463,7 @@ impl Guild {
     }
 
     fn serves(&self, place: u64) -> bool {
-        place == HOME || place == DM || self.threads.contains(&place)
+        place == HOME || recipient(place).is_some() || self.threads.contains(&place)
     }
 
     fn channel(&self, id: u64) -> Option<Value> {
@@ -443,8 +473,8 @@ impl Guild {
                 json!({"id":id.to_string(),"guild_id":GUILD.to_string(),"type":0,"permission_overwrites":[
                     {"id":GUILD.to_string(),"type":0,"allow":"0","deny":deny}]}),
             )
-        } else if id == DM {
-            Some(json!({"id":id.to_string(),"type":1,"recipients":[person()]}))
+        } else if let Some(user) = recipient(id) {
+            Some(json!({"id":id.to_string(),"type":1,"recipients":[person(user)]}))
         } else if id == ELSEWHERE {
             Some(json!({"id":id.to_string(),"guild_id":GUILD.to_string(),"type":0}))
         } else {
@@ -470,7 +500,9 @@ impl Guild {
                 ok(json!({"threads":[],"has_more":false}))
             }
             ("POST", ["users", "@me", "channels"]) => {
-                self.channel(DM).map_or_else(|| refuse(404, 10_003), ok)
+                let user = body["recipient_id"].as_str().map_or(0, number);
+                self.channel(direct(user))
+                    .map_or_else(|| refuse(404, 10_003), ok)
             }
             ("GET", ["channels", id]) => self
                 .channel(number(id))

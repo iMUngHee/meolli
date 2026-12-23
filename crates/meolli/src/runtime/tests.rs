@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use meolli_discord::DiscordClient;
 use meolli_discord::gateway::GatewayConfig;
-use meolli_discord_fake::world::{DM, ELSEWHERE, Fault, GUILD, HOME, PERSON, World};
+use meolli_discord_fake::world::{ELSEWHERE, Fault, GUILD, HOME, PERSON, World, direct};
 use meolli_discord_render::{SendMarker, render_plain_text};
 use meolli_relay::Pager;
 use meolli_store::Store;
@@ -34,6 +34,8 @@ struct Service {
 struct Harness {
     world: World,
     dir: TempDir,
+    /// Who may use the bot.
+    people: Vec<u64>,
     service: Option<Service>,
 }
 
@@ -44,6 +46,7 @@ impl Harness {
         let harness = Self {
             world: World::start().unwrap(),
             dir,
+            people: vec![PERSON],
             service: None,
         };
         let compiler = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
@@ -76,8 +79,9 @@ impl Harness {
     }
 
     fn discord(&self) -> DiscordClient {
+        let people: Vec<_> = self.people.iter().map(u64::to_string).collect();
         let target = json!({"guild":GUILD.to_string(),"channel":HOME.to_string(),
-            "allowed_users":[PERSON.to_string()],"default_agent":AGENT,"allowed_agents":[HELPER]});
+            "allowed_users":people,"default_agent":AGENT,"allowed_agents":[HELPER]});
         DiscordClient::loopback(
             serde_json::from_value(target).unwrap(),
             "token",
@@ -373,11 +377,54 @@ fn a_first_direct_message_survives_downtime() {
     harness.stop();
     harness
         .world
-        .write(DM, "direct during downtime", Duration::ZERO);
+        .write(direct(PERSON), "direct during downtime", Duration::ZERO);
     harness.world.expire_session();
     harness.start();
     harness.until("the direct message arrives", || {
         harness.received("> direct during downtime")
+    });
+}
+
+#[test]
+fn a_failed_direct_channel_does_not_hold_back_the_others() {
+    let mut harness = Harness::started();
+    harness.stop();
+    let (failing, last) = (20, 21);
+    let refused = 22;
+    harness.people = vec![PERSON, refused, failing, last];
+    for (person, text) in [(PERSON, "from A"), (failing, "from B"), (last, "from C")] {
+        harness.world.write(direct(person), text, Duration::ZERO);
+    }
+    let route = "/users/@me/channels";
+    harness
+        .world
+        .fault(Fault::refuse("POST", route, 503, 0).naming(failing));
+    harness
+        .world
+        .fault(Fault::refuse("POST", route, 403, 50_007).naming(refused));
+    harness.world.expire_session();
+    harness.start();
+    harness.until("the other messages arrive", || {
+        harness.received("> from A") && harness.received("> from C")
+    });
+    assert!(!harness.received("> from B"));
+    harness.world.heal();
+    harness
+        .world
+        .fault(Fault::refuse("POST", route, 403, 50_007).naming(refused));
+    harness.until("the last message arrives", || harness.received("> from B"));
+    harness.settle();
+    for text in ["> from A", "> from B", "> from C"] {
+        let arrived = harness
+            .inbox()
+            .iter()
+            .filter(|mail| mail["body"].to_string().contains(text))
+            .count();
+        assert_eq!(arrived, 1, "{text}");
+    }
+    let state = Store::open(&harness.path("discord.sqlite")).unwrap();
+    harness.until("the refused person ends recovery", || {
+        !state.checkpoint().unwrap().unwrap().needs_history
     });
 }
 
