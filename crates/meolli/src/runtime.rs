@@ -77,7 +77,6 @@ pub(crate) fn serve(
     let _lock = lock_state(&state)?;
     let (target, token) = crate::live::configuration()?;
     let discord = DiscordClient::new(target, &token)?;
-    discord.verify_place(discord.home_channel())?;
     let discovery = discord.gateway_info()?;
     let socket = GatewayConfig::new(&discovery.url, &token)?;
     let seed = seed
@@ -108,6 +107,7 @@ fn run(
     stop: impl Future<Output = ()> + Send + 'static,
 ) -> Result<()> {
     let discord = Arc::new(endpoints.discord);
+    discord.verify_place(discord.home_channel())?;
     let mut store = Store::open(&endpoints.state)?;
     store.recover_callbacks(now_ms()?)?;
     let surfaces = Arc::new(Surfaces::load(&store)?);

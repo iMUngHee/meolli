@@ -107,11 +107,17 @@ pub struct Seen {
     pub answered: Option<Instant>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Guild {
     threads: BTreeSet<u64>,
+    /// The threads that only the archive listing names.
+    archived: BTreeSet<u64>,
     messages: BTreeMap<u64, BTreeMap<u64, Value>>,
     public: bool,
+    /// Another role (type 0) or member (type 1) that may view the home channel.
+    viewer: Option<(u8, u64)>,
+    /// How many more sessions Discord allows today.
+    identifies: u32,
     /// The place and message each interaction came from.
     interactions: BTreeMap<u64, (u64, u64)>,
     faults: Vec<Fault>,
@@ -120,6 +126,26 @@ struct Guild {
     session: u64,
     forget_session: bool,
     last_id: u64,
+}
+
+impl Default for Guild {
+    fn default() -> Self {
+        Self {
+            threads: BTreeSet::new(),
+            archived: BTreeSet::new(),
+            messages: BTreeMap::new(),
+            public: false,
+            viewer: None,
+            identifies: 900,
+            interactions: BTreeMap::new(),
+            faults: Vec::new(),
+            seen: Vec::new(),
+            events: Vec::new(),
+            session: 0,
+            forget_session: false,
+            last_id: 0,
+        }
+    }
 }
 
 type State = Arc<Mutex<Guild>>;
@@ -220,6 +246,16 @@ impl World {
         self.state().threads.insert(id);
     }
 
+    /// Archives a thread without telling the service.
+    pub fn archive_thread(&self, id: u64) {
+        self.state().archived.insert(id);
+    }
+
+    /// Sets how many more sessions Discord allows today.
+    pub fn limit_identifies(&self, remaining: u32) {
+        self.state().identifies = remaining;
+    }
+
     /// Deletes a thread. The event reaches a connected service only when `announce` is set.
     pub fn delete_thread(&self, id: u64, announce: bool) {
         let mut state = self.state();
@@ -247,19 +283,39 @@ impl World {
         }
     }
 
+    /// Lets a role (type 0) or member (type 1) view the home channel and announces the change.
+    pub fn allow_viewer(&self, kind: u8, id: u64) {
+        self.state().viewer = Some((kind, id));
+        self.dispatch(
+            "CHANNEL_UPDATE",
+            json!({"id":HOME.to_string(),"guild_id":GUILD.to_string()}),
+        );
+    }
+
     /// Stores a person's message as if it was written while the service was away.
     pub fn write(&self, place: u64, text: &str, ago: Duration) -> u64 {
         let mut state = self.state();
         let id = state.id(ago);
-        let message = person_message(id, place, text);
+        let author = recipient(place).unwrap_or(PERSON);
+        let message = person_message(id, author, place, text);
         state.messages.entry(place).or_default().insert(id, message);
         id
     }
 
     /// Stores a person's message and announces it.
     pub fn say(&self, place: u64, text: &str) -> u64 {
-        let id = self.write(place, text, Duration::ZERO);
-        self.dispatch("MESSAGE_CREATE", person_message(id, place, text));
+        self.say_as(recipient(place).unwrap_or(PERSON), place, text)
+    }
+
+    /// Stores and announces a message by someone else.
+    pub fn say_as(&self, person: u64, place: u64, text: &str) -> u64 {
+        let mut state = self.state();
+        let id = state.id(Duration::ZERO);
+        let message = person_message(id, person, place, text);
+        let messages = state.messages.entry(place).or_default();
+        messages.insert(id, message.clone());
+        drop(state);
+        self.dispatch("MESSAGE_CREATE", message);
         id
     }
 
@@ -272,23 +328,27 @@ impl World {
 
     /// Clicks a button and returns the interaction ID.
     pub fn click(&self, place: u64, message: u64, custom_id: &str) -> u64 {
-        self.interact(
-            place,
-            message,
-            &json!({"component_type":2,"custom_id":custom_id}),
-        )
+        self.click_as(PERSON, place, message, custom_id)
+    }
+
+    /// Clicks a button as someone else and returns the interaction ID.
+    pub fn click_as(&self, person: u64, place: u64, message: u64, custom_id: &str) -> u64 {
+        let data = json!({"component_type":2,"custom_id":custom_id});
+        self.interact(person, 3, place, message, &data)
+    }
+
+    /// Submits a modal that a message opened and returns the interaction ID.
+    pub fn submit(&self, place: u64, message: u64, data: &Value) -> u64 {
+        self.interact(PERSON, 5, place, message, data)
     }
 
     /// Chooses one value of a string select and returns the interaction ID.
     pub fn choose(&self, place: u64, message: u64, custom_id: &str, value: &str) -> u64 {
-        self.interact(
-            place,
-            message,
-            &json!({"component_type":3,"custom_id":custom_id,"values":[value]}),
-        )
+        let data = json!({"component_type":3,"custom_id":custom_id,"values":[value]});
+        self.interact(PERSON, 3, place, message, &data)
     }
 
-    fn interact(&self, place: u64, message: u64, data: &Value) -> u64 {
+    fn interact(&self, user: u64, kind: u8, place: u64, message: u64, data: &Value) -> u64 {
         let id = {
             let mut state = self.state();
             let id = state.id(Duration::ZERO);
@@ -298,9 +358,9 @@ impl World {
         self.dispatch(
             "INTERACTION_CREATE",
             json!({
-                "id":id.to_string(),"application_id":BOT.to_string(),"type":3,
+                "id":id.to_string(),"application_id":BOT.to_string(),"type":kind,
                 "guild_id":GUILD.to_string(),"channel_id":place.to_string(),
-                "member":{"user":person(PERSON)},"message":{"id":message.to_string()},
+                "member":{"user":person(user)},"message":{"id":message.to_string()},
                 "token":format!("token-{id}"),"data":data,
             }),
         );
@@ -360,11 +420,10 @@ fn person(id: u64) -> Value {
     json!({"id":id.to_string(),"username":"person","global_name":"Person Name"})
 }
 
-fn person_message(id: u64, place: u64, text: &str) -> Value {
-    let recipient = recipient(place);
-    let guild = recipient.is_none().then(|| GUILD.to_string());
+fn person_message(id: u64, author: u64, place: u64, text: &str) -> Value {
+    let guild = recipient(place).is_none().then(|| GUILD.to_string());
     json!({"id":id.to_string(),"channel_id":place.to_string(),"guild_id":guild,
-        "author":person(recipient.unwrap_or(PERSON)),"content":text,"attachments":[],"components":[]})
+        "author":person(author),"content":text,"attachments":[],"components":[]})
 }
 
 struct Answer {
@@ -469,9 +528,16 @@ impl Guild {
     fn channel(&self, id: u64) -> Option<Value> {
         if id == HOME {
             let deny = if self.public { "0" } else { VIEW_CHANNEL };
+            let mut overwrites =
+                vec![json!({"id":GUILD.to_string(),"type":0,"allow":"0","deny":deny})];
+            if let Some((kind, viewer)) = self.viewer {
+                overwrites.push(
+                    json!({"id":viewer.to_string(),"type":kind,"allow":VIEW_CHANNEL,"deny":"0"}),
+                );
+            }
             Some(
-                json!({"id":id.to_string(),"guild_id":GUILD.to_string(),"type":0,"permission_overwrites":[
-                    {"id":GUILD.to_string(),"type":0,"allow":"0","deny":deny}]}),
+                json!({"id":id.to_string(),"guild_id":GUILD.to_string(),"type":0,
+                    "permission_overwrites":overwrites}),
             )
         } else if let Some(user) = recipient(id) {
             Some(json!({"id":id.to_string(),"type":1,"recipients":[person(user)]}))
@@ -488,16 +554,19 @@ impl Guild {
         match (method.as_str(), parts.as_slice()) {
             ("GET", ["users", "@me"]) => ok(json!({"id":BOT.to_string()})),
             ("GET", ["gateway", "bot"]) => ok(json!({"url":"wss://gateway.discord.gg",
-                "session_start_limit":{"remaining":900,"reset_after":0,"max_concurrency":1}})),
+                "session_start_limit":{"remaining":self.identifies,"reset_after":0,"max_concurrency":1}})),
             ("GET", ["guilds", _, "threads", "active"]) => {
-                let threads: Vec<_> = self.threads.iter().map(|id| thread(*id)).collect();
+                let active = self.threads.difference(&self.archived);
+                let threads: Vec<_> = active.map(|id| thread(*id)).collect();
                 ok(json!({"threads":threads}))
             }
             ("GET", ["guilds", id]) => ok(
                 json!({"id":id,"owner_id":PERSON.to_string(),"roles":[{"id":id,"permissions":"0"}]}),
             ),
             ("GET", ["channels", _, "threads", "archived", "public"]) => {
-                ok(json!({"threads":[],"has_more":false}))
+                let archived = self.threads.intersection(&self.archived);
+                let threads: Vec<_> = archived.map(|id| thread(*id)).collect();
+                ok(json!({"threads":threads,"has_more":false}))
             }
             ("POST", ["users", "@me", "channels"]) => {
                 let user = body["recipient_id"].as_str().map_or(0, number);
@@ -583,7 +652,8 @@ impl Guild {
 }
 
 fn thread(id: u64) -> Value {
-    json!({"id":id.to_string(),"guild_id":GUILD.to_string(),"parent_id":HOME.to_string(),"type":11})
+    json!({"id":id.to_string(),"guild_id":GUILD.to_string(),"parent_id":HOME.to_string(),"type":11,
+        "thread_metadata":{"archive_timestamp":"2026-01-01T00:00:00.000000+00:00"}})
 }
 
 /// Plays one Gateway connection: Identify or Resume, then every event of the session.

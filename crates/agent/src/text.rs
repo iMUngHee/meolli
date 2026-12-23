@@ -6,6 +6,9 @@ use meolli_a2ui::{A2uiError, error_message};
 use regex::Regex;
 use serde_json::Value;
 
+/// The most characters of a message that follow a shortened summary line.
+const DETAIL: usize = 2000;
+
 static ATTACHMENT_QUERY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?i)(https:(?:/|~1){2}(?:cdn\.discordapp\.com|media\.discordapp\.net)(?:/|~1)(?:ephemeral-)?attachments(?:/|~1)[^?\s"'<>]+)\?[^\s"'<>]+"#)
         .expect("valid signed attachment URL pattern")
@@ -65,7 +68,42 @@ pub fn error_notice(error: &A2uiError) -> String {
 #[must_use]
 pub fn local_error(part: Option<usize>, message: &str) -> String {
     let location = part.map_or_else(String::new, |n| format!(" in part {n}"));
-    summary(&format!("meolli error{location}: {message}"), "")
+    detailed(&format!("meolli error{location}: {message}"), "", message)
+}
+
+/// Formats an error about a mail, such as `#12 to c34@discord`, or about one of its parts.
+#[must_use]
+pub fn mail_error(mail: &str, part: Option<u32>, message: &str) -> String {
+    detailed(&mail_line(mail, part, message), "", message)
+}
+
+/// Formats an error about a mail, or one of its parts, that had no effect.
+#[must_use]
+pub fn mail_refusal(mail: &str, part: Option<u32>, message: &str) -> String {
+    let whole = if part.is_some() { "that part" } else { "it" };
+    detailed(
+        mail_line(mail, part, message).trim_end_matches('.'),
+        &format!(". Nothing from {whole} was applied."),
+        message,
+    )
+}
+
+/// Repeats a message under a summary line that has no room for all of it.
+fn detailed(text: &str, suffix: &str, message: &str) -> String {
+    let line = summary(text, suffix);
+    if !line.contains('…') {
+        return line;
+    }
+    let message: String = one_line(&redact_query(message))
+        .chars()
+        .take(DETAIL)
+        .collect();
+    format!("{line}\nmeolli detail: {message}")
+}
+
+fn mail_line(mail: &str, part: Option<u32>, message: &str) -> String {
+    let part = part.map_or_else(String::new, |n| format!("part {n} of "));
+    format!("meolli error in {part}your message {mail}: {message}")
 }
 
 /// Quotes every line of a person's message and appends its attachments.
@@ -172,6 +210,16 @@ mod tests {
             assert!(value.ends_with("a.png") && !value.contains('?'));
         }
         assert!(!local_error(Some(2), attachment).contains("ex=private"));
+    }
+
+    #[test]
+    fn a_long_refusal_still_says_that_nothing_was_applied() {
+        let line = mail_refusal("#1 to c2@discord", Some(3), &"x".repeat(300));
+        let (first, second) = line.split_once('\n').unwrap();
+        assert_eq!(first.chars().count(), 200);
+        assert!(first.starts_with("meolli error in part 3 of your message #1 to c2@discord: x"));
+        assert!(first.ends_with("…. Nothing from that part was applied."));
+        assert_eq!(second, format!("meolli detail: {}", "x".repeat(300)));
     }
 
     #[test]

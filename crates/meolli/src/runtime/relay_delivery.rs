@@ -1,7 +1,7 @@
 //! Processes the Discord side of a pager record in durable parts.
 
 use meolli_a2ui::A2uiError;
-use meolli_agent::{RawPart, error_notice, local_error, unwrap};
+use meolli_agent::{RawPart, error_notice, local_error, mail_error, mail_refusal, unwrap};
 use meolli_discord::{DiscordClient, Error as DiscordError, Snowflake};
 use meolli_discord_render::{SendMarker, render_plain_text, split_plain_text};
 use meolli_store::{DispatchCommit, IncomingPosition, Notice, Record, ReplyState, Store};
@@ -18,6 +18,13 @@ pub(super) struct Delivery<'a> {
     pub from: Option<&'a str>,
     pub place: Snowflake,
     pub body: &'a str,
+}
+
+impl Delivery<'_> {
+    /// The mail as its sender knows it.
+    fn name(&self) -> String {
+        format!("#{} to c{}@discord", self.position.origin, self.place)
+    }
 }
 
 pub(super) fn resolve_place(discord: &DiscordClient, address: &str) -> Result<Snowflake> {
@@ -43,13 +50,9 @@ pub(super) fn deliver(
     default_agent: &str,
 ) -> Result<()> {
     if delivery.body.len() > crate::MAX_BODY {
-        notice(
-            store,
-            delivery,
-            0,
-            "The response exceeds the 64 KiB pager body limit.",
-        )?;
-        return Ok(());
+        let problem = "The body exceeds the 64 KiB pager limit.";
+        let summary = mail_refusal(&delivery.name(), None, problem);
+        return store_notice(store, delivery, 0, &summary);
     }
     for (index, part) in unwrap(delivery.body).into_iter().enumerate() {
         let index = u32::try_from(index + 1)?;
@@ -63,7 +66,7 @@ pub(super) fn deliver(
             RawPart::Block {
                 is_final: false, ..
             } => {
-                notice(store, delivery, index, "The A2UI block has no closing tag.")?;
+                refuse_part(store, delivery, index, "The A2UI block has no closing tag.")?;
             }
             RawPart::Block {
                 content,
@@ -111,7 +114,14 @@ fn stage_block(
         return Ok(());
     };
     match error.downcast_ref::<A2uiError>() {
-        Some(detail) => store_notice(store, delivery, part, &error_notice(detail)),
+        // An error about a message that names no surface has an empty surface ID.
+        Some(detail)
+            if detail.surface_id().is_some_and(|id| !id.is_empty())
+                || detail.function_call_id().is_some() =>
+        {
+            store_notice(store, delivery, part, &error_notice(detail))
+        }
+        Some(detail) => refuse_part(store, delivery, part, detail.message()),
         None => Err(error),
     }
 }
@@ -119,12 +129,8 @@ fn stage_block(
 /// Reports a surface from a sender whose clicks would have nowhere to go.
 fn refuse_block(store: &mut Store, delivery: &Delivery<'_>, part: u32) -> Result<()> {
     if delivery.from.is_some() {
-        notice(
-            store,
-            delivery,
-            part,
-            "This sender cannot own a Discord surface.",
-        )?;
+        let problem = "This sender cannot own a Discord surface.";
+        refuse_part(store, delivery, part, problem)?;
     }
     let sender = delivery.from.unwrap_or("A session without an address");
     let position = delivery.position;
@@ -150,7 +156,7 @@ fn deliver_text(
 ) -> Result<()> {
     let chunks = match split_plain_text(text) {
         Ok(chunks) => chunks,
-        Err(error) => return notice(store, delivery, part, &error.to_string()),
+        Err(error) => return refuse_part(store, delivery, part, error.message()),
     };
     for (index, chunk) in chunks.iter().enumerate() {
         let origin = format!(
@@ -284,7 +290,19 @@ fn reply_emoji(state: &str) -> Result<&'static str> {
 }
 
 fn notice(store: &mut Store, delivery: &Delivery<'_>, part: u32, message: &str) -> Result<()> {
-    let summary = local_error(Some(part as usize), message);
+    let summary = match delivery.from {
+        Some(_) => mail_error(&delivery.name(), Some(part), message),
+        None => local_error(Some(part as usize), message),
+    };
+    store_notice(store, delivery, part, &summary)
+}
+
+/// Reports a part that had no effect.
+fn refuse_part(store: &mut Store, delivery: &Delivery<'_>, part: u32, problem: &str) -> Result<()> {
+    let summary = match delivery.from {
+        Some(_) => mail_refusal(&delivery.name(), Some(part), problem),
+        None => local_error(Some(part as usize), problem),
+    };
     store_notice(store, delivery, part, &summary)
 }
 
@@ -310,7 +328,7 @@ fn store_notice(
     let record = Record {
         origin,
         place,
-        body: json!({"to":to,"body":format!("{summary}\nPager origin {id}.")}),
+        body: json!({"to":to,"body":summary}),
     };
     store.commit_dispatch(DispatchCommit {
         record: Some(&record),

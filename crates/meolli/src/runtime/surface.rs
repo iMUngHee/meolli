@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use meolli_a2ui::{A2uiError, ErrorKind, MessageProcessor, Surface};
-use meolli_agent::{ResponsePart, check_body, error_notice};
+use meolli_agent::{ResponsePart, check_body, error_notice, local_error};
 use meolli_discord::{DiscordClient, Error as DiscordError, Snowflake};
 use meolli_discord_render::{
     CATALOG_ID, DiscordCheck, MAX_NODES, ModalEntry, RenderContext, Rendered, SendMarker,
@@ -24,7 +24,6 @@ use super::{Result, now_ms, refused};
 
 /// Discord's error for an edit in an archived thread.
 const ARCHIVED_THREAD: u64 = 50_083;
-const UNCONFIRMED: &str = "Discord may or may not have posted the message";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Saved {
@@ -222,7 +221,7 @@ impl Surfaces {
             let send = store.send(saved.marker)?.filter(|send| send.body.is_some());
             if send.as_ref().is_some_and(|send| send.uncertain) {
                 let marker = saved.marker;
-                abandon(store, &mut board, scope, marker, UNCONFIRMED)?;
+                abandon(store, &mut board, scope, marker, &unconfirmed(scope))?;
                 return Ok(None);
             }
             if send.is_none() && saved.snapshot.is_none() {
@@ -272,8 +271,10 @@ impl Surfaces {
                 live.saved = saved;
                 return Ok(());
             }
-            Ok(None) => UNCONFIRMED.to_owned(),
-            Err(error) if refused(error.as_ref()) => format!("the message was not posted: {error}"),
+            Ok(None) => unconfirmed(scope),
+            Err(error) if refused(error.as_ref()) => {
+                rejected(scope, &format!("the message was not posted: {error}"))
+            }
             Err(error) => return Err(error),
         };
         abandon(store, &mut self.board(), scope, send.marker, &problem)
@@ -382,9 +383,9 @@ fn abandon(
     board: &mut Board<'_>,
     scope: &SurfaceKey,
     marker: u32,
-    problem: &str,
+    notice: &str,
 ) -> Result<()> {
-    store.abandon_surface(marker, scope, &report_for(scope, (marker, 0), problem))?;
+    store.abandon_surface(marker, scope, &report_for(scope, (marker, 0), notice))?;
     board.remove(scope);
     Ok(())
 }
@@ -392,18 +393,32 @@ fn abandon(
 /// Tells a surface's owner once about a version that Discord does not show.
 fn report(store: &mut Store, scope: &SurfaceKey, version: (u32, u64), problem: &str) -> Result<()> {
     store.commit_dispatch(DispatchCommit {
-        record: Some(&report_for(scope, version, problem)),
+        record: Some(&report_for(scope, version, &rejected(scope, problem))),
         ..DispatchCommit::default()
     })?;
     Ok(())
 }
 
-fn report_for(scope: &SurfaceKey, (marker, revision): (u32, u64), problem: &str) -> Record {
-    let error = A2uiError::new(ErrorKind::Validation, problem).for_surface(&scope.name);
+/// Tells the owner that Discord refused what it sent, so that it can send a better version.
+fn rejected(scope: &SurfaceKey, problem: &str) -> String {
+    error_notice(&A2uiError::new(ErrorKind::Validation, problem).for_surface(&scope.name))
+}
+
+/// Does not ask for a new version, which could show the surface twice.
+fn unconfirmed(scope: &SurfaceKey) -> String {
+    let problem = format!(
+        "Discord may or may not have posted the surface {}. \
+         Check the conversation before sending it again.",
+        scope.name
+    );
+    local_error(None, &problem)
+}
+
+fn report_for(scope: &SurfaceKey, (marker, revision): (u32, u64), notice: &str) -> Record {
     Record {
         origin: format!("surface-error:{marker}:{revision}"),
         place: scope.place.clone(),
-        body: json!({"to":scope.owner,"body":error_notice(&error)}),
+        body: json!({"to":scope.owner,"body":notice}),
     }
 }
 
@@ -442,10 +457,8 @@ fn prepare(
         if old.is_none_or(|old| old.snapshot.is_none())
             && let Some(owner) = other_owner(board, scope)
         {
-            let problem = format!("the surface belongs to {owner}");
-            return Err(A2uiError::new(ErrorKind::Integrity, problem)
-                .for_surface(&scope.name)
-                .into());
+            let problem = format!("The surface {} belongs to {owner}.", scope.name);
+            return Err(A2uiError::new(ErrorKind::Integrity, problem).into());
         }
         restore(old)?
     };

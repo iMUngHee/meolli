@@ -18,6 +18,9 @@ use tokio::sync::oneshot;
 use super::surface::confirm;
 use super::{Endpoints, now_ms, run};
 
+mod contracts;
+mod restarts;
+
 const PAGER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 /// The default agent of the service.
 const AGENT: &str = "agent";
@@ -124,6 +127,17 @@ impl Harness {
         // A service that already failed has dropped its receiver. The join reports why.
         let _ = service.stop.send(());
         service.worker.join().unwrap().unwrap();
+    }
+
+    /// Waits for the service to end by itself and returns why.
+    fn failure(&mut self) -> String {
+        let service = self.service.take().unwrap();
+        let started = Instant::now();
+        while !service.worker.is_finished() {
+            assert!(started.elapsed() < PATIENCE, "the service goes on");
+            thread::sleep(Duration::from_millis(20));
+        }
+        service.worker.join().unwrap().unwrap_err()
     }
 
     /// Fails with `what` when the condition does not hold in time.
@@ -570,10 +584,12 @@ fn an_unconfirmed_surface_is_reported_to_its_owner() {
     let seq = harness.mail(AGENT, "home", &create("board"));
     harness.delivered(seq);
     harness.until("the owner learns about the uncertain create", || {
-        harness
-            .inbox()
-            .iter()
-            .any(|mail| mail["to"] == AGENT && mail["body"].to_string().contains("board"))
+        harness.inbox().iter().any(|mail| {
+            mail["to"] == AGENT
+                && mail["body"]
+                    == "meolli error: Discord may or may not have posted the surface board. \
+                        Check the conversation before sending it again."
+        })
     });
 }
 

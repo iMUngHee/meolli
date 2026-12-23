@@ -154,8 +154,10 @@ meolli error VALIDATION_FAILED on surface too-many-buttons-1 at /components/1/ch
 A meolli error that is not about a surface (an unreadable block, a text part too long to post, a send whose delivery is uncertain, an ownership conflict) has the summary line only, with the part number where one applies:
 
 ```text
-meolli error in part 2 of your message #4211 to c123@discord: the <a2ui-json> block is not valid JSON (line 4: unexpected "}"). Nothing from that part was applied.
+meolli error in part 2 of your message #4211 to c123@discord: The direct JSON block is not JSON: expected a JSON object key. Nothing from that part was applied.
 ```
+
+When the message does not fit in the summary line, a second line `meolli detail: ` holds it, up to 2000 characters.
 
 A person's message:
 

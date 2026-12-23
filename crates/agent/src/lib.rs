@@ -25,4 +25,6 @@ pub use skill::{
     ExportError, ExportPlan, Skill, SkillFiles, SkillSet, monolithic_skill, skill_set,
 };
 
-pub use text::{action_notice, error_notice, local_error, person_message};
+pub use text::{
+    action_notice, error_notice, local_error, mail_error, mail_refusal, person_message,
+};
