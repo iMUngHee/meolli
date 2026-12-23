@@ -14,3 +14,4 @@ workspace = true
 meolli-a2ui = { path = "../a2ui" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+thiserror = "2"

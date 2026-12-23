@@ -15,6 +15,7 @@ mod render;
 mod rules;
 mod shown;
 mod text;
+mod web;
 
 use std::sync::LazyLock;
 
@@ -32,6 +33,7 @@ pub use render::{
     retire,
 };
 pub use text::{render_plain_text, split_plain_text};
+pub use web::{InputRefused, WebInput, WebView, web_view};
 
 /// The catalog ID of meolli's Discord catalog.
 pub const CATALOG_ID: &str = "urn:meolli:catalog:discord:v1";

@@ -183,6 +183,60 @@ fn skill_installs_and_reinstalls_without_discord_configuration() {
 }
 
 #[test]
+fn a_stream_is_kept_with_times_and_repeated() {
+    let home = tempfile::tempdir().unwrap();
+    let out = run(home.path(), &["stream", "tests"], "one\ntwo\n");
+    assert!(out.status.success(), "{}", diagnostic(&out));
+    assert_eq!(out.stdout, b"one\ntwo\n");
+    let kept =
+        std::fs::read_to_string(home.path().join(".local/state/meolli/streams/tests")).unwrap();
+    let lines: Vec<Value> = kept
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert!(lines[0]["id"].is_string());
+    let texts: Vec<_> = lines[1..].iter().map(|line| line[1].clone()).collect();
+    assert_eq!(texts, [json!("one"), json!("two"), Value::Null]);
+
+    let refused = run(home.path(), &["stream", "../tests"], "");
+    assert!(!refused.status.success());
+    assert!(diagnostic(&refused).contains("a stream name has at most"));
+}
+
+#[test]
+fn the_web_view_is_set_up_once_and_keeps_its_identity() {
+    let home = tempfile::tempdir().unwrap();
+    let first = run(home.path(), &["discord", "web", "a.example.dev"], "");
+    assert!(first.status.success(), "{}", diagnostic(&first));
+    let public = String::from_utf8(first.stdout).unwrap();
+    assert_eq!(public.trim().len(), 43);
+    let file = home.path().join(".config/meolli/web.json");
+    #[cfg(unix)]
+    assert_eq!(
+        std::os::unix::fs::PermissionsExt::mode(&file.metadata().unwrap().permissions()) & 0o777,
+        0o600
+    );
+    assert!(
+        !std::fs::read_to_string(&file)
+            .unwrap()
+            .contains(public.trim())
+    );
+    let second = run(home.path(), &["discord", "web", "b.example.dev"], "");
+    assert_eq!(String::from_utf8(second.stdout).unwrap(), public);
+    let bad = run(
+        home.path(),
+        &["discord", "web", "https://b.example.dev/x"],
+        "",
+    );
+    assert!(!bad.status.success());
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("b.example.dev")
+    );
+}
+
+#[test]
 fn skill_install_refuses_an_unmanaged_skill_in_place() {
     let home = tempfile::tempdir().unwrap();
     let canonical = home.path().join(".local/share/meolli/skills/meolli");

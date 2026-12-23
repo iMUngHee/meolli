@@ -19,6 +19,7 @@ meolli-discord = { path = "../discord" }
 meolli-discord-render = { path = "../discord-render" }
 meolli-relay = { path = "../relay" }
 meolli-store = { path = "../store" }
+meolli-web = { path = "../web" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
@@ -32,4 +33,6 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 rustix = { version = "1.1", features = ["fs"] }
 
 [dev-dependencies]
+futures-util = { version = "0.3", features = ["sink"] }
 meolli-discord-fake = { path = "../discord-fake" }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }

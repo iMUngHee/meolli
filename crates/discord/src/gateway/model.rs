@@ -120,6 +120,8 @@ pub struct InteractionCreate {
     pub member: Option<Member>,
     pub user: Option<User>,
     pub message: Option<ResourceId>,
+    /// The language of the person's Discord, such as `ko` or `en-US`.
+    pub locale: Option<String>,
     pub token: String,
     pub data: Option<Value>,
 }

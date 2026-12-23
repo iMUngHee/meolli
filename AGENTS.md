@@ -1,6 +1,6 @@
 # meolli
 
-meolli lets people and agents talk over Discord. Agents compose A2UI v1.0 surfaces from a catalog of every Discord component type; meolli renders them as Discord messages and returns clicks and input to the agent over the pager relay. It is a Rust workspace built stage by stage ([docs/roadmap.md](docs/roadmap.md)); stage 1 (the A2UI core) is complete: the core holds its data model, catalogs, validation, message processor, snapshot resolver, action dispatch and change queue, runs the official conformance cases for them and replays the upstream node-resolution scenarios; stage 2 (the Discord catalog and renderer) is complete: `meolli-discord-render` holds the full Discord catalog document, checks every candidate surface against Discord's rules before commit, renders resolved surfaces as Discord messages and modals, and decides clicks and modal submits on them, all offline; stage 3 (agent tooling and composition evaluation) is complete: `meolli-agent` holds catalog providers, pruning, prompt and skill generation, and the Direct JSON parser. All 133 selected agent conformance cases pass, and both models met the [composition targets](docs/a2ui/composition-evaluation.md); stages 4 and 5 (the Discord connection and the pager relay) are complete and run in the owner's server ([what was observed](docs/roadmap.md#observed-for-stages-4-and-5)); stage 6 (voice) is not started.
+meolli lets people and agents talk over Discord. Agents compose A2UI v1.0 surfaces from a catalog of every Discord component type; meolli renders them as Discord messages and returns clicks and input to the agent over the pager relay. It is a Rust workspace built stage by stage ([docs/roadmap.md](docs/roadmap.md)); stage 1 (the A2UI core) is complete: the core holds its data model, catalogs, validation, message processor, snapshot resolver, action dispatch and change queue, runs the official conformance cases for them and replays the upstream node-resolution scenarios; stage 2 (the Discord catalog and renderer) is complete: `meolli-discord-render` holds the full Discord catalog document, checks every candidate surface against Discord's rules before commit, renders resolved surfaces as Discord messages and modals, and decides clicks and modal submits on them, all offline; stage 3 (agent tooling and composition evaluation) is complete: `meolli-agent` holds catalog providers, pruning, prompt and skill generation, and the Direct JSON parser. All 133 selected agent conformance cases pass, and both models met the [composition targets](docs/a2ui/composition-evaluation.md); stages 4 and 5 (the Discord connection and the pager relay) are complete and run in the owner's server ([what was observed](docs/roadmap.md#observed-for-stages-4-and-5)); stage 6 (voice) is not started; stage 7 (the web view) is built and awaits its use by the owner on a real Worker.
 
 Read before changing anything:
 
@@ -20,7 +20,9 @@ Read before changing anything:
 | `crates/discord` | the Discord REST client, Gateway and its loopback tests |
 | `crates/store` | durable Discord checkpoints, records and surface state in SQLite |
 | `crates/relay` | the typed interface to `pager relay` and `pager who` |
+| `crates/web` | the outbound link to the web view's Worker and the lifetime of a view |
 | `crates/discord-fake` | the Discord test servers (dev dependency only) |
+| `web/` | the web view outside of Rust: `PROTOCOL.md`, `design-contract.md`, the Worker in `worker/`, the page in `page/` and the demonstration app in `sky/` |
 | `docs/` | scope documents; `docs/checks/` holds the scripts that keep them consistent |
 | `scripts/check.sh`, `scripts/check-config.sh` | the gate and its registered checks |
 | `scripts/sources.py` | fetches and verifies the pinned upstream sources |
@@ -40,6 +42,7 @@ Run once per machine, then once per clone where noted.
 | cargo-deny | 0.20.2 or later | `cargo install --locked cargo-deny` |
 | shellcheck | 0.11.0, pinned in `mise.toml` | `mise trust && mise install` in the checkout |
 | python3 with PyYAML | 3.11 or later (for `tomllib`) | system package, or `pip install pyyaml` |
+| Node.js | 24 or later | runs the tests and the build in `web/`; `npm ci --ignore-scripts` there, once per clone and after `web/package-lock.json` changes |
 | uv | any | runs `docs/checks/catalog.py` with pinned jsonschema |
 | gosanja and its Rust adapter | v0.6.0 | `git clone --branch v0.6.0 https://github.com/iMUngHee/gosanja /tmp/gosanja && cargo install --locked --root ~/.local --path /tmp/gosanja/crates/cli && cargo install --locked --root ~/.local --path /tmp/gosanja/adapters/rust`, with `~/.local/bin` on PATH; `gosanja adapter describe rust` must list the adapter |
 | pinned sources | the commits in `docs/sources.yaml` | `python3 scripts/sources.py fetch` (network, about 1 GB in `~/.cache/meolli/sources`) |
@@ -47,7 +50,7 @@ Run once per machine, then once per clone where noted.
 
 The fast tier runs the conformance harness against the pinned A2UI checkout, so the source cache must exist (`python3 scripts/sources.py fetch a2ui discord-openapi`). To run the harness alone: `MEOLLI_A2UI=$(python3 scripts/sources.py path a2ui) cargo nextest run -p meolli-a2ui --test conformance`.
 
-Network: the fast tier needs none once `cargo fetch --locked` and the source fetch have run. The full tier needs it the first time (the source cache, uv's packages, cargo-deny's advisory database) and afterwards only to refresh the advisory database.
+Network: the fast tier needs none once `cargo fetch --locked` and the source fetch have run. The full tier needs it the first time (the source cache, uv's and `web/`'s packages, cargo-deny's advisory database) and afterwards only to refresh the advisory database.
 
 ## Commands
 

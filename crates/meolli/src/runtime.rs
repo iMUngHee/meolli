@@ -10,6 +10,7 @@ mod rooms;
 mod surface;
 #[cfg(test)]
 mod tests;
+mod web;
 
 use std::error::Error;
 use std::path::{Path, PathBuf};
@@ -20,14 +21,17 @@ use meolli_discord::gateway::{self, Dispatch, Event, GatewayConfig, ResumeCheckp
 use meolli_discord::{DiscordClient, Snowflake, is_written};
 use meolli_relay::Pager;
 use meolli_store::{Checkpoint, DispatchCommit, Record, Store};
+use meolli_web::LinkConfig;
 use serde_json::json;
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::files::Files;
+use crate::streams::Streams;
 use access::Access;
 use backoff::Backoff;
 use outbound::{Nudge, Outbound};
 use surface::Surfaces;
+use web::Web;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -48,6 +52,7 @@ struct Runtime {
     recovery: history::Recovery,
     surfaces: Arc<Surfaces>,
     access: Arc<Access>,
+    web: Arc<Web>,
     outbound: Nudge,
 }
 
@@ -57,6 +62,8 @@ struct Endpoints {
     socket: GatewayConfig,
     state: PathBuf,
     pager: Pager,
+    /// The Worker that shows web views, once it is set up.
+    web: Option<LinkConfig>,
 }
 
 /// A surface body to publish before the service starts taking events.
@@ -96,6 +103,7 @@ pub(crate) fn serve(
         socket,
         state,
         pager: relay::installed(),
+        web: crate::web_settings::read()?,
     };
     run(endpoints, seed, async {
         let _ = tokio::signal::ctrl_c().await;
@@ -128,6 +136,16 @@ fn run(
         floors,
         relay,
     );
+    let (web, wakes) = Web::new(endpoints.web, Files::beside(&endpoints.state));
+    let web = Arc::new(web);
+    let lane = web::Lane {
+        web: Arc::clone(&web),
+        discord: Arc::clone(&discord),
+        store: Store::open(&endpoints.state)?,
+        surfaces: Arc::clone(&surfaces),
+        streams: Streams::beside(&endpoints.state),
+        outbound: nudge.clone(),
+    };
     let service = Runtime {
         checkpoint: store.checkpoint()?,
         floors,
@@ -136,6 +154,7 @@ fn run(
         recovery: history::Recovery::default(),
         surfaces,
         access,
+        web: Arc::clone(&web),
         outbound: nudge,
     };
     let stopping = service.outbound.clone();
@@ -147,11 +166,18 @@ fn run(
             let _alive = alive;
             outbound.run(&nudges);
         })?;
+    let viewer = std::thread::Builder::new()
+        .name("meolli-web".into())
+        .spawn(move || lane.run(wakes))?;
     let result = drive(service, endpoints.socket, lost, stop);
+    web.stop();
     stopping.stop();
     sender
         .join()
         .map_err(|_source| "the outbound worker stopped unexpectedly")?;
+    viewer
+        .join()
+        .map_err(|_source| "the web view's worker stopped unexpectedly")??;
     result
 }
 
@@ -367,7 +393,7 @@ impl Runtime {
                 self.surfaces.interact(
                     &mut self.store,
                     &self.discord,
-                    &self.access,
+                    (&self.access, &self.web),
                     &event,
                     &checkpoint,
                 )?;

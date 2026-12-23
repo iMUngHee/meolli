@@ -109,14 +109,21 @@
                   "custom_id": "7.1.14"
                 },
                 {
-                  "type": 25,
+                  "type": 2,
                   "id": 15,
+                  "style": 2,
+                  "label": "Open large",
+                  "custom_id": "7.1.15"
+                },
+                {
+                  "type": 25,
+                  "id": 16,
                   "groups": [
                     {
                       "components": [
                         {
                           "type": 26,
-                          "id": 16,
+                          "id": 17,
                           "style": 3,
                           "label": "Open the logs",
                           "url": "https://example.com/logs"
@@ -128,10 +135,10 @@
                       "components": [
                         {
                           "type": 26,
-                          "id": 17,
+                          "id": 18,
                           "style": 2,
                           "label": "Abort",
-                          "custom_id": "7.1.17"
+                          "custom_id": "7.1.18"
                         }
                       ]
                     }
@@ -144,12 +151,12 @@
         },
         {
           "type": 1,
-          "id": 18,
+          "id": 19,
           "components": [
             {
               "type": 3,
-              "id": 19,
-              "custom_id": "7.1.19",
+              "id": 20,
+              "custom_id": "7.1.20",
               "options": [
                 {
                   "label": "Staging",
@@ -165,45 +172,45 @@
         },
         {
           "type": 1,
-          "id": 20,
+          "id": 21,
           "components": [
             {
               "type": 5,
-              "id": 21,
-              "custom_id": "7.1.21"
+              "id": 22,
+              "custom_id": "7.1.22"
             }
           ]
         },
         {
           "type": 1,
-          "id": 22,
+          "id": 23,
           "components": [
             {
               "type": 6,
-              "id": 23,
-              "custom_id": "7.1.23"
+              "id": 24,
+              "custom_id": "7.1.24"
             }
           ]
         },
         {
           "type": 1,
-          "id": 24,
+          "id": 25,
           "components": [
             {
               "type": 7,
-              "id": 25,
-              "custom_id": "7.1.25"
+              "id": 26,
+              "custom_id": "7.1.26"
             }
           ]
         },
         {
           "type": 1,
-          "id": 26,
+          "id": 27,
           "components": [
             {
               "type": 8,
-              "id": 27,
-              "custom_id": "7.1.27",
+              "id": 28,
+              "custom_id": "7.1.28",
               "channel_types": [
                 0
               ]
@@ -235,42 +242,49 @@
         "occurrence": 0
       },
       {
-        "customId": "7.1.17",
-        "path": "/children/0/children/6/children/3/children/1",
+        "customId": "7.1.15",
+        "path": "/children/0/children/6/children/3",
+        "componentId": "largeView",
+        "dataPath": "/",
+        "occurrence": 0
+      },
+      {
+        "customId": "7.1.18",
+        "path": "/children/0/children/6/children/4/children/1",
         "componentId": "abort",
         "dataPath": "/",
         "occurrence": 0
       },
       {
-        "customId": "7.1.19",
+        "customId": "7.1.20",
         "path": "/children/1/children/0",
         "componentId": "envPick",
         "dataPath": "/",
         "occurrence": 0
       },
       {
-        "customId": "7.1.21",
+        "customId": "7.1.22",
         "path": "/children/2/children/0",
         "componentId": "userPick",
         "dataPath": "/",
         "occurrence": 0
       },
       {
-        "customId": "7.1.23",
+        "customId": "7.1.24",
         "path": "/children/3/children/0",
         "componentId": "rolePick",
         "dataPath": "/",
         "occurrence": 0
       },
       {
-        "customId": "7.1.25",
+        "customId": "7.1.26",
         "path": "/children/4/children/0",
         "componentId": "mentionPick",
         "dataPath": "/",
         "occurrence": 0
       },
       {
-        "customId": "7.1.27",
+        "customId": "7.1.28",
         "path": "/children/5/children/0",
         "componentId": "channelPick",
         "dataPath": "/",

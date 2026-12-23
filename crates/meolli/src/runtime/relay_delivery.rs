@@ -5,7 +5,7 @@ use meolli_agent::{RawPart, error_notice, local_error, mail_error, mail_refusal,
 use meolli_discord::{DiscordClient, Error as DiscordError, Snowflake};
 use meolli_discord_render::{SendMarker, render_plain_text, split_plain_text};
 use meolli_store::{DispatchCommit, IncomingPosition, Notice, Record, ReplyState, Store};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::relay::is_alias;
 use super::surface::{Surfaces, confirm, staged_body};
@@ -231,12 +231,29 @@ fn send_as(
     text: &str,
     voice: Voice<'_>,
 ) -> Result<Option<Snowflake>> {
+    send_body(discord, store, (place, origin), voice.speaker, |marker| {
+        let mut body = render_plain_text(text, marker);
+        if let Some(person) = voice.calls {
+            body["allowed_mentions"] = json!({"users":[person.to_string()]});
+        }
+        body
+    })
+}
+
+/// Posts a message once per origin. `body` makes it when nothing was posted for the origin yet.
+pub(super) fn send_body(
+    discord: &DiscordClient,
+    store: &mut Store,
+    (place, origin): (Snowflake, &str),
+    speaker: Option<&str>,
+    body: impl FnOnce(SendMarker) -> Value,
+) -> Result<Option<Snowflake>> {
     let send = store.reserve_send(
         origin,
         &place.to_string(),
         &meolli_discord::nonce()?,
         now_ms()?,
-        voice.speaker,
+        speaker,
     )?;
     if let Some(message) = &send.message {
         return Ok(Some(message.parse()?));
@@ -246,11 +263,7 @@ fn send_as(
     }
     let marker = SendMarker::new(send.marker).ok_or("invalid send marker")?;
     if send.body.is_none() {
-        let mut body = render_plain_text(text, marker);
-        if let Some(person) = voice.calls {
-            body["allowed_mentions"] = json!({"users":[person.to_string()]});
-        }
-        store.stage_send(send.marker, &body, None)?;
+        store.stage_send(send.marker, &body(marker), None)?;
     }
     let send = store
         .send(send.marker)?

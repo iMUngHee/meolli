@@ -188,26 +188,31 @@ pub(crate) fn write_private(file: &Path, contents: &[u8]) -> io::Result<()> {
 }
 
 pub(crate) fn read_token(path: &Path) -> Result<String, Box<dyn Error>> {
-    let file = fs::File::open(path).map_err(|_source| "cannot open the Discord bot token file")?;
+    read_private(path, "the Discord bot token file")
+}
+
+/// Reads a small file that only its owner may open. The errors name it as `what`.
+pub(crate) fn read_private(path: &Path, what: &str) -> Result<String, Box<dyn Error>> {
+    let file = fs::File::open(path).map_err(|_source| format!("cannot open {what}"))?;
     let metadata = file
         .metadata()
-        .map_err(|_source| "cannot inspect the Discord bot token file")?;
+        .map_err(|_source| format!("cannot inspect {what}"))?;
     if !metadata.is_file() || metadata.len() > 4096 {
-        return Err("invalid Discord bot token file".into());
+        return Err(format!("{what} is not a small file").into());
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
         if metadata.permissions().mode() & 0o077 != 0 {
-            return Err("the Discord bot token file should be readable only by its owner".into());
+            return Err(format!("{what} should be readable only by its owner").into());
         }
     }
     let mut text = String::new();
     file.take(4097)
         .read_to_string(&mut text)
-        .map_err(|_source| "cannot read the Discord bot token file")?;
+        .map_err(|_source| format!("cannot read {what}"))?;
     if text.len() > 4096 {
-        return Err("invalid Discord bot token file".into());
+        return Err(format!("{what} is not a small file").into());
     }
     Ok(text)
 }

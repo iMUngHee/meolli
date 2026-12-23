@@ -22,6 +22,8 @@ pub(crate) use message::{HeldFiles, Version, show_held};
 
 /// What Discord takes for each file in a server without boosts.
 const MAX_BYTES: u64 = 20 * 1024 * 1024;
+/// What the web view's Worker takes for an app.
+const MAX_APP: u64 = 1024 * 1024;
 /// How long a copy is kept at least. One that a surface refers to stays longer.
 const KEPT: Duration = Duration::from_hours(7 * 24);
 
@@ -110,6 +112,20 @@ impl Files {
             name,
             path,
         }
+    }
+
+    /// The document of a web view's app, or why it cannot be shown.
+    pub(crate) fn app(&self, address: &str) -> Result<String, &'static str> {
+        const GONE: &str = "Its file is no longer on the computer.";
+        let path = FileRef::parse(address).and_then(|file| self.copy(file));
+        let mut document = Vec::new();
+        fs::File::open(path.ok_or(GONE)?)
+            .and_then(|file| file.take(MAX_APP + 1).read_to_end(&mut document))
+            .map_err(|_error| GONE)?;
+        if document.len() as u64 > MAX_APP {
+            return Err("Its file is larger than 1 MiB.");
+        }
+        String::from_utf8(document).map_err(|_error| "Its file is not UTF-8 text.")
     }
 
     fn copy(&self, file: FileRef<'_>) -> Option<PathBuf> {
@@ -204,6 +220,24 @@ mod tests {
         };
         assert_eq!(file.name, "v1.2.pdf");
         assert_eq!(file.title.as_deref(), Some("보고서 v1.2"));
+    }
+
+    #[test]
+    fn an_app_is_a_text_of_at_most_a_mebibyte() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = Files::beside(&dir.path().join("state"));
+        let app = |content: &[u8]| {
+            let file = dir.path().join("app.html");
+            fs::write(&file, content).unwrap();
+            files.app(&files.attach(&file).unwrap())
+        };
+        assert_eq!(app(b"<p>").unwrap(), "<p>");
+        app(&vec![b'a'; 1024 * 1024]).unwrap();
+        app(&vec![b'a'; 1024 * 1024 + 1]).unwrap_err();
+        app(&[0xff, 0xfe]).unwrap_err();
+        files
+            .app("meolli-file:0123456789abcdef01234567/app.html")
+            .unwrap_err();
     }
 
     #[test]

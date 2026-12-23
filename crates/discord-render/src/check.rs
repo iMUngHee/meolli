@@ -112,6 +112,7 @@ pub fn check_partial_components(components: &[&Value]) -> Result<(), A2uiError> 
                 let children = literal_children(component, "content", 1, 5, &local, &mut node)?;
                 literal_child(component, "trigger", &local, &mut node) && children
             }
+            "WebView" => literal_child(component, "trigger", &local, &mut node),
             _ => true,
         };
         if complete

@@ -4,7 +4,7 @@ How meolli defines the Discord components reference as one A2UI v1.0 catalog, fi
 
 ## Summary
 
-- **One catalog** with catalog ID `urn:meolli:catalog:discord:v1`. It defines all 24 Discord component types plus three components that are not Discord types: `Message`, the root of a surface, `Modal`, a popup opened from a button or a menu item, and `CollapsibleItem`, one item of a `Collapsible`.
+- **One catalog** with catalog ID `urn:meolli:catalog:discord:v1`. It defines all 24 Discord component types plus components that are not Discord types: `Message`, the root of a surface; `Modal`, a popup opened from a button or a menu item; `WebView`, an app opened in a browser from one; `CollapsibleItem`, one item of a `Collapsible`; and `Show` and `Pages`, which choose what a message shows.
 - **One surface is one Discord message.** The surface's `root` is a `Message`; its children are the message's top-level components. A `Modal` sits where its trigger, a button or menu item, appears and is sent as an interaction response when that is clicked.
 - **Agents never set Discord plumbing.** `type`, `id` and `custom_id` are assigned by the renderer. Selection and input state lives in the data model through bindings, not in per-option `default` flags.
 - **Two layers of validation.** The core checks the A2UI schema and the type-level nesting rules (`allowedParents`, `allowedChildren`). A Discord check run on the resolved candidate tree before commit enforces slot rules and Discord's counts and lengths. Both report A2UI `error` messages, so an agent fixes either kind the same way.
@@ -16,15 +16,16 @@ How meolli defines the Discord components reference as one A2UI v1.0 catalog, fi
 |---|---|---|---|---|---|
 | `Message` | none (message body) | message | `Surface` | `ActionRow`, `Section`, `TextDisplay`, `MediaGallery`, `File`, `Separator`, `Container`, `Collapsible`, `Show`, `Pages` | Include |
 | `Modal` | none (interaction callback type 9, `developers/interactions/receiving-and-responding.mdx:317-323`) | message (trigger) and modal (content) | `ActionRow`, `Section`, `OverflowMenu`, `Show` | `Button`, `MenuActionItem`, `Label`, `TextDisplay` | Include |
-| `ActionRow` | 1 | message | `Message`, `Container`, `CollapsibleItem`, `Show`, `Pages` | `Button`, `OverflowMenu`, `Modal`, `StringSelect`, `UserSelect`, `RoleSelect`, `MentionableSelect`, `ChannelSelect`, `Show` | Include |
-| `Button` | 2 | message | `ActionRow`, `Section`, `Modal`, `Show` | none | Include |
+| `WebView` | none (meolli's own) | message (trigger) | `ActionRow`, `Section`, `OverflowMenu`, `Show` | `Button`, `MenuActionItem` | Its trigger; the app opens in a browser ([web-view.md](web-view.md)) |
+| `ActionRow` | 1 | message | `Message`, `Container`, `CollapsibleItem`, `Show`, `Pages` | `Button`, `OverflowMenu`, `Modal`, `WebView`, `StringSelect`, `UserSelect`, `RoleSelect`, `MentionableSelect`, `ChannelSelect`, `Show` | Include |
+| `Button` | 2 | message | `ActionRow`, `Section`, `Modal`, `WebView`, `Show` | none | Include |
 | `StringSelect` | 3 | message, modal | `ActionRow`, `Label`, `Show` | none | Include |
 | `TextInput` | 4 | modal | `Label` | none | Include |
 | `UserSelect` | 5 | message, modal | `ActionRow`, `Label`, `Show` | none | Include |
 | `RoleSelect` | 6 | message, modal | `ActionRow`, `Label`, `Show` | none | Include |
 | `MentionableSelect` | 7 | message, modal | `ActionRow`, `Label`, `Show` | none | Include |
 | `ChannelSelect` | 8 | message, modal | `ActionRow`, `Label`, `Show` | none | Include |
-| `Section` | 9 | message | `Message`, `Container`, `CollapsibleItem`, `Show`, `Pages` | `TextDisplay`, `Button`, `Thumbnail`, `Modal`, `OverflowMenu`, `Show` | Include |
+| `Section` | 9 | message | `Message`, `Container`, `CollapsibleItem`, `Show`, `Pages` | `TextDisplay`, `Button`, `Thumbnail`, `Modal`, `WebView`, `OverflowMenu`, `Show` | Include |
 | `TextDisplay` | 10 | message, modal | `Message`, `Container`, `CollapsibleItem`, `Section`, `Modal`, `Show`, `Pages` | none | Include |
 | `Thumbnail` | 11 | message | `Section` | none | Include |
 | `MediaGallery` | 12 | message | `Message`, `Container`, `CollapsibleItem`, `Show`, `Pages` | none | Include |
@@ -38,10 +39,10 @@ How meolli defines the Discord components reference as one A2UI v1.0 catalog, fi
 | `Checkbox` | 23 | modal | `Label` | none | Include |
 | `Collapsible` | 24 | message | `Message`, `Container`, `Show`, `Pages` | `CollapsibleItem`, `Show` | Include |
 | `CollapsibleItem` | none (an entry of `items`) | message | `Collapsible`, `Show` | `ActionRow`, `Section`, `TextDisplay`, `MediaGallery`, `File`, `Separator`, `Show`, `Pages` | Include |
-| `OverflowMenu` | 25 | message | `ActionRow`, `Section`, `Show` | `MenuActionItem`, `Modal`, `Show` | Include |
-| `MenuActionItem` | 26 | message | `OverflowMenu`, `Modal`, `Show` | none | Include |
+| `OverflowMenu` | 25 | message | `ActionRow`, `Section`, `Show` | `MenuActionItem`, `Modal`, `WebView`, `Show` | Include |
+| `MenuActionItem` | 26 | message | `OverflowMenu`, `Modal`, `WebView`, `Show` | none | Include |
 | `ColorPicker` | 28 | modal | `Label` | none | Include |
-| `Show` | none (meolli's own) | message | `Message`, `Container`, `ActionRow`, `Section`, `Collapsible`, `CollapsibleItem`, `OverflowMenu`, `Show`, `Pages` | `ActionRow`, `Section`, `TextDisplay`, `MediaGallery`, `File`, `Separator`, `Container`, `Collapsible`, `CollapsibleItem`, `Button`, `OverflowMenu`, `MenuActionItem`, `Modal`, `StringSelect`, `UserSelect`, `RoleSelect`, `MentionableSelect`, `ChannelSelect`, `Show`, `Pages` | What it shows takes its place |
+| `Show` | none (meolli's own) | message | `Message`, `Container`, `ActionRow`, `Section`, `Collapsible`, `CollapsibleItem`, `OverflowMenu`, `Show`, `Pages` | `ActionRow`, `Section`, `TextDisplay`, `MediaGallery`, `File`, `Separator`, `Container`, `Collapsible`, `CollapsibleItem`, `Button`, `OverflowMenu`, `MenuActionItem`, `Modal`, `WebView`, `StringSelect`, `UserSelect`, `RoleSelect`, `MentionableSelect`, `ChannelSelect`, `Show`, `Pages` | What it shows takes its place |
 | `Pages` | none (meolli's own) | message | `Message`, `Container`, `CollapsibleItem`, `Show` | `ActionRow`, `Section`, `TextDisplay`, `MediaGallery`, `File`, `Separator`, `Container`, `Collapsible`, `Show` | What it shows takes its place |
 
 The allowed parent and child lists follow the reference's child-component tables: Action Row (line 115), Section (lines 1522-1536), Container (line 1958), Label (line 2146), and the usage column of the component type table (lines 41-67). Types 15, 16, 20 and 27 do not appear in the pinned reference and are out of scope.
@@ -89,11 +90,12 @@ The Discord check runs on the resolved candidate tree, after template expansion,
 
 Slot rules:
 
-- `Section.children`: 1-3 `TextDisplay` (line 1522). `Section.accessory`: exactly one `Button`, `Thumbnail`, `OverflowMenu` or `Modal` (lines 1529-1536).
-- `ActionRow.children`: 1-5 `Button`, `OverflowMenu` or `Modal` (each `Modal` renders its trigger button), or exactly one select (line 112).
+- `Section.children`: 1-3 `TextDisplay` (line 1522). `Section.accessory`: exactly one `Button`, `Thumbnail`, `OverflowMenu`, `Modal` or `WebView` (lines 1529-1536).
+- `ActionRow.children`: 1-5 `Button`, `OverflowMenu`, `Modal` or `WebView` (the last two render their trigger button), or exactly one select (line 112).
 - `Collapsible.children`: 1-10 `CollapsibleItem`s, each with at least one child (lines 2052, 2062).
-- `OverflowMenu.children`: 1-8 `MenuActionItem`s, or `Modal`s whose trigger is one (line 2651).
+- `OverflowMenu.children`: 1-8 `MenuActionItem`s, or `Modal`s and `WebView`s whose trigger is one (line 2651).
 - `Modal.trigger`: one non-link `Button` with no `action`, or in an `OverflowMenu` one such `MenuActionItem`. `Modal.content`: 1-5 `Label` or `TextDisplay` (`developers/interactions/receiving-and-responding.mdx:323`).
+- `WebView.trigger`: as `Modal.trigger`. `WebView.app`: the address of an attached file whose name ends in `.html` ([renderer.md](renderer.md#files)). `WebView.inputs`: each name once, no `min` above its `max`, and an `answered` data path as soon as one input needs no confirmation.
 - `Label.child`: exactly one input.
 - `Message.children`: at least one emitted component. A Components V2 message may carry only `components` and needs at least one field (`resources/message.mdx:1135`, `1137`), and its first component carries the send marker ([connection.md](connection.md#idempotent-sends)).
 - Context rules: `disabled` and `action` are rejected on selects inside a modal; `required` is ignored on selects in a message.
@@ -104,9 +106,9 @@ Slot rules:
 
 Count and length limits (line numbers in the field table below):
 
-- At most 40 components per message (line 18), counted for what the message shows. Nested components count: the reference counts what is inside a Collapsible and each Menu Action Item (lines 2039, 2638), so meolli counts every Discord component it emits, rows and containers included. `CollapsibleItem`s and the groups of a menu are not Discord components and do not count; the row that `Pages` adds counts 4. A `Modal` counts as its trigger in the message; its content is counted against the modal. Discord took 40 and refused 41 for plain texts, a Collapsible with two items, a menu with two groups, and sections in a container, each counted this way (observed on 2026-12-24).
+- At most 40 components per message (line 18), counted for what the message shows. Nested components count: the reference counts what is inside a Collapsible and each Menu Action Item (lines 2039, 2638), so meolli counts every Discord component it emits, rows and containers included. `CollapsibleItem`s and the groups of a menu are not Discord components and do not count; the row that `Pages` adds counts 4. A `Modal` or `WebView` counts as its trigger in the message; a modal's content is counted against the modal. Discord took 40 and refused 41 for plain texts, a Collapsible with two items, a menu with two groups, and sections in a container, each counted this way (observed on 2026-12-24).
 - Text Display content: at most 4000 characters in total per message and per modal (line 1599).
-- Field lengths and item counts as listed per field: button label 80, link URL 512, select placeholder 150, select options 1-25, option label, value and description 100, text input length 0-4000, text input placeholder 100, label 45, label description 100, gallery items 1-10, alt text 1024, radio options 2-10, checkbox options 1-10, collapsible items 1-10 with label and description 100, menu items 1-8 with label and group 80, description 100 and link URL 512, file upload 0-10, file upload file type filters at most 10 (reference.mdx:2239), modal title 45. A required label or title must not be empty.
+- Field lengths and item counts as listed per field: button label 80, link URL 512, select placeholder 150, select options 1-25, option label, value and description 100, text input length 0-4000, text input placeholder 100, label 45, label description 100, gallery items 1-10, alt text 1024, radio options 2-10, checkbox options 1-10, collapsible items 1-10 with label and description 100, menu items 1-8 with label and group 80, description 100 and link URL 512, file upload 0-10, file upload file type filters at most 10 (reference.mdx:2239), modal title 45, web view title 80 (meolli's own limit). A required label or title must not be empty.
 - `custom_id` (1-100 characters) is generated by the renderer, which keeps it within the limit; it is not an agent-facing rule.
 
 ## Error reporting
@@ -197,13 +199,13 @@ The catalog definition for the components the payload examples use. The full cat
     "ActionRow": {
       "type": "object",
       "allowedParents": ["Message", "Container", "CollapsibleItem", "Show", "Pages"],
-      "allowedChildren": ["Button", "OverflowMenu", "Modal", "StringSelect", "UserSelect", "RoleSelect", "MentionableSelect", "ChannelSelect", "Show"],
+      "allowedChildren": ["Button", "OverflowMenu", "Modal", "WebView", "StringSelect", "UserSelect", "RoleSelect", "MentionableSelect", "ChannelSelect", "Show"],
       "properties": {"component": {"const": "ActionRow"}, "children": {"$ref": "common_types.json#/$defs/ChildList"}},
       "required": ["component", "children"]
     },
     "Button": {
       "type": "object",
-      "allowedParents": ["ActionRow", "Section", "Modal", "Show"],
+      "allowedParents": ["ActionRow", "Section", "Modal", "WebView", "Show"],
       "properties": {
         "component": {"const": "Button"},
         "label": {"$ref": "common_types.json#/$defs/DynamicString"},
@@ -383,7 +385,7 @@ A message that uses each rendered component type once or more while keeping ever
       {"id": "notes", "component": "Collapsible", "children": ["fixes"]},
       {"id": "fixes", "component": "CollapsibleItem", "label": "Fixes", "description": "2 changes", "children": ["fixesText"]},
       {"id": "fixesText", "component": "TextDisplay", "content": "- Faster start\n- Fewer retries"},
-      {"id": "actions", "component": "ActionRow", "children": ["ship", "detailsForm", "extrasForm", "more"]},
+      {"id": "actions", "component": "ActionRow", "children": ["ship", "detailsForm", "extrasForm", "largeView", "more"]},
       {"id": "more", "component": "OverflowMenu", "children": ["logs", "abort"]},
       {"id": "logs", "component": "MenuActionItem", "label": "Open the logs", "style": "link", "url": "https://example.com/logs"},
       {"id": "abort", "component": "MenuActionItem", "label": "Abort", "group": "Careful", "style": "danger", "action": {"event": {"name": "abort"}}},
@@ -407,6 +409,8 @@ A message that uses each rendered component type once or more while keeping ever
       {"id": "fileInput", "component": "FileUpload", "fileTypes": ["image"], "value": {"@path": "/files"}},
       {"id": "colorLabel", "component": "Label", "label": "Badge color", "child": "colorInput"},
       {"id": "colorInput", "component": "ColorPicker", "required": false, "value": {"@path": "/color"}},
+      {"id": "largeView", "component": "WebView", "title": "Test run", "trigger": "openView", "app": "meolli-file:0123456789abcdef01234567/run.html", "data": {"@path": "/agree"}},
+      {"id": "openView", "component": "Button", "label": "Open large"},
       {"id": "pickRow", "component": "ActionRow", "children": ["envPick"]},
       {"id": "envPick", "component": "StringSelect", "options": [{"label": "Staging", "value": "staging"}, {"label": "Production", "value": "production"}], "value": {"@path": "/pick"}},
       {"id": "userRow", "component": "ActionRow", "children": ["userPick"]},
@@ -751,8 +755,8 @@ types=24 doc_types=24 missing_types=[] unknown_types=[] duplicate_types=[]
 fields=239 rows=239 missing=[] duplicate=[] unknown=[] incomplete=[]
 marker_problems=[]
 catalog: schema_errors=0 id_matches=True extra_root_keys=[] bad_discriminators=[] not_in_anyComponent=[]
-full catalog: components=29 schema_errors=0 id_matches=True protocol=1.0 extra_root_keys=[] bad_discriminators=[] component_not_required=[] any_component_exact=True
-full catalog vs scope: table=29 missing=[] unknown=[] parent_mismatch=[] child_mismatch=[] represent=94 missing_properties=[] unmapped=[] inputs=11 bad_value=[] excerpt_drift=[]
+full catalog: components=30 schema_errors=0 id_matches=True protocol=1.0 extra_root_keys=[] bad_discriminators=[] component_not_required=[] any_component_exact=True
+full catalog vs scope: table=30 missing=[] unknown=[] parent_mismatch=[] child_mismatch=[] represent=94 missing_properties=[] unmapped=[] inputs=11 bad_value=[] excerpt_drift=[]
 payload_examples=5 missing_expect=[] unknown_expect=[]
 every-component: schema_errors=0 result=accepted expected=accepted ok
 file-from-web: schema_errors=0 result=VALIDATION_FAILED /components/2/url expected=VALIDATION_FAILED /components/2/url ok

@@ -139,7 +139,7 @@ impl Walker {
                 } else {
                     scope.modal_reads.clone()
                 },
-                trigger: modal && name == "trigger",
+                trigger: name == "trigger" && (modal || is_resolved(node, "WebView")),
             };
             match prop {
                 Prop::Child(child) => self.visit(child, &inner),
@@ -285,6 +285,7 @@ impl Walker {
                 self.text_limit(node, "description", false, 100);
             }
             "Modal" => self.modal(node),
+            "WebView" => self.web_view(node),
             "Button" => {
                 self.action_or_link(node, scope);
                 self.text_limit(node, "label", false, 80);
@@ -371,19 +372,32 @@ impl Walker {
         }
     }
 
-    fn modal(&mut self, node: &Node) {
-        let trigger = child(node, "trigger");
-        if !trigger.is_some_and(|t| {
+    fn trigger(&mut self, node: &Node, message: &str) {
+        if !child(node, "trigger").is_some_and(|t| {
             (is_resolved(t, "Button") || is_resolved(t, "MenuActionItem"))
                 && !is_link(t)
                 && !t.props.contains_key("action")
         }) {
-            self.find(
-                node,
-                "/trigger",
-                "A modal's trigger is a button or menu item that is no link and has no action",
-            );
+            self.find(node, "/trigger", message);
         }
+    }
+
+    fn web_view(&mut self, node: &Node) {
+        self.trigger(
+            node,
+            "A web view's trigger is a button or menu item that is no link and has no action",
+        );
+        self.text_limit(node, "title", true, 80);
+        for (pointer, message) in crate::web::problems(node) {
+            self.find(node, pointer, message);
+        }
+    }
+
+    fn modal(&mut self, node: &Node) {
+        self.trigger(
+            node,
+            "A modal's trigger is a button or menu item that is no link and has no action",
+        );
         let content = resolved(node, "content");
         if !(1..=5).contains(&content.len())
             || !content
@@ -414,7 +428,7 @@ impl Walker {
                 self.find(
                     node,
                     "/action",
-                    "A button or menu item needs an action unless it opens a modal",
+                    "A button or menu item needs an action unless it opens a modal or a web view",
                 );
             }
             if node.props.contains_key("url") {
@@ -858,10 +872,10 @@ fn is_select(node: &Node) -> bool {
     SELECTS.iter().any(|t| is_resolved(node, t))
 }
 
-/// Whether `node` is a component of type `kind`, or a modal that one opens.
+/// Whether `node` is a component of type `kind`, or a modal or web view that one opens.
 fn acts_as(node: &Node, kind: &str) -> bool {
     is_resolved(node, kind)
-        || is_resolved(node, "Modal")
+        || (is_resolved(node, "Modal") || is_resolved(node, "WebView"))
             && child(node, "trigger").is_none_or(|trigger| is_resolved(trigger, kind))
 }
 

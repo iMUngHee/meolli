@@ -1,0 +1,129 @@
+//! The web view that is open, and what comes back from it.
+//!
+//! The lane of events opens a view and settles drafts, because both are presses in Discord. The
+//! rest happens in the view's own [`Lane`], which has a link to the Worker only while a view is
+//! open.
+
+mod draft;
+mod lane;
+mod words;
+
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::SystemTime;
+
+use meolli_discord::Snowflake;
+use meolli_store::SurfaceKey;
+use meolli_web::{ClientId, LinkConfig, ViewId, Views};
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+
+use super::Result;
+use crate::files::Files;
+use draft::Drafts;
+pub(super) use draft::{DraftPress, Settling};
+pub(super) use lane::Lane;
+use words::Words;
+
+/// Shared by the lane that answers presses and the one that shows the view.
+pub(super) struct Web {
+    worker: Option<Arc<LinkConfig>>,
+    files: Files,
+    views: Mutex<Views>,
+    pub(super) drafts: Drafts,
+    wake: mpsc::UnboundedSender<Wake>,
+}
+
+pub(super) enum Wake {
+    Opened(Box<Opening>),
+    Stop,
+}
+
+/// A press on the button of a `WebView`.
+pub(super) struct Press<'a> {
+    pub(super) scope: &'a SurfaceKey,
+    pub(super) component: &'a str,
+    /// The address of the app's file.
+    pub(super) app: &'a str,
+    pub(super) person: Snowflake,
+    /// None in a direct message.
+    pub(super) guild: Option<Snowflake>,
+    pub(super) locale: Option<&'a str>,
+}
+
+/// A view that was just opened, for its lane.
+pub(super) struct Opening {
+    view: ViewId,
+    displaced: Option<ClientId>,
+    scope: SurfaceKey,
+    component: String,
+    person: Snowflake,
+    guild: Option<Snowflake>,
+    words: &'static Words,
+}
+
+impl Web {
+    /// Without a Worker no view opens.
+    pub(super) fn new(
+        worker: Option<LinkConfig>,
+        files: Files,
+    ) -> (Self, mpsc::UnboundedReceiver<Wake>) {
+        let (wake, woken) = mpsc::unbounded_channel();
+        let web = Self {
+            worker: worker.map(Arc::new),
+            files,
+            views: Mutex::default(),
+            drafts: Drafts::default(),
+            wake,
+        };
+        (web, woken)
+    }
+
+    /// Opens a view and returns the answer that shows its link to the one who pressed. None
+    /// without a Worker.
+    pub(super) fn open(&self, press: &Press<'_>) -> Result<Option<Value>> {
+        let Some(worker) = &self.worker else {
+            return Ok(None);
+        };
+        let words = Words::of(press.locale);
+        if let Err(reason) = self.files.app(press.app) {
+            tracing::warn!(reason, "a web view's app cannot be shown");
+            return Ok(Some(ephemeral(&json!({"content": words.no_app}))));
+        }
+        let opened = self.views().open(SystemTime::now())?;
+        let opening = Opening {
+            view: opened.view,
+            displaced: opened.displaced,
+            scope: press.scope.clone(),
+            component: press.component.to_owned(),
+            person: press.person,
+            guild: press.guild,
+            words,
+        };
+        if self.wake.send(Wake::Opened(Box::new(opening))).is_err() {
+            return Ok(Some(ephemeral(&json!({"content": words.stopped}))));
+        }
+        Ok(Some(ephemeral(&json!({
+            "content": words.once,
+            "components": [{"type": 1, "components": [{
+                "type": 2, "style": 5, "label": words.open, "url": worker.page(&opened.link),
+            }]}],
+        }))))
+    }
+
+    /// Ends the open view and its lane.
+    pub(super) fn stop(&self) {
+        let _ = self.wake.send(Wake::Stop);
+    }
+
+    fn views(&self) -> MutexGuard<'_, Views> {
+        // Every change is one assignment, so a panic leaves no partial state.
+        self.views.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// An answer that only the one who pressed sees.
+fn ephemeral(data: &Value) -> Value {
+    let mut data = data.clone();
+    data["flags"] = json!(64);
+    json!({"type": 4, "data": data})
+}

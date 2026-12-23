@@ -11,6 +11,7 @@ use meolli_discord_fake::world::{ELSEWHERE, Fault, GUILD, HOME, PERSON, SPOKEN, 
 use meolli_discord_render::{SendMarker, render_plain_text};
 use meolli_relay::Pager;
 use meolli_store::Store;
+use meolli_web::{Identity, LinkConfig};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::sync::oneshot;
@@ -26,6 +27,7 @@ mod restarts;
 mod rooms;
 mod server;
 mod speakers;
+mod web;
 
 const PAGER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 /// The session that was active last.
@@ -49,6 +51,8 @@ struct Harness {
     people: Vec<u64>,
     /// Whether every channel of the server is served.
     whole: bool,
+    /// The Worker for web views and this computer's identity for it.
+    web: Option<(String, String)>,
     service: Option<Service>,
 }
 
@@ -61,6 +65,7 @@ impl Harness {
             dir,
             people: vec![PERSON],
             whole: false,
+            web: None,
             service: None,
         };
         let compiler = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
@@ -111,6 +116,9 @@ impl Harness {
             state: self.path("discord.sqlite"),
             pager: Pager::new(self.path("pager"), Some(self.path("pager.db")))
                 .with_timeout(Duration::from_secs(5)),
+            web: self.web.as_ref().map(|(worker, identity)| {
+                LinkConfig::loopback(worker, Identity::from_text(identity).unwrap()).unwrap()
+            }),
         };
         let (stop, stopped) = oneshot::channel();
         let worker = thread::spawn(move || {

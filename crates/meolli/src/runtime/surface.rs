@@ -1,6 +1,7 @@
 //! Durable surface projections and Discord message identity.
 
 mod interactions;
+mod web;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
@@ -25,6 +26,7 @@ use serde_json::{Value, json};
 use super::backoff::Backoff;
 use super::{Result, now_ms, refused};
 use crate::files::{Files, HeldFiles, Version, addresses};
+pub(super) use web::Look;
 
 /// How long a message whose request got no answer may take to appear in the history.
 const APPEARS_MS: i64 = 3_000;
@@ -54,6 +56,9 @@ struct Saved {
     undo: Option<Value>,
     rendered: Option<Value>,
     modals: BTreeMap<String, ModalEntry>,
+    /// The number of the last input that a web view sent.
+    #[serde(default)]
+    web_inputs: u64,
 }
 
 struct Live {
@@ -599,6 +604,7 @@ fn prepare(
             undo: None,
             rendered: None,
             modals: BTreeMap::new(),
+            web_inputs: 0,
         },
     };
     if latest.is_some() && saved.marker == 0 {

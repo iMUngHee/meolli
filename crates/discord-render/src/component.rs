@@ -29,7 +29,7 @@ impl Emitter {
             return None;
         }
         let kind = node.type_name.as_deref()?;
-        if kind == "Modal" {
+        if matches!(kind, "Modal" | "WebView") {
             return self.trigger(node);
         }
         let discord_type = discord_type(kind)?;

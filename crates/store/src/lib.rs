@@ -75,6 +75,8 @@ pub struct DispatchCommit<'a> {
     pub arrival: Option<&'a Record>,
     pub record: Option<&'a Record>,
     pub cursor: Option<(&'a str, &'a str)>,
+    /// The state of a surface that changes with the record.
+    pub surface: Option<&'a SurfaceChange>,
 }
 
 impl Store {
@@ -206,6 +208,9 @@ impl Store {
         }
         if let Some(record) = commit.record {
             put_record(&transaction, record, true)?;
+        }
+        if let Some(surface) = commit.surface {
+            put_surface(&transaction, surface)?;
         }
         if let Some((place, message)) = commit.cursor {
             put_cursor(&transaction, place, message)?;

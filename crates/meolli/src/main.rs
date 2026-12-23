@@ -7,6 +7,8 @@ mod runtime;
 mod server;
 mod service;
 mod setup;
+mod streams;
+mod web_settings;
 
 use std::error::Error;
 use std::fs::File;
@@ -18,6 +20,7 @@ use clap::{Parser, Subcommand};
 use files::Files;
 use meolli_a2ui::A2uiError;
 use meolli_agent::{check_body, error_notice, local_error};
+use streams::Streams;
 
 const MAX_BODY: usize = 64 * 1024;
 
@@ -47,6 +50,12 @@ enum App {
         #[arg(required = true)]
         files: Vec<PathBuf>,
     },
+    /// Pass standard input on, and let the app of a web view follow its lines.
+    ///
+    /// Use it behind a command, as in `cargo test 2>&1 | meolli stream tests`. A `WebView` with
+    /// this name in `stream` gets the lines. Every start of a stream replaces the one before.
+    /// It keeps 8 MiB.
+    Stream { name: String },
     /// Install the skill that teaches agents how to compose a Discord surface.
     Skill {
         #[command(subcommand)]
@@ -92,6 +101,11 @@ enum Discord {
         #[arg(long)]
         place: Option<meolli_discord::Snowflake>,
     },
+    /// Show the apps of `WebView`s through your Cloudflare Worker at this host name.
+    ///
+    /// Prints the public key that the Worker needs as `LINK_PUBLIC`. Restart the service
+    /// afterwards.
+    Web { host: String },
     /// List the server's channels with their addresses.
     Channels,
     /// Create a channel, or find the one of that name.
@@ -141,6 +155,13 @@ fn run(app: App) -> Result<(), Box<dyn Error>> {
                 println!("{}", copies.attach(&file)?);
             }
         }
+        App::Stream { name } => {
+            Streams::beside(&runtime::state_path()?).write(
+                &name,
+                io::stdin().lock(),
+                io::stdout(),
+            )?;
+        }
         App::Send { address, body } => {
             if address.is_empty() || address.starts_with('-') {
                 return Err("invalid pager address".into());
@@ -163,61 +184,49 @@ fn run(app: App) -> Result<(), Box<dyn Error>> {
             let installed = install::install()?;
             println!("{}", installed.display());
         }
-        App::Discord {
-            command: Discord::Setup(options),
-        } => setup::run(options)?,
-        App::Discord {
-            command: Discord::Serve { seed, place, agent },
-        } => {
+        App::Discord { command } => discord(command)?,
+    }
+    Ok(())
+}
+
+fn discord(command: Discord) -> Result<(), Box<dyn Error>> {
+    match command {
+        Discord::Setup(options) => setup::run(options)?,
+        Discord::Serve { seed, place, agent } => {
             runtime::serve(seed.as_deref(), place, agent.as_deref())?;
         }
-        App::Discord {
-            command:
-                Discord::Thread {
-                    message_id,
-                    name,
-                    place,
-                },
+        Discord::Thread {
+            message_id,
+            name,
+            place,
         } => {
             let (target, token) = live::configuration()?;
             let client = meolli_discord::DiscordClient::new(target, &token)?;
             let place = place.unwrap_or_else(|| client.home_channel());
             println!("{}", client.create_thread(place, message_id, &name, 1440)?);
         }
-        App::Discord {
-            command: Discord::Delete { message_id, place },
-        } => {
+        Discord::Delete { message_id, place } => {
             let (target, token) = live::configuration()?;
             let client = meolli_discord::DiscordClient::new(target, &token)?;
             client.delete_message(place.unwrap_or_else(|| client.home_channel()), message_id)?;
         }
-        App::Discord {
-            command: Discord::Channels,
-        } => server::channels()?,
-        App::Discord {
-            command: Discord::Channel(wanted),
-        } => server::channel(&wanted)?,
-        App::Discord {
-            command: Discord::Api { method, path, body },
-        } => {
+        Discord::Web { host } => println!("{}", web_settings::save(&host)?),
+        Discord::Channels => server::channels()?,
+        Discord::Channel(wanted) => server::channel(&wanted)?,
+        Discord::Api { method, path, body } => {
             let body = match body.as_deref() {
                 Some("-") => Some(read_request()?),
                 _ => body,
             };
             server::api(&method, &path, body.as_deref())?;
         }
-        App::Discord {
-            command: Discord::Post { file },
-        } => {
+        Discord::Post { file } => {
             live::post(&read_body(file.as_deref())?)?;
         }
-        App::Discord {
-            command:
-                Discord::Edit {
-                    message_id,
-                    file,
-                    previous,
-                },
+        Discord::Edit {
+            message_id,
+            file,
+            previous,
         } => {
             live::edit(message_id, &read_body(file.as_deref())?, &previous)?;
         }

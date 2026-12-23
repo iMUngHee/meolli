@@ -229,23 +229,23 @@ fn find_in<'a>(prop: &'a Prop, path: &str) -> Option<&'a Node> {
     }
 }
 
-/// The first resolved `Modal` made from a component, wherever it sits.
-pub(crate) fn find_modal<'a>(node: &'a Node, component_id: &str) -> Option<&'a Node> {
-    fn within<'a>(prop: &'a Prop, id: &str) -> Option<&'a Node> {
+/// The first resolved component of a type made from a component ID, wherever it sits.
+pub(crate) fn find_component<'a>(node: &'a Node, kind: &str, id: &str) -> Option<&'a Node> {
+    fn within<'a>(prop: &'a Prop, kind: &str, id: &str) -> Option<&'a Node> {
         match prop {
-            Prop::Child(child) => find_modal(child, id),
-            Prop::Children(children) => children.iter().find_map(|child| find_modal(child, id)),
-            Prop::List(items) => items.iter().find_map(|item| within(item, id)),
-            Prop::Object(fields) => fields.values().find_map(|field| within(field, id)),
+            Prop::Child(child) => find_component(child, kind, id),
+            Prop::Children(children) => children
+                .iter()
+                .find_map(|child| find_component(child, kind, id)),
+            Prop::List(items) => items.iter().find_map(|item| within(item, kind, id)),
+            Prop::Object(fields) => fields.values().find_map(|field| within(field, kind, id)),
             Prop::Value(_) | Prop::Binding(_) | Prop::Action(_) => None,
         }
     }
-    if node.component_id == component_id && is_resolved(node, "Modal") {
+    if node.component_id == id && is_resolved(node, kind) {
         return Some(node);
     }
-    node.props
-        .values()
-        .find_map(|prop| within(prop, component_id))
+    node.props.values().find_map(|prop| within(prop, kind, id))
 }
 
 /// Where components are emitted, which decides numbering, `custom_id`s and the fields

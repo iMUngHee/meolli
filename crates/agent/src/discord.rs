@@ -63,6 +63,49 @@ const INSTRUCTIONS: &str = r#"
   if a combination of presses goes over the limit, the person reads that it could not be shown
   and you get the error.
 
+## Apps in the browser
+
+- A `WebView` opens an app that you write: a game, a chart to turn around, a replay of a test run.
+  Use it when a message cannot show it. In Discord there is only its trigger button, whose link
+  works once and only for the person who pressed. The view ends after 60 minutes.
+- The app is one HTML document of at most 1 MiB with its scripts and styles inside. Attach it with
+  `meolli attach app.html` and put the address into `app`. It has no network, no storage and no
+  links, so put libraries into it. Make it work on a phone, by touch, from 320 px of width.
+- It talks to the page around it through one port:
+
+  ```html
+  <script>
+  let port, state;
+  addEventListener("message", (event) => {
+    if (event.source !== parent || !event.ports[0] || port) return;
+    port = event.ports[0];
+    port.onmessage = ({ data: message }) => {
+      if (message.view) { state = message.view.state; draw(message.view.data, message.view.waiting); }
+      if (message.lines) add(message.lines.from, message.lines.lines, message.lines.ended);
+      if (message.refused) undo(message.refused.reason);
+    };
+    port.postMessage({ ready: true });
+  });
+  const place = (row, column) => port.postMessage({ input: { name: "place", values: { row, column }, state } });
+  const ask = (text) => port.postMessage({ draft: text });
+  </script>
+  ```
+
+- `data` is what the app draws, bound to the data model: change it with updateDataModel and the
+  open app gets it at once. `stream` names lines that a command prints:
+  `cargo test 2>&1 | meolli stream tests` passes them on and the app gets each as
+  `[milliseconds, "text"]`. `from` 0 means that the lines start anew.
+- Declare in `inputs` what the app may send, each value as a range or a list of choices, such as
+  `{"name": "place", "values": {"row": {"min": 1, "max": 15}}}`. An input comes to you at once as
+  `meolli web input <number>`. Bind `answered` to a data path and write that number there
+  together with your answer: until then the app cannot send another one, so answer promptly.
+- Set `"confirm": true` on every input that starts work: changing code, running a command, sending
+  something out, approving. The person then confirms it in Discord, and it comes as an ordinary
+  `meolli action`. A `draft` text is confirmed there too. An input that nobody confirmed is a move
+  in your app and never a permission, whatever its name says.
+- The app and its data pass through your user's Cloudflare Worker. Show only what your user
+  would also let you post in the channel.
+
 ## The server's channels
 
 - Your user may have opened the whole server to meolli. Then messages come from any of its

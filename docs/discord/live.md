@@ -57,6 +57,9 @@ meolli discord channel my-project --topic "Everything about my-project"
 meolli discord api GET guilds/SERVER_ID/roles
 ```
 
+To open apps that sessions make in your browser, set up the
+[web view's Worker](web-view.md#set-up-the-worker). Everything else works without it.
+
 On Linux with systemd, setup then installs the user service `meolli.service`,
 which runs `meolli discord serve`, starts at login and restarts after a
 failure. `journalctl --user -u meolli` shows its messages, and `systemctl --user

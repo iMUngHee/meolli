@@ -17,7 +17,7 @@ use meolli_a2ui::{
 use serde_json::{Map, Value, json};
 
 use crate::inbound::{Answer, ComponentData, ModalData, Resolved, Submitted};
-use crate::render::{Control, RenderContext, Rendered, find, find_modal, is_resolved};
+use crate::render::{Control, RenderContext, Rendered, find, find_component, is_resolved};
 use crate::rules::SELECTS;
 use crate::shown::{local_write, set_value_call, shown};
 use crate::{DiscordCheck, MAX_NODES, check_action, render_message, render_modal};
@@ -35,6 +35,7 @@ const NOTICE_TEXT: usize = 4000;
 const ENDED: &str = "This screen has ended.";
 const CHANGED: &str = "The screen changed while the form was open.";
 const NOT_APPLIED: &str = "That input could not be applied.";
+const NO_WEB: &str = "Web views are not set up here.";
 const TOO_LARGE: &str = "That input is too large.";
 
 /// What the caller stores for each message control's `custom_id`, from
@@ -117,6 +118,8 @@ pub struct Response {
     pub outbound: Option<Outbound>,
     /// An opened modal's entry, to store under its `custom_id`.
     pub opened: Option<ModalEntry>,
+    /// The `WebView` component to open. The caller makes its link and answers with it instead.
+    pub web_view: Option<String>,
     /// The controls of a type 7 body, to store under the revision it was rendered at.
     pub controls: Vec<Control>,
     /// Why the next version of the screen was refused, for the agent. The person got a notice.
@@ -132,6 +135,7 @@ impl Response {
             writes: Vec::new(),
             outbound: None,
             opened: None,
+            web_view: None,
             controls: Vec::new(),
             problem: None,
         }
@@ -191,6 +195,12 @@ pub fn click(
     let kind = node.type_name.as_deref().unwrap_or_default();
     if is_resolved(node, "Modal") {
         return open(p, &tree, node, entry, origin);
+    }
+    if kind == "WebView" {
+        return Response {
+            web_view: Some(node.component_id.clone()),
+            ..Response::notice(NO_WEB)
+        };
     }
     if matches!(kind, "Button" | "MenuActionItem") {
         let Some(view) = p.view(&entry.surface_id) else {
@@ -268,7 +278,7 @@ pub fn submit(
             return find(root, &entry.path);
         }
         let opened = entry.form.as_ref()?;
-        let modal = find_modal(root, &opened.component_id)?;
+        let modal = find_component(root, "Modal", &opened.component_id)?;
         (form_of(p, &tree, modal, origin.at).as_ref() == Some(opened)).then_some(modal)
     });
     let Some(modal) = modal else {

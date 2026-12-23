@@ -1,5 +1,5 @@
 use std::sync::{Arc, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use meolli_a2ui::{MessageProcessor, Timestamp};
 use meolli_agent::error_notice;
@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use super::{Board, Live, Saved, Surfaces, render, report_for, restore, snapshot};
 use crate::files::show_held;
 use crate::runtime::access::Access;
+use crate::runtime::web::{DraftPress, Press, Settling, Web};
 use crate::runtime::{Result, now_ms};
 
 const MODAL_MS: u64 = 15 * 60 * 1000;
@@ -37,6 +38,16 @@ impl Interaction<'_> {
         let left = u64::try_from(self.deadline_ms.saturating_sub(now_ms()?).max(0))?;
         Ok(Duration::from_millis(left).saturating_sub(ANSWER_TIME))
     }
+
+    fn draft_press(&self) -> DraftPress<'_> {
+        DraftPress {
+            control: token(self.data).unwrap_or_default(),
+            person: self.user,
+            name: &self.name,
+            locale: self.event.locale.as_deref(),
+            at: SystemTime::now(),
+        }
+    }
 }
 
 impl Surfaces {
@@ -45,7 +56,7 @@ impl Surfaces {
         &self,
         store: &mut Store,
         discord: &Arc<DiscordClient>,
-        access: &Access,
+        (access, web): (&Access, &Web),
         event: &InteractionCreate,
         checkpoint: &Checkpoint,
     ) -> Result<()> {
@@ -85,33 +96,23 @@ impl Surfaces {
             send_callback(store, discord, &interaction, &reply, &nothing, checkpoint)?;
             return Ok(());
         }
-        let (mut board, scope, response) = self.answer(&interaction)?;
+        if let Some(press) = web.drafts.press(&interaction.draft_press()) {
+            return settle_draft(store, discord, web, &interaction, press, checkpoint);
+        }
+        let (mut board, scope, mut response) = self.answer(&interaction)?;
         let found = scope
             .as_ref()
             .and_then(|scope| Some((scope, board.get(scope)?)));
+        if let Some((scope, live)) = found {
+            show_link(web, &interaction, scope, &live.saved, &mut response)?;
+        }
         let updated = found
             .and_then(|(scope, live)| {
                 update_surface(scope, &live.saved, &response, &interaction).transpose()
             })
             .transpose()?;
-        let record = found.and_then(|(scope, live)| {
-            if let Some(outbound) = &response.outbound {
-                return Some(Record {
-                    origin: event.id.to_string(),
-                    place: place.to_string(),
-                    body: json!({"to":scope.owner,"surface":scope.name,
-                        "author_id":interaction.user.to_string(),"body":meolli_agent::action_notice(
-                        &outbound.action, outbound.data_model.as_ref(), &interaction.name)}),
-                });
-            }
-            let problem = response.problem.as_ref()?;
-            let notice = error_notice(&problem.clone().for_surface(&scope.name));
-            Some(report_for(
-                scope,
-                (live.saved.marker, live.saved.revision),
-                &notice,
-            ))
-        });
+        let record =
+            found.and_then(|(scope, live)| record_for(scope, &live.saved, &response, &interaction));
         let effect = CallbackEffect {
             surface: scope
                 .as_ref()
@@ -320,6 +321,82 @@ fn control(
         revision,
         path,
     }))
+}
+
+/// Answers a press on a draft, which reaches its session once Discord has taken the answer.
+fn settle_draft(
+    store: &mut Store,
+    discord: &DiscordClient,
+    web: &Web,
+    interaction: &Interaction<'_>,
+    mut press: Settling,
+    checkpoint: &Checkpoint,
+) -> Result<()> {
+    let effect = CallbackEffect {
+        surface: None,
+        record: press.record.take(),
+    };
+    let outcome = send_callback(
+        store,
+        discord,
+        interaction,
+        &press.callback,
+        &effect,
+        checkpoint,
+    )?;
+    if outcome != CallbackOutcome::Unsent {
+        web.drafts.settle(&press);
+    }
+    Ok(())
+}
+
+/// Opens the web view that a press asks for, and answers with its link.
+fn show_link(
+    web: &Web,
+    interaction: &Interaction<'_>,
+    scope: &SurfaceKey,
+    saved: &Saved,
+    response: &mut Response,
+) -> Result<()> {
+    let Some(component) = response.web_view.take() else {
+        return Ok(());
+    };
+    let Some(view) = saved.web_view(&scope.name, &component)? else {
+        return Ok(());
+    };
+    let answer = web.open(&Press {
+        scope,
+        component: &component,
+        app: &view.app,
+        person: interaction.user,
+        guild: interaction.event.guild_id,
+        locale: interaction.event.locale.as_deref(),
+    })?;
+    if let Some(answer) = answer {
+        response.callback = answer;
+    }
+    Ok(())
+}
+
+/// What the session hears of an interaction: its action, or why the screen could not follow.
+fn record_for(
+    scope: &SurfaceKey,
+    saved: &Saved,
+    response: &Response,
+    interaction: &Interaction<'_>,
+) -> Option<Record> {
+    if let Some(outbound) = &response.outbound {
+        return Some(Record {
+            origin: interaction.event.id.to_string(),
+            place: interaction.place.to_string(),
+            body: json!({"to":scope.owner,"surface":scope.name,
+                "author_id":interaction.user.to_string(),"body":meolli_agent::action_notice(
+                &outbound.action, outbound.data_model.as_ref(), &interaction.name)}),
+        });
+    }
+    let problem = response.problem.as_ref()?;
+    let notice = error_notice(&problem.clone().for_surface(&scope.name));
+    Some(report_for(scope, (saved.marker, saved.revision), &notice))
 }
 
 fn update_surface(
