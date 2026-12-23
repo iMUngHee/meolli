@@ -347,7 +347,9 @@ impl Surfaces {
             }
             Ok(None) => unconfirmed(scope),
             Err(error) if refused(error.as_ref()) => {
-                rejected(scope, &format!("the message was not posted: {error}"))
+                let reason = error.downcast_ref::<DiscordError>();
+                let reason = reason.map_or_else(|| error.to_string(), DiscordError::explained);
+                rejected(scope, &format!("the message was not posted: {reason}"))
             }
             Err(error) => return Err(error),
         };
@@ -393,7 +395,7 @@ impl Surfaces {
                 drop_surface(store, &mut board, scope)
             }
             Err(error) if error.is_refusal() => {
-                let problem = format!("this version was not shown: {error}");
+                let problem = format!("this version was not shown: {}", error.explained());
                 report(store, scope, (marker, revision), &problem)?;
                 if ended {
                     return drop_surface(store, &mut board, scope);

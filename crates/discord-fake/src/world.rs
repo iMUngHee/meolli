@@ -1151,7 +1151,10 @@ impl Guild {
                 let Some(file) = file else {
                     return refuse(400, 50_035);
                 };
-                if entry["filename"] == *file.0 {
+                let stem = file.0.split('.').next().unwrap_or_default();
+                // Discord gives a name of nothing but underscores up for a random one.
+                let replaced = !stem.is_empty() && stem.bytes().all(|c| c == b'_');
+                if entry["filename"] == *file.0 && !replaced {
                     named.insert(file.0.clone(), id);
                 }
                 left.insert(id, file.clone());
@@ -1191,6 +1194,7 @@ fn resolve_files(value: &mut Value, named: &BTreeMap<String, u64>) -> bool {
             let Some(id) = named.get(name) else {
                 return false;
             };
+            let name = name.trim_start_matches(['_', '.']);
             let address = format!("https://cdn.discordapp.com/attachments/1/{id}/{name}?ex=1");
             fields.insert("url".into(), address.into());
             fields.insert("attachment_id".into(), id.to_string().into());

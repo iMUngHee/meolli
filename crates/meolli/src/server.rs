@@ -114,7 +114,7 @@ pub(crate) fn api(method: &str, path: &str, body: Option<&str>) -> Result<()> {
         .map_err(|error| format!("the body is not JSON ({error})"))?;
     let answer = server()?
         .call(method, path, body.as_ref())
-        .map_err(explained)?;
+        .map_err(|error| error.explained())?;
     if !answer.is_null() {
         println!("{}", serde_json::to_string_pretty(&answer)?);
     }
@@ -210,7 +210,7 @@ fn settle(discord: &DiscordClient, wanted: &Channel, file: &Path) -> Result<(Ser
         },
         Err(error) => {
             finish(&mut open)?;
-            return Err(explained(error));
+            return Err(error.explained().into());
         }
         Ok(created) => created,
     };
@@ -226,12 +226,4 @@ fn find(discord: &DiscordClient, name: &str, kind: NewKind) -> Result<Option<Ser
         return Err(format!("several channels have this name:\n{}", ids.join("\n")).into());
     }
     Ok(found.pop())
-}
-
-/// Adds what Discord says is wrong, which its error leaves out of logs.
-fn explained(error: DiscordError) -> Box<dyn std::error::Error> {
-    match error.detail() {
-        Some(detail) => format!("{error}: {detail}").into(),
-        None => error.into(),
-    }
 }

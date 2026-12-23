@@ -101,11 +101,12 @@ impl Files {
         let path = self
             .copy(file)
             .unwrap_or_else(|| self.directory.join(file.id()));
-        let own = path
-            .file_name()
-            .map(|own| own.to_string_lossy().into_owned());
+        let own = path.file_name().map(|own| own.to_string_lossy());
+        let own = own.filter(|own| *own != name && own != file.id());
+        // Discord shows a title with the ending of the name behind it.
+        let ending = name.rfind('.').map_or("", |at| &name[at..]);
         Upload {
-            title: own.filter(|own| *own != name && own != file.id()),
+            title: own.map(|own| own.strip_suffix(ending).unwrap_or(&own).to_owned()),
             name,
             path,
         }
@@ -194,7 +195,15 @@ mod tests {
         let names: BTreeSet<_> = sent.files.added.iter().map(|file| &file.name).collect();
         assert_eq!(names.len(), 5, "{names:?}");
         let again = sent.files.added.last().unwrap();
-        assert_eq!(again.title.as_deref(), Some("a.txt"));
+        assert_eq!(again.title.as_deref(), Some("a"), "Discord adds the ending");
+        let korean = attach("보고서 v1.2.pdf");
+        let shown = json!({"components": [{"type":13,"file":{"url":korean}}]});
+        let sent = Version::first(&files, &shown);
+        let [file] = sent.files.added.as_slice() else {
+            panic!("one file goes up");
+        };
+        assert_eq!(file.name, "v1.2.pdf");
+        assert_eq!(file.title.as_deref(), Some("보고서 v1.2"));
     }
 
     #[test]

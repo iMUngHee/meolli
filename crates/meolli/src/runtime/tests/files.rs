@@ -109,7 +109,7 @@ fn an_edit_uploads_only_what_the_message_lacks() {
         .into_iter()
         .rfind(|seen| !seen.files.is_empty());
     let listed = &edit.unwrap().body["attachments"];
-    assert_eq!(listed[2]["title"], "분기 보고서.pdf");
+    assert_eq!(listed[2]["title"], "분기 보고서");
 
     let less = tagged(&json!({"version":"1.0","updateDataModel":{
         "surfaceId":"files","path":"/shots","value":[{"url":shots[1]}]}}));
@@ -155,6 +155,24 @@ fn a_tab_uploads_its_file_once() {
         assert!(harness.shows(HOME, shown));
     }
     assert_eq!(uploads(&harness), [["a.txt"], ["b.txt"]]);
+}
+
+#[test]
+fn files_with_korean_names_open_and_go_up_once() {
+    let harness = Harness::started();
+    let (first, second) = (
+        attach(&harness, "그림 1.png", "a"),
+        attach(&harness, "보고서.txt", "b"),
+    );
+    harness.delivered(harness.mail(AGENT, "home", &tabs(&first, &second)));
+    let message = harness.find(HOME, "tabs are open").unwrap();
+    assert_eq!(press(&harness, message, 0), 6);
+    harness.until("the second file shows", || harness.shows(HOME, "/file.txt"));
+    harness.settle();
+    for button in [1, 0] {
+        assert_eq!(press(&harness, message, button), 7);
+    }
+    assert_eq!(uploads(&harness), [["1.png"], ["file.txt"]]);
 }
 
 #[test]
@@ -219,7 +237,7 @@ fn a_refused_upload_leaves_the_screen_usable() {
         .fault(Fault::refuse("PATCH", edits, 413, 40_005).times(1));
     assert_eq!(press(&harness, message, 0), 6);
     harness.until("the session learns why", || {
-        harness.received("this version was not shown")
+        harness.received("this version was not shown") && harness.received("refused by the fake")
     });
     harness.settle();
     assert_eq!(press(&harness, message, 1), 7);

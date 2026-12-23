@@ -200,6 +200,16 @@ impl Error {
         }
     }
 
+    /// The error with what Discord says is wrong. It can quote the request, so it is only for
+    /// whoever made that.
+    #[must_use]
+    pub fn explained(&self) -> String {
+        match self.detail() {
+            Some(detail) => format!("{self}: {detail}"),
+            None => self.to_string(),
+        }
+    }
+
     /// Whether Discord says that the requested object does not exist.
     #[must_use]
     pub fn is_missing(&self) -> bool {

@@ -147,7 +147,7 @@ The Discord check needs the resolved candidate tree, after template expansion, b
 
 A session shows a file of its machine in a `File`, a `Thumbnail` or a gallery item. Discord takes the bytes only with the message (components/reference.mdx:1842 in the Discord source), and mail carries text, so the bytes take their own way:
 
-1. `meolli attach <file>` copies the file into the `files` directory beside the service's state file and prints `meolli-file:<id>/<name>`. The ID is random, 24 hexadecimal digits. The name keeps letters, digits, `.`, `_` and `-` of the original; the original name goes to Discord as the attachment's title.
+1. `meolli attach <file>` copies the file into the `files` directory beside the service's state file and prints `meolli-file:<id>/<name>`. The ID is random, 24 hexadecimal digits. The name keeps the ASCII letters and digits, `.`, `_` and `-` of the original and has `_` for every other character, without any `_` or `.` at its start: `보고서 1.pdf` becomes `1.pdf`, and `보고서.pdf`, of which nothing is left, `file.pdf`. The original name without its ending goes to Discord as the attachment's title, and Discord shows the title with the ending of the name behind it.
 2. The surface carries that address in a `url`. An address is the only way to name a file: a path is refused, so mail cannot make the service read anything but a copy. `File` takes nothing else; the media components also take `https:` URLs, which Discord fetches.
 3. The renderer leaves the address in the body. The sender replaces it with `attachment://<name>` and uploads what the message does not hold yet. Files of the same name in one message get a number in front.
 
@@ -167,6 +167,8 @@ An edit uploads only what is missing. meolli stores with each surface which file
 | `attachments` with `{id, filename}` of a held file | The file stays and `attachment://<filename>` works. With `{id}` alone the file stays, but the reference is refused (400, code 50035). |
 | A held file left out of `attachments` | The file is deleted. |
 | Uploads without `attachments` | A component cannot show a file held from before (400). |
+
+Discord also changes names (observed on 2026-12-24). It takes `_` and `.` off the start, so the answer names `_a.txt` as `a.txt` and meolli could not tell that the message holds it. A name of nothing but `_` before the ending gets a random one, and then `attachment://<filename>` is refused (400, code 50035).
 
 The `attachments` of Discord's answer are empty for these messages, even when hidden files are held, so what a message holds is known only from what meolli sent. Before an edit that changes the files the stored list is cleared, and it is written again only from a successful answer. After a lost answer the next version uploads its files once more instead of naming one that may be gone.
 

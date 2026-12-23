@@ -49,7 +49,7 @@ fn a_message_gains_keeps_and_loses_files() {
             // Bytes that look like the end of a form's part.
             upload(dir.path(), "a.bin", b"\r\n--\r\n\0\xff"),
             Upload {
-                title: Some("보고서.pdf".into()),
+                title: Some("보고서".into()),
                 ..upload(dir.path(), "b.pdf", b"b")
             },
         ],
@@ -68,7 +68,7 @@ fn a_message_gains_keeps_and_loses_files() {
         assert_eq!(world.files(id)[0].1, b"\r\n--\r\n\0\xff");
         let posted = world.seen().pop().unwrap();
         assert_eq!(posted.files, ["a.bin", "b.pdf"]);
-        assert_eq!(posted.body["attachments"][1]["title"], "보고서.pdf");
+        assert_eq!(posted.body["attachments"][1]["title"], "보고서");
         let found = discord.history(home(), None).unwrap().pop().unwrap();
         assert_eq!(found.files(), sent.files, "a lost answer can be looked up");
 

@@ -224,7 +224,7 @@ fn an_attached_file_can_be_shown() {
     let printed = String::from_utf8(attached.stdout).unwrap();
     let addresses: Vec<_> = printed.lines().collect();
     assert_eq!(addresses.len(), 2);
-    assert!(addresses[0].starts_with("meolli-file:") && addresses[0].ends_with("/______.pdf"));
+    assert!(addresses[0].starts_with("meolli-file:") && addresses[0].ends_with("/file.pdf"));
     assert!(addresses[1].ends_with("/chart.png"));
     for address in addresses {
         let checked = run(home.path(), &["check"], &with_file(address));

@@ -21,7 +21,7 @@ const BYTES_PER_SECOND: u64 = 128 * 1024;
 pub struct Upload {
     /// Its name in the message, where components show it as `attachment://<name>`.
     pub name: String,
-    /// The name people read when it differs from that.
+    /// The name people read when it differs from that. Discord adds the ending of `name`.
     pub title: Option<String>,
     /// Where its bytes are.
     pub path: PathBuf,

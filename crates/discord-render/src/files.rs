@@ -12,6 +12,10 @@ pub const MAX_FILES: usize = 10;
 const SCHEME: &str = "meolli-file:";
 const ID_LENGTH: usize = 24;
 const MAX_NAME: usize = 100;
+/// What Discord takes off the start of a name.
+const DROPPED: [char; 2] = ['.', '_'];
+/// The name of a file whose own has nothing that Discord keeps.
+const UNNAMED: &str = "file";
 
 /// A file copied by `meolli attach`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,7 +35,7 @@ impl<'a> FileRef<'a> {
         (id.len() == ID_LENGTH
             && id.bytes().all(hex)
             && (1..=MAX_NAME).contains(&name.len())
-            && !name.starts_with('.')
+            && !name.starts_with(DROPPED)
             && name.bytes().all(plain))
         .then_some(Self { id, name })
     }
@@ -50,13 +54,14 @@ impl<'a> FileRef<'a> {
                 }
             })
             .collect();
-        let plain = plain.trim_start_matches('.');
-        let name = &plain[plain.len().saturating_sub(MAX_NAME)..];
-        let name = match name.trim_start_matches('.') {
-            "" => "file",
-            name => name,
+        let plain = plain.trim_end_matches('.');
+        let end = &plain[plain.len().saturating_sub(MAX_NAME - UNNAMED.len())..];
+        let (stem, ending) = end.split_at(end.rfind('.').unwrap_or(end.len()));
+        let stem = match stem.trim_start_matches(DROPPED) {
+            "" => UNNAMED,
+            stem => stem,
         };
-        format!("{SCHEME}{id}/{name}")
+        format!("{SCHEME}{id}/{stem}{ending}")
     }
 
     #[must_use]
@@ -139,23 +144,28 @@ mod tests {
         for (file, name) in [
             ("chart.png", "chart.png"),
             ("Q3 report (1).pdf", "Q3_report__1_.pdf"),
-            ("보고서.pdf", "___.pdf"),
-            (".hidden", "hidden"),
+            ("보고서.pdf", "file.pdf"),
+            ("보고서 1.pdf", "1.pdf"),
+            ("보고서", "file"),
+            (".hidden", "file.hidden"),
             ("..", "file"),
         ] {
             let text = made(file);
             let reference = FileRef::parse(&text).unwrap();
             assert_eq!((reference.id(), reference.name()), (ID, name));
         }
+        let long = made(&format!(".{}", "보".repeat(300)));
+        assert!(FileRef::parse(&long).is_some());
         let long = made(&format!("{}.png", "x".repeat(300)));
         let long = FileRef::parse(&long).unwrap();
-        assert_eq!(long.name().len(), MAX_NAME);
+        assert!(long.name().len() <= MAX_NAME);
         assert!(long.name().ends_with("x.png"));
         for bad in [
             format!("meolli-file:{ID}"),
             format!("meolli-file:{ID}/"),
             format!("meolli-file:{ID}/../token"),
             format!("meolli-file:{ID}/a b"),
+            format!("meolli-file:{ID}/_a.png"),
             "meolli-file:../token/a.png".into(),
             format!("meolli-file:{}/a.png", ID.to_uppercase()),
             format!("https://example.com/{ID}/a.png"),
