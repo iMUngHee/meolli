@@ -140,7 +140,7 @@ fn marker() -> Result<SendMarker, Box<dyn Error>> {
     Ok(SendMarker::new(id).expect("a nonzero 31-bit value is a send marker"))
 }
 
-fn configured_client() -> Result<DiscordClient, Box<dyn Error>> {
+pub(crate) fn configured_client() -> Result<DiscordClient, Box<dyn Error>> {
     let (target, token) = configuration()?;
     Ok(DiscordClient::new(target, &token)?)
 }

@@ -22,6 +22,7 @@ mod contracts;
 mod receivers;
 mod restarts;
 mod rooms;
+mod server;
 mod speakers;
 
 const PAGER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -44,6 +45,8 @@ struct Harness {
     dir: TempDir,
     /// Who may use the bot.
     people: Vec<u64>,
+    /// Whether every channel of the server is served.
+    whole: bool,
     service: Option<Service>,
 }
 
@@ -55,6 +58,7 @@ impl Harness {
             world: World::start().unwrap(),
             dir,
             people: vec![PERSON],
+            whole: false,
             service: None,
         };
         let compiler = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
@@ -89,7 +93,7 @@ impl Harness {
     fn discord(&self) -> DiscordClient {
         let people: Vec<_> = self.people.iter().map(u64::to_string).collect();
         let target = json!({"guild":GUILD.to_string(),"channel":HOME.to_string(),
-            "allowed_users":people});
+            "allowed_users":people,"whole_server":self.whole});
         DiscordClient::loopback(
             serde_json::from_value(target).unwrap(),
             "token",

@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use meolli_discord::gateway::{self, Dispatch, Event, GatewayConfig, ResumeCheckpoint, Work};
-use meolli_discord::{DiscordClient, Snowflake};
+use meolli_discord::{DiscordClient, Snowflake, is_written};
 use meolli_relay::Pager;
 use meolli_store::{Checkpoint, DispatchCommit, Record, Store};
 use serde_json::json;
@@ -43,6 +43,7 @@ struct Runtime {
     discord: Arc<DiscordClient>,
     store: Store,
     checkpoint: Option<Checkpoint>,
+    floors: history::Floors,
     recovery: history::Recovery,
     surfaces: Arc<Surfaces>,
     access: Arc<Access>,
@@ -126,6 +127,7 @@ fn run(
     );
     let service = Runtime {
         checkpoint: store.checkpoint()?,
+        floors: history::Floors::settle(&discord, &store)?,
         discord,
         store,
         recovery: history::Recovery::default(),
@@ -330,7 +332,8 @@ impl Runtime {
         };
         match dispatch.event {
             Event::MessageCreate(message) => {
-                let from_person = !message.author.bot
+                let from_person = is_written(message.kind)
+                    && !message.author.bot
                     && message.webhook_id.is_none()
                     && message.author.id != origin.bot_user_id
                     && self.discord.user_allowed(message.author.id);

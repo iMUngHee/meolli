@@ -3,6 +3,7 @@
 mod install;
 mod live;
 mod runtime;
+mod server;
 mod service;
 mod setup;
 
@@ -67,16 +68,32 @@ enum Discord {
         #[arg(long, requires = "seed")]
         agent: Option<String>,
     },
-    /// Start a public thread under a message in the configured private channel.
+    /// Start a thread under a message in the home channel or another served one.
     Thread {
         message_id: meolli_discord::Snowflake,
         name: String,
+        #[arg(long)]
+        place: Option<meolli_discord::Snowflake>,
     },
     /// Delete a message in a served place.
     Delete {
         message_id: meolli_discord::Snowflake,
         #[arg(long)]
         place: Option<meolli_discord::Snowflake>,
+    },
+    /// List the server's channels with their addresses.
+    Channels,
+    /// Create a channel, or find the one of that name.
+    Channel(server::Channel),
+    /// Send one request of Discord's REST API, limited to this server.
+    ///
+    /// The path starts after the version, as in /guilds/<id>/roles. Tokens are left out of the
+    /// answer.
+    Api {
+        method: String,
+        path: String,
+        /// The JSON body, or - to read it from standard input.
+        body: Option<String>,
     },
     /// Post the body to the private test channel.
     Post { file: Option<PathBuf> },
@@ -138,11 +155,17 @@ fn run(app: App) -> Result<(), Box<dyn Error>> {
             runtime::serve(seed.as_deref(), place, agent.as_deref())?;
         }
         App::Discord {
-            command: Discord::Thread { message_id, name },
+            command:
+                Discord::Thread {
+                    message_id,
+                    name,
+                    place,
+                },
         } => {
             let (target, token) = live::configuration()?;
             let client = meolli_discord::DiscordClient::new(target, &token)?;
-            println!("{}", client.create_thread(message_id, &name, 1440)?);
+            let place = place.unwrap_or_else(|| client.home_channel());
+            println!("{}", client.create_thread(place, message_id, &name, 1440)?);
         }
         App::Discord {
             command: Discord::Delete { message_id, place },
@@ -150,6 +173,21 @@ fn run(app: App) -> Result<(), Box<dyn Error>> {
             let (target, token) = live::configuration()?;
             let client = meolli_discord::DiscordClient::new(target, &token)?;
             client.delete_message(place.unwrap_or_else(|| client.home_channel()), message_id)?;
+        }
+        App::Discord {
+            command: Discord::Channels,
+        } => server::channels()?,
+        App::Discord {
+            command: Discord::Channel(wanted),
+        } => server::channel(&wanted)?,
+        App::Discord {
+            command: Discord::Api { method, path, body },
+        } => {
+            let body = match body.as_deref() {
+                Some("-") => Some(read_request()?),
+                _ => body,
+            };
+            server::api(&method, &path, body.as_deref())?;
         }
         App::Discord {
             command: Discord::Post { file },
@@ -182,6 +220,17 @@ fn read_body(path: Option<&Path>) -> Result<String, Box<dyn Error>> {
         }
     }
     bounded_body(&body)?;
+    Ok(body)
+}
+
+/// Reads a request body, which may hold an image and is not bound by pager's limit.
+fn read_request() -> Result<String, Box<dyn Error>> {
+    const MAX: u64 = 16 * 1024 * 1024;
+    let mut body = String::new();
+    io::stdin().lock().take(MAX + 1).read_to_string(&mut body)?;
+    if body.len() as u64 > MAX {
+        return Err("the request body exceeds 16 MiB".into());
+    }
     Ok(body)
 }
 

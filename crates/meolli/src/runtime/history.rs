@@ -7,8 +7,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Instant;
 
-use meolli_discord::{DiscordClient, Error as DiscordError, IncomingMessage, Snowflake};
-use meolli_store::{Checkpoint, DispatchCommit, Record};
+use meolli_discord::{
+    ChannelKind, DiscordClient, Error as DiscordError, IncomingMessage, Snowflake, is_written,
+};
+use meolli_store::{Checkpoint, DispatchCommit, Record, Store};
 use tokio::sync::mpsc;
 
 use super::backoff::Backoff;
@@ -52,6 +54,35 @@ impl Recovery {
     }
 }
 
+/// The messages from which places are served. Older ones stay unread.
+#[derive(Clone, Copy)]
+pub(super) struct Floors {
+    home: Snowflake,
+    /// For what is served only as part of the whole server, counted from its opening.
+    server: Snowflake,
+}
+
+impl Floors {
+    /// Stores the floors when the service starts, so that no message sent after an opening is
+    /// taken for an older one. Closing the server ends its opening.
+    pub(super) fn settle(discord: &DiscordClient, store: &Store) -> Result<Self> {
+        let now = Snowflake::after_time(u64::try_from(now_ms()?)?)
+            .ok_or("the system clock is before 2015")?
+            .to_string();
+        let home = store
+            .floor(&discord.home_channel().to_string(), &now)?
+            .parse()?;
+        let guild = discord.guild().to_string();
+        let server = if discord.whole_server() {
+            store.floor(&guild, &now)?.parse()?
+        } else {
+            store.close_floor(&guild)?;
+            home
+        };
+        Ok(Self { home, server })
+    }
+}
+
 impl Runtime {
     pub(super) fn start_history(&mut self, progress: &mpsc::Sender<Progress>) -> Result<()> {
         let Some(checkpoint) = self.checkpoint.as_ref().filter(|point| point.needs_history) else {
@@ -75,13 +106,10 @@ impl Runtime {
                 Ok::<_, Box<dyn std::error::Error>>((place.parse()?, cursor))
             })
             .collect::<Result<BTreeMap<Snowflake, Option<Snowflake>>>>()?;
-        let now = Snowflake::after_time(u64::try_from(now_ms()?)?)
-            .ok_or("the system clock is before 2015")?;
-        let home = self.discord.home_channel().to_string();
         let reader = Reader {
             discord: Arc::clone(&self.discord),
             session: checkpoint.session.clone(),
-            floor: self.store.floor(&home, &now.to_string())?.parse()?,
+            floors: self.floors,
             read: self.recovery.read.clone(),
             progress: progress.clone(),
         };
@@ -132,8 +160,10 @@ impl Runtime {
 
     fn record_past(&mut self, message: &IncomingMessage) -> Result<()> {
         let author = &message.author;
-        let from_person =
-            !author.bot && message.webhook_id.is_none() && self.discord.user_allowed(author.id);
+        let from_person = is_written(message.kind)
+            && !author.bot
+            && message.webhook_id.is_none()
+            && self.discord.user_allowed(author.id);
         let record: Option<Record> = from_person.then(|| {
             let attachments: Vec<_> = message
                 .attachments
@@ -164,8 +194,7 @@ impl Runtime {
 struct Reader {
     discord: Arc<DiscordClient>,
     session: String,
-    /// Messages before this ID were written before meolli served the channel.
-    floor: Snowflake,
+    floors: Floors,
     read: BTreeSet<Snowflake>,
     progress: mpsc::Sender<Progress>,
 }
@@ -191,15 +220,37 @@ impl Reader {
         self.discord.verify_place(home)?;
         places.entry(home).or_insert(None);
         let mut complete = true;
-        for listed in [
-            self.discord.active_threads(),
-            self.discord.archived_threads(),
-        ] {
+        let mut listings = vec![self.discord.active_threads()];
+        if self.discord.whole_server() {
+            match self.discord.channels() {
+                Ok(channels) => {
+                    for channel in channels {
+                        if channel.has_messages() {
+                            places.entry(channel.id).or_insert(None);
+                        }
+                        for list in channel.archives() {
+                            listings.push(self.discord.archived_threads(channel.id, list));
+                        }
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(reason = %error, "Discord channels will be listed again");
+                    complete = false;
+                }
+            }
+        } else {
+            listings.push(self.discord.archived_threads(home, "public"));
+        }
+        for listed in listings {
             match listed {
                 Ok(threads) => {
                     for thread in threads {
-                        places.entry(thread).or_insert(None);
+                        places.entry(thread.id).or_insert(None);
                     }
+                }
+                // The bot may see a channel without being allowed to read its history.
+                Err(error) if self.discord.whole_server() && error.is_refusal() => {
+                    tracing::warn!(reason = %error, "Discord refused a list of threads");
                 }
                 Err(error) => {
                     tracing::warn!(reason = %error, "Discord threads will be listed again");
@@ -226,13 +277,7 @@ impl Reader {
             if self.read.contains(&place) {
                 continue;
             }
-            // A thread's ID is also the ID of the message that started it.
-            let start = cursor.unwrap_or(if place == home {
-                self.floor
-            } else {
-                self.floor.max(place)
-            });
-            let gone = match self.read_place(place, start) {
+            let gone = match self.read_place(place, cursor) {
                 Ok(()) => false,
                 Err(error) if place != home && error.is_missing() => true,
                 Err(error) if place != home && error.is_refusal() => {
@@ -257,9 +302,15 @@ impl Reader {
     fn read_place(
         &self,
         place: Snowflake,
-        mut cursor: Snowflake,
+        cursor: Option<Snowflake>,
     ) -> std::result::Result<(), DiscordError> {
-        self.discord.verify_place(place)?;
+        let kind = self.discord.verify_place(place)?;
+        let mut cursor = if kind == ChannelKind::DirectMessage || self.discord.is_at_home(place)? {
+            cursor.unwrap_or(self.floors.home)
+        } else {
+            // An older cursor is from before the server was closed and opened again.
+            cursor.map_or(self.floors.server, |cursor| cursor.max(self.floors.server))
+        };
         loop {
             let mut page = self.discord.history(place, Some(cursor))?;
             let at_end = page.len() < 100;

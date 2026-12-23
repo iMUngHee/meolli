@@ -11,7 +11,8 @@ use serde_json::{Value, json};
 
 use crate::furnish::{OLD_TOPIC, TOPIC, channel_look};
 use crate::{
-    Channel, DiscordClient, Error, Guild, Overwrite, Permissions, Snowflake, Target, VIEW_CHANNEL,
+    ADMINISTRATOR, Channel, DiscordClient, Error, Guild, Overwrite, Permissions, Snowflake, Target,
+    VIEW_CHANNEL,
 };
 
 const ADD_REACTIONS: u64 = 1 << 6;
@@ -53,6 +54,8 @@ pub struct SetupTarget {
     pub allowed_users: Vec<Snowflake>,
     /// The server is for meolli only, so setup may give it a name and an icon.
     pub own_server: bool,
+    /// Whether to serve every channel of the server. None keeps the saved choice.
+    pub whole_server: Option<bool>,
 }
 
 #[derive(Debug)]
@@ -129,13 +132,14 @@ impl Setup {
 }
 
 fn setup_target(saved: Option<Target>, requested: SetupTarget) -> Result<(Target, bool), Error> {
-    let Some(target) = saved else {
+    let Some(mut target) = saved else {
         let guild = requested.guild.unwrap_or(UNKNOWN);
         return Ok((
             Target {
                 guild,
                 channel: guild,
                 allowed_users: requested.allowed_users,
+                whole_server: requested.whole_server.unwrap_or_default(),
             },
             false,
         ));
@@ -150,6 +154,9 @@ fn setup_target(saved: Option<Target>, requested: SetupTarget) -> Result<(Target
             "setup options conflict with the existing configuration",
         ));
     }
+    if let Some(whole_server) = requested.whole_server {
+        target.whole_server = whole_server;
+    }
     Ok((target, true))
 }
 
@@ -157,11 +164,14 @@ impl DiscordClient {
     fn inspect_setup(mut self, existing: bool, own_server: bool) -> Result<Setup, Error> {
         let app: Application = self.get("/applications/@me")?;
         let bot = self.bot_id()?;
-        let wanted = if own_server {
-            PROVISION | MANAGE_GUILD
-        } else {
-            PROVISION
-        };
+        let mut wanted = PROVISION;
+        if own_server {
+            wanted |= MANAGE_GUILD;
+        }
+        let needed = wanted;
+        if self.whole_server() {
+            wanted |= ADMINISTRATOR;
+        }
         let invite = |guild, reason| invite(app.id, guild, reason, wanted);
         if self.target.guild == UNKNOWN {
             let Some(guild) = self.only_guild()? else {
@@ -177,10 +187,12 @@ impl DiscordClient {
                 Error::Http {
                     status: 403,
                     code: Some(50_001),
+                    ..
                 }
                 | Error::Http {
                     status: 404,
                     code: Some(10_004),
+                    ..
                 },
             ) => return Ok(invite(Some(id), None)),
             Err(error) => return Err(error),
@@ -197,7 +209,7 @@ impl DiscordClient {
                 .retain(|member| *member != guild.owner_id);
             self.target.allowed_users.insert(0, guild.owner_id);
         }
-        self.verify_trusted_guild(&guild)?;
+        self.verify_trusted_guild(&guild, bot)?;
         if existing {
             return Ok(match self.lacking(bot, own_server)? {
                 Some(reason) => invite(Some(id), Some(reason)),
@@ -216,7 +228,7 @@ impl DiscordClient {
                 None => Setup::Ready(profile.discord.target),
             });
         }
-        if profile.discord.setup_guild_permissions(bot)? & wanted != wanted {
+        if profile.discord.setup_guild_permissions(bot)? & needed != needed {
             return Ok(invite(
                 Some(id),
                 Some("The bot needs additional setup permissions in this server.".into()),
@@ -279,15 +291,30 @@ impl DiscordClient {
         let id = self.target.guild;
         let effective: EffectivePermissions =
             self.get(&format!("/guilds/{id}/permissions/member/{bot}"))?;
-        Ok(effective.permissions.0)
+        Ok(effective.permissions.everything())
+    }
+
+    /// The link that gives the bot access to channels closed to it, or None when it has that.
+    ///
+    /// # Errors
+    /// Discord API failure or an invalid response.
+    pub fn full_access(&self) -> Result<Option<String>, Error> {
+        let bot = self.bot_id()?;
+        if self.setup_guild_permissions(bot)? & ADMINISTRATOR != 0 {
+            return Ok(None);
+        }
+        let app: Application = self.get("/applications/@me")?;
+        let wanted = PROVISION | MANAGE_GUILD | ADMINISTRATOR;
+        Ok(Some(invite_url(app.id, Some(self.guild()), wanted)))
     }
 
     fn verify_setup_channel(&self, bot: Snowflake) -> Result<(), Error> {
-        self.verify_private()?;
+        self.verify_place(self.target.channel)?;
         let channel = self.target.channel;
         let effective: EffectivePermissions =
             self.get(&format!("/channels/{channel}/permissions/member/{bot}"))?;
-        if effective.permissions.0 & USE_CHANNEL != USE_CHANNEL {
+        let held = effective.permissions.everything();
+        if held & USE_CHANNEL != USE_CHANNEL {
             let names = [
                 (VIEW_CHANNEL, "VIEW_CHANNEL"),
                 (SEND_MESSAGES, "SEND_MESSAGES"),
@@ -301,7 +328,7 @@ impl DiscordClient {
                 (PIN_MESSAGES, "PIN_MESSAGES"),
             ]
             .into_iter()
-            .filter_map(|(bit, name)| (effective.permissions.0 & bit == 0).then_some(name))
+            .filter_map(|(bit, name)| (held & bit == 0).then_some(name))
             .collect::<Vec<_>>()
             .join(", ");
             return Err(Error::SetupPermissions(names));
@@ -383,6 +410,7 @@ impl Provision {
             guild: target.guild,
             channel,
             allowed_users: target.allowed_users.clone(),
+            whole_server: target.whole_server,
         })
     }
 
@@ -421,13 +449,17 @@ fn invite(
     reason: Option<String>,
     permissions: u64,
 ) -> Setup {
+    Setup::Invite {
+        url: invite_url(app, guild, permissions),
+        reason,
+    }
+}
+
+fn invite_url(app: Snowflake, guild: Option<Snowflake>, permissions: u64) -> String {
     let choice = guild.map_or_else(String::new, |guild| {
         format!("&guild_id={guild}&disable_guild_select=true")
     });
-    Setup::Invite {
-        url: format!(
-            "https://discord.com/oauth2/authorize?client_id={app}{choice}&scope=bot&permissions={permissions}"
-        ),
-        reason,
-    }
+    format!(
+        "https://discord.com/oauth2/authorize?client_id={app}{choice}&scope=bot&permissions={permissions}"
+    )
 }

@@ -35,6 +35,12 @@ pub(crate) struct Arguments {
     /// The server is for meolli only, so give it meolli's name and icon.
     #[arg(long)]
     own_server: bool,
+    /// Listen and answer in every channel of the server, not only in the home channel.
+    #[arg(long)]
+    whole_server: bool,
+    /// Go back to the home channel alone.
+    #[arg(long, conflicts_with = "whole_server")]
+    home_only: bool,
     /// Read an initial bot token from standard input.
     #[arg(long)]
     token_stdin: bool,
@@ -142,6 +148,7 @@ fn configure(args: Arguments) -> Result<Target, Box<dyn Error>> {
         guild: args.guild,
         allowed_users: args.allowed_users,
         own_server: args.own_server,
+        whole_server: (args.whole_server || args.home_only).then_some(args.whole_server),
     };
     let inspect = || Setup::inspect(&token, saved.clone(), requested.clone());
     let target = match approved(inspect, LOOK, PATIENCE)? {
@@ -169,11 +176,28 @@ fn configure(args: Arguments) -> Result<Target, Box<dyn Error>> {
     if pending.try_exists()? {
         fs::remove_file(pending)?;
     }
-    furnish(
-        &DiscordClient::new(target.clone(), &token)?,
-        args.own_server,
-    );
+    let discord = DiscordClient::new(target.clone(), &token)?;
+    furnish(&discord, args.own_server);
+    if discord.whole_server() {
+        explain_reach(&discord);
+    }
     Ok(target)
+}
+
+/// Says what serving a whole server means, and how to include the channels closed to the bot.
+fn explain_reach(discord: &DiscordClient) {
+    println!(
+        "meolli serves every channel of the server that it can see. Whoever can read a channel \
+         can read what sessions write there; only the allowed people are heard."
+    );
+    match discord.full_access() {
+        Ok(None) => {}
+        Ok(Some(url)) => println!(
+            "Channels that are private to others stay closed to the bot. To open them too, make \
+             it an administrator with this link.\n{url}"
+        ),
+        Err(error) => println!("Could not look up the bot's permissions ({error})."),
+    }
 }
 
 /// Completes the look in Discord. meolli works without it, so a failure does not stop setup.

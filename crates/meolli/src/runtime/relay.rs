@@ -6,7 +6,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use meolli_agent::{from_room, person_message};
-use meolli_discord::{ChannelKind, DiscordClient, Snowflake};
+use meolli_discord::{ChannelKind, DiscordClient, Error as DiscordError, Snowflake, same_name};
 use meolli_relay::{
     End, IncomingRecord, Pager, PairMode, Presence, Record, RelayError, RelayResult, Session,
     Status, StorePair, Wait,
@@ -232,13 +232,13 @@ impl Bridge {
         let author = queued.body["author"].as_str().unwrap_or("meolli");
         let mut address = place;
         let mut remark = "";
-        if queued.body["to"].is_null() && place == discord.home_channel() {
+        if queued.body["to"].is_null() && starts_threads(discord, place)? {
             let title = thread_title(text);
-            if let Some(thread) = home_thread(discord, queued.origin.parse()?, &title, QUIET)? {
+            let message = queued.origin.parse()?;
+            if let Some(thread) = thread_under(discord, place, message, &title, QUIET)? {
                 address = thread;
             } else {
-                remark =
-                    "\nmeolli could not start a public thread. Reply in the private home channel.";
+                remark = "\nmeolli could not start a thread. Reply in the channel.";
             }
         }
         let room = store.room(&address.to_string())?;
@@ -259,7 +259,7 @@ impl Bridge {
         } else {
             let choice = match &room {
                 Some(room) => self.occupant(store, discord, room)?,
-                None => self.receiver(store, &address.to_string(), text)?,
+                None => self.receiver(store, discord, place, address, text)?,
             };
             match choice {
                 Choice::Known(receiver) => (receiver, None),
@@ -331,7 +331,16 @@ impl Bridge {
     }
 
     /// Chooses the session that receives what a person wrote in a place.
-    fn receiver(&self, store: &Store, place: &str, text: &str) -> Result<Choice> {
+    ///
+    /// The address is the thread their message started, or else the place itself.
+    fn receiver(
+        &self,
+        store: &Store,
+        discord: &DiscordClient,
+        place: Snowflake,
+        address: Snowflake,
+        text: &str,
+    ) -> Result<Choice> {
         let mut sessions = self.pager.sessions()?;
         sessions.retain(|session| is_alias(&session.name));
         let find = |name: &str| sessions.iter().find(|session| session.name == name);
@@ -346,7 +355,7 @@ impl Bridge {
                 Choice::Known(named.name.clone())
             });
         }
-        let bound = store.thread_receiver(place)?;
+        let bound = store.thread_receiver(&address.to_string())?;
         let listed = bound.as_deref().and_then(find);
         if let Some(session) = listed.filter(|session| session.presence != Presence::Gone) {
             return Ok(Choice::Known(session.name.clone()));
@@ -354,7 +363,11 @@ impl Bridge {
         let live = |session: &&Session| session.presence == Presence::Live;
         let last = store.last_receiver()?;
         let last = last.as_deref().and_then(find).filter(live);
-        let Some(next) = last.or_else(|| sessions.iter().find(live)) else {
+        let channel = channel_name(discord, place)?;
+        let next = channel
+            .and_then(|channel| namesake(&sessions, &channel, last))
+            .or(last);
+        let Some(next) = next.or_else(|| sessions.iter().find(live)) else {
             return Ok(Choice::Nobody(
                 "No agent session is running, so nobody received this. Start one and write again."
                     .into(),
@@ -644,23 +657,65 @@ pub(super) fn project(root: &str) -> &str {
         .unwrap_or_default()
 }
 
-/// Finds or starts the thread of a message in the home channel. None means that Discord
-/// refuses to start one.
-pub(super) fn home_thread(
+/// Whether a message in this place gets a thread. A place that is gone holds none.
+fn starts_threads(discord: &DiscordClient, place: Snowflake) -> Result<bool> {
+    match discord.starts_threads(place) {
+        Err(error) if error.is_refusal() => Ok(false),
+        starts => Ok(starts?),
+    }
+}
+
+/// The name of the channel around a place, if it can name a session. The home channel alone is
+/// for everyone.
+fn channel_name(discord: &DiscordClient, place: Snowflake) -> Result<Option<String>> {
+    if !discord.whole_server() {
+        return Ok(None);
+    }
+    match discord.channel_name(place) {
+        // A DM has no name.
+        Err(error) if error.is_refusal() => Ok(None),
+        Err(DiscordError::InvalidResponse) => Ok(None),
+        name => Ok(Some(name?)),
+    }
+}
+
+/// The running session a channel is named after, by its own name or by its project. Among
+/// several in one project it is the last one a person wrote to, or else the most active.
+fn namesake<'a>(
+    sessions: &'a [Session],
+    channel: &str,
+    last: Option<&'a Session>,
+) -> Option<&'a Session> {
+    let live = || {
+        sessions
+            .iter()
+            .filter(|session| session.presence == Presence::Live)
+    };
+    let in_project = |session: &&Session| same_name(project(&session.root), channel);
+    live()
+        .find(|session| same_name(&session.name, channel))
+        .or_else(|| last.filter(in_project))
+        .or_else(|| live().find(in_project))
+}
+
+/// Finds or starts the thread of a message in a channel. None means that Discord refuses to
+/// start one.
+pub(super) fn thread_under(
     discord: &DiscordClient,
+    channel: Snowflake,
     message: Snowflake,
     title: &str,
     minutes: u32,
 ) -> Result<Option<Snowflake>> {
     let existing = |discord: &DiscordClient| match discord.verify_place(message) {
-        Ok(kind) => Ok(kind == ChannelKind::PublicThread),
+        Ok(kind) => Ok(kind == ChannelKind::Thread),
         Err(error) if error.is_refusal() => Ok(false),
         Err(error) => Err(error),
     };
     if existing(discord)? {
         return Ok(Some(message));
     }
-    match discord.create_thread(message, title, minutes) {
+    match discord.create_thread(channel, message, title, minutes) {
         Ok(thread) => Ok(Some(thread)),
         // An earlier request may have started it although its answer was lost.
         Err(error) if error.is_refusal() => Ok(existing(discord)?.then_some(message)),

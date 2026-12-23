@@ -15,6 +15,8 @@ Composition first: the question that decides whether meolli is worth finishing, 
 | 4 | Gateway, interactions and the rest of REST ([connection.md](discord/connection.md)) | 3 |
 | 5 | pager relay peer ([relay-peer.md](pager/relay-peer.md)) | 4; benefits from [requests.md](pager/requests.md) |
 
+| 6 | Voice: talk with a session in a voice channel ([below](#stage-6-voice)) | 5 |
+
 The pager requests are worked on in the pager repository in parallel and are not a precondition for any stage.
 
 ## Completion conditions
@@ -27,6 +29,20 @@ The pager requests are worked on in the pager repository in parallel and are not
 | 3 | The harness runs the 133 agent run cases and all pass; `meolli check`, `meolli send` and skill generation have passing tests (example validation, reject-all `callRendererFunction`, action and error formats); the composition evaluation below meets its targets. |
 | 4 | In a test guild, each Discord-side round trip in [connection.md](discord/connection.md#round-trips-discord-side) is observed working; a forced disconnect resumes and replays missed events; a restart after the session timeout fills a gap of more than 100 messages from history in order, including in a thread archived meanwhile; killing meolli before, during and after an interaction callback follows the stored-state rules in [connection.md](discord/connection.md#recording-before-answering) (an entry recorded as sending is delivered once, an entry still pending is discarded); a crash between receiving a Gateway event and storing it, followed by a successful Resume, replays that event; a served channel that gains a role or member allow is suspended; a burst of 30 surface edits completes without a 429 reaching the agent; a served channel visible to `@everyone` is refused at startup; a refused Identify budget stops connecting and reports instead. The fake Discord server crate is a dev dependency of the Discord connection and the command line only, allowed in `gosanja.toml` with `scope = "test"`, and the binary does not depend on it ([ARCHITECTURE.md](../ARCHITECTURE.md#layers-and-dependencies)). |
 | 5 | On the owner's machine, each round trip in [relay-peer.md](pager/relay-peer.md#round-trips-pager-side) works end to end with a real Claude Code session and a real Codex session, including an action body longer than pager's 280-character preview; killing meolli at each point in the [crash-safety table](pager/relay-peer.md#crash-safety) and restarting loses no Discord message or pager mail and creates no duplicate, except sends reported to the agent as uncertain; a `pager peer rebind` with pending mail causes no repeated work; surface ownership holds (a second session cannot change another's surface, actions reach the owner); malformed and oversized bodies produce the documented errors; the reply-state reactions appear as documented. |
+
+| 6 | In a voice channel of the owner's server, a spoken sentence reaches the chosen session as a person's message and the session's answer is heard in the channel; interrupting the answer stops it; the text of both sides is in the channel's chat; losing the voice connection leaves text conversations working. |
+
+### Stage 6: voice
+
+A session cannot hear or speak, so meolli turns speech into text and text into speech, and the relay stays as it is. The stage is not started. What its plan has to settle:
+
+- **Transport.** A voice connection of its own: a voice Gateway, Opus over UDP, and Discord's end-to-end encryption (DAVE, on MLS), without which calls no longer connect since March 2026 (topics/voice-connections.mdx:233-241). It is a new crate, and the first question is whether to depend on an implementation of DAVE.
+- **Models.** Which speech recognition and speech synthesis run, on the owner's machine or as a service, for Korean first. Audio of a private conversation leaves the machine only if the owner decides so.
+- **Turns.** When a sentence is over, who is spoken to in a channel with several sessions, and what is read aloud of an answer with code or a surface.
+
+A smaller first step without a call: a voice message is an audio attachment, which already reaches the session as an address. Transcribing it needs only the speech recognition.
+
+Nothing in the stages before assumes that a place is a text channel: the chat of a voice channel is a place already.
 
 ## Composition evaluation
 

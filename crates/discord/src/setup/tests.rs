@@ -59,6 +59,7 @@ fn client(endpoint: &str, existing: bool) -> DiscordClient {
 
 fn client_for(endpoint: &str, existing: bool, guild: Option<Snowflake>) -> DiscordClient {
     let requested = SetupTarget {
+        whole_server: None,
         guild,
         allowed_users: vec![],
         own_server: false,
@@ -388,4 +389,73 @@ async fn the_channel_of_another_bot_is_not_taken_over() {
     .unwrap();
     server.verify().unwrap();
     assert!(matches!(found, Setup::Ready(target) if target.channel_id().to_string() == "14"));
+}
+
+/// Inspects a saved installation after a request to widen, narrow or keep what it serves.
+async fn inspect_saved(replies: Vec<Reply>, saved: bool, wanted: Option<bool>) -> Setup {
+    let server = FakeDiscord::start(replies, []).await.unwrap();
+    let endpoint = server.rest_url();
+    let found = tokio::task::spawn_blocking(move || {
+        let target: Target = serde_json::from_value(json!({
+            "guild":"10","channel":"14","allowed_users":["12"],"whole_server":saved}))
+        .unwrap();
+        let requested = SetupTarget {
+            whole_server: wanted,
+            ..SetupTarget::default()
+        };
+        let (target, _) = setup_target(Some(target), requested).unwrap();
+        DiscordClient::at(target, "fake-bot-token", &endpoint)
+            .unwrap()
+            .inspect_setup(true, false)
+    })
+    .await
+    .unwrap();
+    server.verify().unwrap();
+    found.unwrap()
+}
+
+#[tokio::test]
+async fn a_server_is_opened_only_when_asked_and_stays_open() {
+    let mut administered = Vec::from(preflight());
+    administered[2] = get(
+        "/guilds/10",
+        json!({"id":"10","owner_id":"12","roles":[
+            {"id":"10","permissions":"0"},{"id":"13","permissions":"8"}]}),
+    );
+    // The home channel may be open to others, and an administrator needs no other permission.
+    administered.push(get(
+        "/channels/14",
+        json!({"id":"14","guild_id":"10","type":0,"permission_overwrites":[]}),
+    ));
+    administered.push(get(
+        "/channels/14/permissions/member/13",
+        json!({"permissions":"8"}),
+    ));
+    let whole = |setup: Setup| {
+        let Setup::Ready(target) = setup else {
+            panic!("expected a finished setup");
+        };
+        serde_json::to_value(target).unwrap()["whole_server"] == true
+    };
+    let again: Vec<_> = administered
+        .iter()
+        .map(|reply| get(&reply.target, reply.body.clone().unwrap()))
+        .collect();
+    assert!(whole(inspect_saved(administered, false, Some(true)).await));
+    assert!(whole(inspect_saved(again, true, None).await));
+
+    let private = || {
+        let mut replies = Vec::from(preflight());
+        replies.extend(verified_channel(USE_CHANNEL));
+        // The bot's own role opens the channel to nobody else.
+        for reply in &mut replies {
+            if reply.target == "/guilds/10" {
+                reply.body.as_mut().unwrap()["roles"] = json!([{"id":"10","permissions":"0"},
+                    {"id":"13","permissions":"8","tags":{"bot_id":"13"}}]);
+            }
+        }
+        replies
+    };
+    assert!(!whole(inspect_saved(private(), false, None).await));
+    assert!(!whole(inspect_saved(private(), true, Some(false)).await));
 }

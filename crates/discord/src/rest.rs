@@ -1,8 +1,6 @@
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashSet;
-use std::sync::{MutexGuard, PoisonError};
 use std::thread;
 use std::time::Instant;
 
@@ -10,7 +8,17 @@ use reqwest::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::channels::{ChannelKind, Place};
 use crate::{DiscordClient, Error, Snowflake, decode_response};
+
+/// Whether a person wrote a message of this type. Discord also names a person as the author of
+/// its own messages, for example when that person pins something or starts a thread.
+#[must_use]
+pub const fn is_written(kind: u8) -> bool {
+    const DEFAULT: u8 = 0;
+    const REPLY: u8 = 19;
+    matches!(kind, DEFAULT | REPLY)
+}
 
 /// Discord's error for a change to an archived thread.
 pub const ARCHIVED_THREAD: u64 = 50_083;
@@ -28,13 +36,6 @@ pub struct GatewayLimit {
     pub max_concurrency: u32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ChannelKind {
-    Text,
-    PublicThread,
-    DirectMessage,
-}
-
 #[derive(Debug, Deserialize)]
 pub struct IncomingMessage {
     pub id: Snowflake,
@@ -47,6 +48,8 @@ pub struct IncomingMessage {
     #[serde(default)]
     pub components: Vec<Value>,
     pub webhook_id: Option<Snowflake>,
+    #[serde(rename = "type", default)]
+    pub kind: u8,
 }
 
 #[derive(Debug, Deserialize)]
@@ -64,40 +67,6 @@ pub enum CallbackOutcome {
     Expired,
     Unsent,
     Uncertain,
-}
-
-#[derive(Deserialize)]
-struct Place {
-    id: Snowflake,
-    guild_id: Option<Snowflake>,
-    parent_id: Option<Snowflake>,
-    #[serde(rename = "type")]
-    kind: u8,
-    #[serde(default)]
-    recipients: Vec<crate::User>,
-}
-
-#[derive(Deserialize)]
-struct ThreadPage {
-    threads: Vec<ArchivedThread>,
-    has_more: bool,
-}
-
-#[derive(Deserialize)]
-struct ArchivedThread {
-    id: Snowflake,
-    parent_id: Snowflake,
-    thread_metadata: ThreadMetadata,
-}
-
-#[derive(Deserialize)]
-struct ThreadMetadata {
-    archive_timestamp: String,
-}
-
-#[derive(Deserialize)]
-struct ActiveThreads {
-    threads: Vec<Place>,
 }
 
 impl DiscordClient {
@@ -147,55 +116,6 @@ impl DiscordClient {
         self.target.allowed_users.contains(&id)
     }
 
-    /// Verifies access to the configured guild channel, its public thread or an allowed user's DM.
-    ///
-    /// # Errors
-    /// The channel is inaccessible, outside the configured scope or has a broad view grant.
-    pub fn verify_place(&self, id: Snowflake) -> Result<ChannelKind, Error> {
-        if id == self.home_channel() {
-            self.verify_private()?;
-            return Ok(ChannelKind::Text);
-        }
-        if self.threads().contains(&id) {
-            self.verify_private()?;
-            return Ok(ChannelKind::PublicThread);
-        }
-        let place: Place = self.get(&format!("/channels/{id}"))?;
-        if place.id != id {
-            return Err(Error::InvalidResponse);
-        }
-        match place.kind {
-            11 if place.guild_id == Some(self.guild())
-                && place.parent_id == Some(self.home_channel()) =>
-            {
-                self.verify_private()?;
-                self.threads().insert(id);
-                Ok(ChannelKind::PublicThread)
-            }
-            1 if place.guild_id.is_none()
-                && matches!(place.recipients.as_slice(), [user] if self.user_allowed(user.id)) =>
-            {
-                Ok(ChannelKind::DirectMessage)
-            }
-            _ => Err(Error::Privacy(
-                "the place is outside the served channel or allowed DMs",
-            )),
-        }
-    }
-
-    /// Asks Discord whether a thread still exists, instead of trusting an earlier check.
-    ///
-    /// # Errors
-    /// As [`verify_place`](Self::verify_place).
-    pub fn verify_again(&self, id: Snowflake) -> Result<ChannelKind, Error> {
-        self.threads().remove(&id);
-        self.verify_place(id)
-    }
-
-    pub(crate) fn threads(&self) -> MutexGuard<'_, HashSet<Snowflake>> {
-        self.threads.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
     /// Reads up to 100 messages and returns them in ascending Snowflake order.
     ///
     /// The caller checks the place with [`verify_place`](Self::verify_place) before the
@@ -224,92 +144,6 @@ impl DiscordClient {
         messages.sort_unstable_by_key(|message| message.id);
         messages.dedup_by_key(|message| message.id);
         Ok(messages)
-    }
-
-    /// Discovers archived public threads of the served channel.
-    ///
-    /// # Errors
-    /// A privacy refusal, malformed pagination or Discord API failure.
-    pub fn archived_threads(&self) -> Result<Vec<Snowflake>, Error> {
-        let place = self.home_channel();
-        let path = format!("/channels/{place}/threads/archived/public");
-        let mut before = None;
-        let mut threads = Vec::new();
-        self.verify_private()?;
-        loop {
-            let mut query = vec![("limit", "100".to_owned())];
-            if let Some(before) = &before {
-                query.push(("before", String::clone(before)));
-            }
-            let page: ThreadPage = self.request(&Method::GET, &path, &query, None)?;
-            if page.threads.iter().any(|thread| thread.parent_id != place) {
-                return Err(Error::InvalidResponse);
-            }
-            threads.extend(page.threads.iter().map(|thread| thread.id));
-            if !page.has_more {
-                return Ok(threads);
-            }
-            let last = &page
-                .threads
-                .last()
-                .ok_or(Error::InvalidResponse)?
-                .thread_metadata
-                .archive_timestamp;
-            if before
-                .as_ref()
-                .is_some_and(|previous: &String| previous <= last)
-            {
-                return Err(Error::InvalidResponse);
-            }
-            before = Some(last.clone());
-        }
-    }
-
-    /// Lists the active public threads under the served channel.
-    ///
-    /// # Errors
-    /// A privacy refusal or Discord API failure.
-    pub fn active_threads(&self) -> Result<Vec<Snowflake>, Error> {
-        self.verify_private()?;
-        let page: ActiveThreads = self.get(&format!("/guilds/{}/threads/active", self.guild()))?;
-        Ok(page
-            .threads
-            .into_iter()
-            .filter(|thread| {
-                thread.kind == 11
-                    && thread.parent_id == Some(self.home_channel())
-                    && thread.guild_id == Some(self.guild())
-            })
-            .map(|thread| thread.id)
-            .collect())
-    }
-
-    /// Starts a public thread attached to a message in the served channel. Discord hides it
-    /// after so many minutes without a message.
-    ///
-    /// # Errors
-    /// A privacy refusal, a Discord rejection or an invalid thread response.
-    pub fn create_thread(
-        &self,
-        message: Snowflake,
-        name: &str,
-        minutes: u32,
-    ) -> Result<Snowflake, Error> {
-        self.verify_private()?;
-        let home = self.home_channel();
-        let thread: Place = self.request(
-            &Method::POST,
-            &format!("/channels/{home}/messages/{message}/threads"),
-            &[],
-            Some(&json!({"name":name,"auto_archive_duration":minutes})),
-        )?;
-        if thread.kind != 11
-            || thread.parent_id != Some(home)
-            || thread.guild_id != Some(self.guild())
-        {
-            return Err(Error::InvalidResponse);
-        }
-        Ok(thread.id)
     }
 
     /// Puts a thread among those a person follows, so that Discord shows and announces it.
@@ -446,7 +280,7 @@ impl DiscordClient {
         }
     }
 
-    /// Unarchives a verified public thread. A lock is reported by Discord.
+    /// Unarchives a verified thread. A lock is reported by Discord.
     ///
     /// # Errors
     /// Invalid thread, refusal or transport failure.
@@ -454,7 +288,7 @@ impl DiscordClient {
         self.set_archived(place, false)
     }
 
-    /// Archives a verified public thread. The next message in it brings it back.
+    /// Archives a verified thread. The next message in it brings it back.
     ///
     /// # Errors
     /// Invalid thread, refusal or transport failure.
@@ -463,8 +297,8 @@ impl DiscordClient {
     }
 
     fn set_archived(&self, place: Snowflake, archived: bool) -> Result<(), Error> {
-        if self.verify_place(place)? != ChannelKind::PublicThread {
-            return Err(Error::Privacy("the place is not a served public thread"));
+        if self.verify_place(place)? != ChannelKind::Thread {
+            return Err(Error::Privacy("the place is not a served thread"));
         }
         let updated: Result<Place, Error> = self.request(
             &Method::PATCH,

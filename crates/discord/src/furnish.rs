@@ -165,7 +165,7 @@ impl DiscordClient {
     /// Completes a guide that an interrupted run left without its pin.
     fn furnish_guide(&self) -> Result<bool, Error> {
         let home = self.home_channel();
-        let body = guide();
+        let body = guide(self.whole_server());
         let pinned = self.pinned_guide()?;
         let is_pinned = pinned.is_some();
         let known = match pinned {
@@ -241,7 +241,16 @@ pub(crate) fn channel_look() -> Value {
     json!({"name":CHANNEL,"type":0,"topic":TOPIC})
 }
 
-fn guide() -> Value {
+fn guide(whole_server: bool) -> Value {
+    let first = if whole_server {
+        "**Or write first**, here or in any other channel of this server. A session answers in \
+         a new thread: the one the channel is named after, or else the one that was active \
+         last. Begin with a session's name, as in `name: how is it going?`, to choose another. \
+         Ask any session to make a channel for a project."
+    } else {
+        "**Or write here first.** The session that was active last answers in a new thread. \
+         Begin with a session's name, as in `name: how is it going?`, to choose another."
+    };
     let text = |content: &str| json!({"type":10,"content":content});
     json!({"flags":32768,"components":[
         {"type":17,"id":GUIDE,"accent_color":ACCENT,"components":[
@@ -251,9 +260,7 @@ fn guide() -> Value {
                   Each session gets its own thread, so you can talk with several at once."),
             text("**Back again?** Say so in the thread or in the terminal, and the session \
                   closes its thread."),
-            text("**Or write here first.** The session that was active last answers in a new \
-                  thread. Begin with a session's name, as in `name: how is it going?`, to \
-                  choose another."),
+            text(first),
             {"type":14},
             text("-# Under your messages: 📨 handed to the session · ✅ it wrote back · \
                   ⏳ no answer for 10 minutes · ❌ not delivered, with the reason below it"),

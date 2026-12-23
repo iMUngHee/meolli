@@ -1,5 +1,7 @@
 //! Discord REST and Gateway transport.
 
+mod api;
+mod channels;
 mod furnish;
 mod limits;
 mod rest;
@@ -8,13 +10,14 @@ mod webhook;
 
 pub mod gateway;
 
+pub use channels::{ChannelKind, NewKind, ServerChannel, Thread, same_name};
 pub use furnish::Furnished;
 pub use rest::{
-    ARCHIVED_THREAD, CallbackOutcome, ChannelKind, GatewayInfo, GatewayLimit, IncomingMessage,
+    ARCHIVED_THREAD, CallbackOutcome, GatewayInfo, GatewayLimit, IncomingMessage, is_written,
 };
 pub use setup::{Provision, Setup, SetupTarget};
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::fmt;
 use std::io::Read;
 use std::net::SocketAddr;
@@ -89,7 +92,7 @@ impl Snowflake {
     }
 }
 
-/// The single guild text channel permitted by the manual test tier.
+/// What the bot serves: one private channel of a guild, or all of the guild.
 ///
 /// Unknown fields are ignored, because older configurations also name agents.
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -97,6 +100,9 @@ pub struct Target {
     guild: Snowflake,
     channel: Snowflake,
     allowed_users: Vec<Snowflake>,
+    /// Serves every channel of the guild. The channel above stays the home of notices and rooms.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    whole_server: bool,
 }
 
 /// Discord failures with diagnostic details safe to print.
@@ -114,6 +120,9 @@ pub enum Error {
     /// The request may have reached Discord.
     #[error("Discord create may have succeeded; check the channel before posting again")]
     UncertainCreate,
+    /// The answer to a change was lost.
+    #[error("Discord may have made the change; look before making it again")]
+    Uncertain,
     /// An explicit Discord refusal.
     #[error("Discord refused the request with HTTP {status} (code {code:?})")]
     Http {
@@ -121,6 +130,8 @@ pub enum Error {
         status: u16,
         /// Discord's numerical API error code, when provided.
         code: Option<u64>,
+        /// Discord's explanation. It can quote the request, so it is not printed with the error.
+        detail: Option<String>,
     },
     /// A response was too large or did not have the expected fields.
     #[error("invalid Discord response")]
@@ -128,6 +139,9 @@ pub enum Error {
     /// The channel's permissions could not be shown to meet the test contract.
     #[error("Discord test channel privacy check refused the request: {0}")]
     Privacy(&'static str),
+    /// The place is not one of those the bot serves.
+    #[error("Discord place is not served: {0}")]
+    Outside(&'static str),
     /// The message is not editable through this test connection.
     #[error("Discord message does not belong to this bot in the configured test channel")]
     NotOwned,
@@ -162,10 +176,20 @@ impl Error {
             }
             | Self::Transport
             | Self::UncertainCreate
+            | Self::Uncertain
             | Self::InvalidResponse
             | Self::Nonce => false,
             Self::Http { status, .. } => (400..500).contains(status) && *status != 429,
             _ => true,
+        }
+    }
+
+    /// What Discord says is wrong with a refused request.
+    #[must_use]
+    pub fn detail(&self) -> Option<&str> {
+        match self {
+            Self::Http { detail, .. } => detail.as_deref(),
+            _ => None,
         }
     }
 
@@ -206,7 +230,7 @@ impl EditableMessage {
     }
 }
 
-/// A REST client for one configured private channel, its threads and allowed DMs.
+/// A REST client for the served channel or guild, the threads in it and allowed DMs.
 #[derive(Debug)]
 pub struct DiscordClient {
     http: Client,
@@ -215,10 +239,11 @@ pub struct DiscordClient {
     endpoint: String,
     target: Target,
     bot: OnceLock<Snowflake>,
-    /// Threads seen under the served channel. A thread never changes its parent.
-    threads: Mutex<HashSet<Snowflake>>,
-    /// The webhook that posts under the sessions' names, once found.
-    hook: Mutex<Option<webhook::Hook>>,
+    /// Places seen in the served scope. A thread never changes its parent, and a channel
+    /// never its guild.
+    places: Mutex<HashMap<Snowflake, channels::Served>>,
+    /// The webhook of each channel that posts under the sessions' names, once found.
+    hooks: Mutex<HashMap<Snowflake, webhook::Hook>>,
     faces: OnceLock<Vec<Snowflake>>,
 }
 
@@ -270,8 +295,8 @@ impl DiscordClient {
             endpoint: endpoint.to_owned(),
             target,
             bot: OnceLock::new(),
-            threads: Mutex::default(),
-            hook: Mutex::default(),
+            places: Mutex::default(),
+            hooks: Mutex::default(),
             faces: OnceLock::new(),
         })
     }
@@ -420,7 +445,7 @@ impl DiscordClient {
                 "the channel does not match the configured guild text channel",
             ));
         }
-        self.verify_trusted_guild(&guild)?;
+        self.verify_trusted_guild(&guild, bot)?;
         if !everyone_denied {
             return Err(Error::Privacy(
                 "the channel does not deny viewing to everyone",
@@ -446,7 +471,7 @@ impl DiscordClient {
         Ok(())
     }
 
-    fn verify_trusted_guild(&self, guild: &Guild) -> Result<(), Error> {
+    fn verify_trusted_guild(&self, guild: &Guild, bot: Snowflake) -> Result<(), Error> {
         if !self.target.allowed_users.contains(&guild.owner_id) {
             return Err(Error::Privacy(
                 "the guild owner is not in the configured allow list",
@@ -457,11 +482,12 @@ impl DiscordClient {
                 "Discord did not report the guild's everyone role",
             ));
         }
-        if guild
+        // An administrator sees the private channel, which matters only where privacy is asked for.
+        let administered = guild
             .roles
             .iter()
-            .any(|role| role.permissions.0 & ADMINISTRATOR != 0)
-        {
+            .any(|role| role.permissions.0 & ADMINISTRATOR != 0 && role.tags.bot_id != Some(bot));
+        if administered && !self.whole_server() {
             return Err(Error::Privacy(
                 "the test guild has a role with ADMINISTRATOR",
             ));
@@ -535,7 +561,7 @@ impl DiscordClient {
             self.limits.wait(method, path);
             before()?;
             // A webhook's token in the path is all the authorization it takes.
-            let http = if is_webhook(path) {
+            let http = if has_webhook_token(path) {
                 &self.callbacks
             } else {
                 &self.http
@@ -562,8 +588,22 @@ impl DiscordClient {
     }
 }
 
-fn is_webhook(path: &str) -> bool {
-    path.starts_with("/webhooks/")
+/// The error of a change that Discord may have made although its answer is missing.
+fn uncertain(error: Error) -> Error {
+    match error {
+        Error::Transport
+        | Error::InvalidResponse
+        | Error::Http {
+            status: 500..=599, ..
+        } => Error::Uncertain,
+        other => other,
+    }
+}
+
+/// Whether the path carries a webhook's token. A webhook named by its ID alone needs the bot's.
+fn has_webhook_token(path: &str) -> bool {
+    path.strip_prefix("/webhooks/")
+        .is_some_and(|rest| rest.contains('/'))
 }
 
 fn mention_settings() -> Value {
@@ -576,6 +616,15 @@ fn marker(body: &Value) -> Result<u32, Error> {
         .filter(|n| (1..=2_147_483_647).contains(n))
         .and_then(|n| u32::try_from(n).ok())
         .ok_or(Error::MissingMarker)
+}
+
+/// Discord's message about a refused request, with the fields it complains about.
+fn explain(refused: &Value) -> Option<String> {
+    let message = refused["message"].as_str()?;
+    Some(match &refused["errors"] {
+        Value::Null => message.to_owned(),
+        errors => format!("{message} {errors}"),
+    })
 }
 
 fn decode_response<T: DeserializeOwned>(
@@ -617,6 +666,7 @@ fn decode_response<T: DeserializeOwned>(
         Error::Http {
             status: status.as_u16(),
             code: refused["code"].as_u64(),
+            detail: explain(&refused),
         },
         wait,
     ))
@@ -653,6 +703,14 @@ struct Guild {
 struct Role {
     id: Snowflake,
     permissions: Permissions,
+    #[serde(default)]
+    tags: RoleTags,
+}
+
+#[derive(Default, Deserialize)]
+struct RoleTags {
+    /// The bot whose own role this is. Discord gives that role to nobody else.
+    bot_id: Option<Snowflake>,
 }
 
 #[derive(Deserialize)]
@@ -664,7 +722,7 @@ struct Channel {
     permission_overwrites: Vec<Overwrite>,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 pub(crate) struct Overwrite {
     id: Snowflake,
     #[serde(rename = "type")]
@@ -673,9 +731,20 @@ pub(crate) struct Overwrite {
     deny: Permissions,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(try_from = "String")]
 struct Permissions(u64);
+
+impl Permissions {
+    /// An administrator holds every permission, whichever ones Discord lists.
+    fn everything(&self) -> u64 {
+        if self.0 & ADMINISTRATOR == 0 {
+            self.0
+        } else {
+            u64::MAX
+        }
+    }
+}
 
 impl TryFrom<String> for Permissions {
     type Error = std::num::ParseIntError;

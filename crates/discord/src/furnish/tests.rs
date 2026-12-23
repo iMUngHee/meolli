@@ -127,3 +127,25 @@ fn a_topic_that_a_person_wrote_stays() {
     furnish(&world, false);
     assert_eq!(world.look("channel"), own);
 }
+
+#[test]
+fn the_guide_of_a_whole_server_names_the_other_channels() {
+    let world = World::start().unwrap();
+    furnish(&world, false);
+    let target = json!({"guild":GUILD.to_string(),"channel":HOME.to_string(),
+        "allowed_users":[PERSON.to_string()],"whole_server":true});
+    let target = serde_json::from_value(target).unwrap();
+    let discord = DiscordClient::loopback(target, "token", &world.rest_url()).unwrap();
+    assert!(
+        discord
+            .furnish(false)
+            .iter()
+            .all(|step| step.result.is_ok())
+    );
+    let [(_, guide)] = world.posts(HOME).try_into().unwrap();
+    assert!(
+        words(&guide)
+            .concat()
+            .contains("any other channel of this server")
+    );
+}

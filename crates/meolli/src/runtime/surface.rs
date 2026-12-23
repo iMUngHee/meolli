@@ -740,7 +740,7 @@ fn find_message(
     discord.verify_place(place)?;
     let bot = discord.bot_id()?;
     let hook = if send.speaker.is_some() {
-        discord.hook_id()?
+        discord.hook_id(place)?
     } else {
         None
     };

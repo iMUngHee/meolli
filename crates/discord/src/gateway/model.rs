@@ -74,6 +74,8 @@ pub struct MessageCreate {
     pub attachments: Vec<Attachment>,
     pub webhook_id: Option<Snowflake>,
     pub nonce: Option<MessageNonce>,
+    #[serde(rename = "type", default)]
+    pub kind: u8,
 }
 
 impl fmt::Debug for MessageCreate {

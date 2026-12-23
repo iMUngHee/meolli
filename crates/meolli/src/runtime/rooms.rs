@@ -1,21 +1,22 @@
 //! Rooms: the thread in which a session's user talks with it while away from the terminal.
 
 use meolli_agent::{RawPart, unwrap};
-use meolli_discord::{DiscordClient, Snowflake};
+use meolli_discord::{DiscordClient, Error as DiscordError, Snowflake};
 use meolli_discord_render::{SendMarker, render_plain_text};
 use meolli_relay::{Pager, RelayError};
 use meolli_store::{DispatchCommit, IncomingPosition, Record, Room, Store};
 use serde_json::{Value, json};
 
-use super::relay::{home_thread, is_alias, project, thread_title};
+use super::relay::{is_alias, project, thread_title, thread_under};
 use super::relay_delivery::{resolve_place, send_text};
 use super::{Result, now_ms};
 
 /// Minutes without a message until Discord hides the thread: the longest it allows.
 const LIFE: u32 = 10_080;
 const CLOSED: &str = "This room is closed. Only your user's word in your terminal opens another.";
+const UNSERVED: &str = "Your user closed this room's channel to meolli, so the room is closed.";
 const NO_CARD: &str =
-    "Discord may or may not have opened the room. Check the home channel before trying again.";
+    "Discord may or may not have opened the room. Look for it before trying again.";
 
 /// Where a mail goes, or why it goes nowhere.
 pub(super) enum Destination {
@@ -36,13 +37,24 @@ pub(super) fn destination(
     (from, to, body): (Option<&str>, &str, &str),
 ) -> Result<Destination> {
     let refused = |reason: String| Ok(Destination::Refused(reason));
-    if to == "away" {
+    if let Some(channel) = to.strip_prefix("away") {
+        let channel = match channel.strip_prefix('-') {
+            None if channel.is_empty() => None,
+            Some(address) if address.starts_with('c') => {
+                let channel = resolve_place(discord, address)?;
+                if !discord.starts_threads(channel)? {
+                    return refused("A room needs a text or announcement channel.".into());
+                }
+                Some(channel)
+            }
+            _ => return refused("unknown Discord destination".into()),
+        };
         // The first sentence is what the user's phone shows.
         if !matches!(unwrap(body).first(), Some(RawPart::Text(_))) {
             return refused("Begin with a sentence for your user.".into());
         }
         return match from.filter(|from| is_alias(from)) {
-            Some(owner) => enter(pager, store, discord, position, owner),
+            Some(owner) => enter(pager, store, discord, position, owner, channel),
             None => refused("A session needs a pager alias to open a room.".into()),
         };
     }
@@ -62,7 +74,13 @@ pub(super) fn destination(
                 refused(CLOSED.into())
             };
         }
-        let place = resolve_place(discord, address)?;
+        let place = match resolve_place(discord, address) {
+            Err(error) if is_outside(error.as_ref()) => {
+                close(store, discord, &room)?;
+                return refused(UNSERVED.into());
+            }
+            place => place?,
+        };
         return Ok(if closing {
             Destination::Closing(place)
         } else {
@@ -76,6 +94,11 @@ pub(super) fn destination(
         return refused("unknown Discord destination".into());
     }
     Ok(Destination::Place(resolve_place(discord, to)?))
+}
+
+/// Whether a place stopped being served, as when only the home channel is left.
+fn is_outside(error: &(dyn std::error::Error + 'static)) -> bool {
+    matches!(error.downcast_ref(), Some(DiscordError::Outside(_)))
 }
 
 /// Closes a room for good and says so on its card, which otherwise invites people to write.
@@ -95,7 +118,8 @@ pub(super) fn close(store: &mut Store, discord: &DiscordClient, room: &Room) -> 
         .unwrap_or(&room.owner);
     let marker = SendMarker::new(card.marker).ok_or("invalid send marker")?;
     let closed = render_plain_text(&format!("{title}\n-# This room is closed."), marker);
-    if let Err(error) = discord.edit_in(home, message.parse()?, card.marker, &closed) {
+    if let Err(error) = discord.edit_in(card.place.parse()?, message.parse()?, card.marker, &closed)
+    {
         tracing::warn!(reason = %error, "Discord kept the card of a closed room");
     }
     Ok(())
@@ -118,19 +142,32 @@ fn opening(position: &IncomingPosition) -> String {
     format!("room:{}:{}", position.source_store, position.origin)
 }
 
-/// Finds the session's open room or opens one, telling both sides about it.
+/// Finds the session's open room or opens one, telling both sides about it. Without a channel
+/// it opens in the home channel.
 fn enter(
     pager: &Pager,
     store: &mut Store,
     discord: &DiscordClient,
     position: &IncomingPosition,
     owner: &str,
+    channel: Option<Snowflake>,
 ) -> Result<Destination> {
     if let Some(room) = store.room_of(owner)? {
         let place = room.place.parse()?;
         match discord.verify_again(place) {
-            Ok(_) => return Ok(Destination::Place(place)),
-            Err(error) if error.is_missing() => close(store, discord, &room)?,
+            Ok(_)
+                if channel
+                    .is_none_or(|channel| discord.channel_of(place).ok() == Some(channel)) =>
+            {
+                return Ok(Destination::Place(place));
+            }
+            Ok(_) => {
+                return Ok(Destination::Refused(format!(
+                    "Your room is open at c{place}@discord, in another channel. Close it with \
+                     back-c{place}@discord first."
+                )));
+            }
+            Err(error) if error.is_missing() || is_outside(&error) => close(store, discord, &room)?,
             Err(error) => return Err(error.into()),
         }
     }
@@ -149,17 +186,18 @@ fn enter(
         },
     );
     let origin = opening(position);
+    let channel = channel.unwrap_or_else(|| discord.home_channel());
     // Discord shows this message at the top of the thread too.
     let card = format!(
         "**{title}**\nWrite in the thread. {owner} gets everything there until you are back \
          and say so in its terminal."
     );
-    let Some(card) = send_text(discord, store, discord.home_channel(), &origin, &card)? else {
+    let Some(card) = send_text(discord, store, channel, &origin, &card)? else {
         return Ok(Destination::Refused(NO_CARD.into()));
     };
-    let Some(place) = home_thread(discord, card, &title, LIFE)? else {
+    let Some(place) = thread_under(discord, channel, card, &title, LIFE)? else {
         // It invites the user to a thread that does not exist.
-        if let Err(error) = discord.delete_message(discord.home_channel(), card) {
+        if let Err(error) = discord.delete_message(channel, card) {
             tracing::warn!(reason = %error, "Discord kept the card of a room that did not open");
         }
         return Ok(Destination::Refused(

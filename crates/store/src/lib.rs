@@ -245,7 +245,8 @@ impl Store {
             .collect::<Result<_, _>>()?)
     }
 
-    /// Returns the message ID from which a home channel is served, set on the first call.
+    /// Returns the message ID from which a home channel or a guild is served, set on the first
+    /// call.
     ///
     /// # Errors
     /// A SQLite read or write failure.
@@ -259,6 +260,16 @@ impl Store {
             [home],
             |row| row.get(0),
         )?)
+    }
+
+    /// Forgets from which message a guild is served, so that a later call sets it anew.
+    ///
+    /// # Errors
+    /// A SQLite write failure.
+    pub fn close_floor(&self, home: &str) -> Result<(), Error> {
+        self.connection
+            .execute("DELETE FROM floors WHERE home = ?1", [home])?;
+        Ok(())
     }
 
     /// Stops reading history for a place that no longer exists.

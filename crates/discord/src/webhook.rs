@@ -1,7 +1,8 @@
-//! Posts under a session's own name through one webhook of the served channel.
+//! Posts under a session's own name through one webhook in each channel.
 
+use std::collections::HashMap;
 use std::fmt;
-use std::sync::PoisonError;
+use std::sync::{MutexGuard, PoisonError};
 
 use reqwest::Method;
 use serde::Deserialize;
@@ -88,18 +89,18 @@ impl DiscordClient {
     /// A direct message channel, which has no webhooks, a Discord rejection or a transport
     /// failure.
     pub fn voice(&self, place: Snowflake, name: &str) -> Result<Voice, Error> {
-        let served = place == self.home_channel() || self.threads().contains(&place);
-        if !served && self.verify_place(place)? == ChannelKind::DirectMessage {
+        let known = self.known(place).map(|served| served.kind);
+        if known.map_or_else(|| self.verify_place(place), Ok)? == ChannelKind::DirectMessage {
             return Err(Error::Privacy("a webhook cannot post in a direct message"));
         }
         Ok(Voice {
-            hook: self.hook()?,
+            hook: self.hook(self.channel_of(place)?)?,
             name: name.into(),
             face: self.face(name),
         })
     }
 
-    /// Creates a message under a session's name in the served channel or one of its threads.
+    /// Creates a message under a session's name in a channel or thread.
     ///
     /// Discord has no nonce for this, so nothing recognizes a repeated request.
     ///
@@ -120,11 +121,11 @@ impl DiscordClient {
         if let Some(face) = &voice.face {
             fields.insert("avatar_url".into(), json!(face));
         }
-        let mut query = self.thread_query(place);
+        let mut query = self.thread_query(place)?;
         query.push(("wait", "true".into()));
         let path = format!("/webhooks/{}/{}", voice.hook.id, voice.hook.token);
         let result = self.mutate(place, &Method::POST, &path, &query, &Value::Object(fields));
-        self.forget_lost_hook(&result);
+        self.forget_lost_hook(&voice.hook, &result);
         Ok(Receipt { id: result?.id })
     }
 
@@ -143,48 +144,55 @@ impl DiscordClient {
             return Err(Error::ChangedMarker);
         }
         // A new webhook could not edit what the lost one posted.
-        let hook = self.find_hook()?.ok_or(Error::Http {
-            status: 404,
-            code: Some(UNKNOWN_WEBHOOK),
-        })?;
+        let hook = self
+            .find_hook(self.channel_of(place)?)?
+            .ok_or(Error::Http {
+                status: 404,
+                code: Some(UNKNOWN_WEBHOOK),
+                detail: None,
+            })?;
         let path = format!("/webhooks/{}/{}/messages/{id}", hook.id, hook.token);
-        let result = self.edit_at(place, id, &path, &self.thread_query(place), body);
-        self.forget_lost_hook(&result);
+        let result = self.edit_at(place, id, &path, &self.thread_query(place)?, body);
+        self.forget_lost_hook(&hook, &result);
         result
     }
 
     /// Looks for the webhook again next time, because a person may have deleted it or moved it
     /// to another channel.
-    fn forget_lost_hook<T>(&self, result: &Result<T, Error>) {
+    fn forget_lost_hook<T>(&self, lost: &Hook, result: &Result<T, Error>) {
         if result.is_err() {
-            *self.hook.lock().unwrap_or_else(PoisonError::into_inner) = None;
+            self.hooks().retain(|_, hook| hook.id != lost.id);
         }
     }
 
-    /// The webhook, as a message names its author.
+    fn hooks(&self) -> MutexGuard<'_, HashMap<Snowflake, Hook>> {
+        self.hooks.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The webhook that posts in a place, as a message names its author.
     ///
     /// # Errors
     /// Discord refuses to list the webhooks, or a transport failure.
-    pub fn hook_id(&self) -> Result<Option<Snowflake>, Error> {
-        Ok(self.find_hook()?.map(|hook| hook.id))
+    pub fn hook_id(&self, place: Snowflake) -> Result<Option<Snowflake>, Error> {
+        let hook = self.find_hook(self.channel_of(place)?)?;
+        Ok(hook.map(|hook| hook.id))
     }
 
-    fn thread_query(&self, place: Snowflake) -> Vec<(&'static str, String)> {
-        if place == self.home_channel() {
+    fn thread_query(&self, place: Snowflake) -> Result<Vec<(&'static str, String)>, Error> {
+        Ok(if self.channel_of(place)? == place {
             Vec::new()
         } else {
             vec![("thread_id", place.to_string())]
-        }
+        })
     }
 
-    fn hook(&self) -> Result<Hook, Error> {
-        if let Some(hook) = self.find_hook()? {
+    fn hook(&self, channel: Snowflake) -> Result<Hook, Error> {
+        if let Some(hook) = self.find_hook(channel)? {
             return Ok(hook);
         }
-        let home = self.home_channel();
         let made: Listed = self.request(
             &Method::POST,
-            &format!("/channels/{home}/webhooks"),
+            &format!("/channels/{channel}/webhooks"),
             &[],
             Some(&json!({"name":NAME})),
         )?;
@@ -192,22 +200,17 @@ impl DiscordClient {
             id: made.id,
             token: made.token.ok_or(Error::InvalidResponse)?,
         };
-        self.keep_hook(&hook);
+        self.hooks().insert(channel, hook.clone());
         Ok(hook)
     }
 
-    fn find_hook(&self) -> Result<Option<Hook>, Error> {
-        let known = self
-            .hook
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+    fn find_hook(&self, channel: Snowflake) -> Result<Option<Hook>, Error> {
+        let known = self.hooks().get(&channel).cloned();
         if known.is_some() {
             return Ok(known);
         }
         let bot = self.bot_id()?;
-        let listed: Vec<Listed> =
-            self.get(&format!("/channels/{}/webhooks", self.home_channel()))?;
+        let listed: Vec<Listed> = self.get(&format!("/channels/{channel}/webhooks"))?;
         let own = listed
             .into_iter()
             .filter(|hook| hook.kind == INCOMING)
@@ -219,13 +222,9 @@ impl DiscordClient {
                 })
             });
         if let Some(hook) = &own {
-            self.keep_hook(hook);
+            self.hooks().insert(channel, hook.clone());
         }
         Ok(own)
-    }
-
-    fn keep_hook(&self, hook: &Hook) {
-        *self.hook.lock().unwrap_or_else(PoisonError::into_inner) = Some(hook.clone());
     }
 
     /// The avatar that a name always gets. None shows the webhook's own.
@@ -276,9 +275,9 @@ impl DiscordClient {
         Ok(emojis.items)
     }
 
-    /// Gives the webhook its avatar. Returns false when it has one.
+    /// Gives the home channel's webhook its avatar. Returns false when it has one.
     pub(crate) fn dress_hook(&self, avatar: &Value) -> Result<bool, Error> {
-        let hook = self.hook()?;
+        let hook = self.hook(self.home_channel())?;
         let path = format!("/webhooks/{}/{}", hook.id, hook.token);
         let current: Dressed = self.get(&path)?;
         if current.avatar.is_some() {

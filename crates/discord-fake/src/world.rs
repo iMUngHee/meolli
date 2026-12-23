@@ -1,4 +1,4 @@
-//! A stateful Discord with one private channel, its threads and one person.
+//! A stateful Discord server with a private home channel, other channels, threads and people.
 //!
 //! Tests drive it from ordinary threads while the service under test runs against it.
 
@@ -10,7 +10,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::body::Bytes;
 use axum::extract::State as Shared;
-use axum::http::{Method, StatusCode, Uri};
+use axum::http::header::AUTHORIZATION;
+use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use futures_util::{SinkExt, StreamExt};
@@ -28,10 +29,12 @@ pub const BOT: u64 = 13;
 pub const HOOK: u64 = 15;
 /// The emoji that serves as every session's avatar.
 pub const FACE: u64 = 16;
+/// Added to a channel's ID, this gives the ID of its webhook.
+const HOOKS: u64 = 100;
 const HOOK_TOKEN: &str = "hook-token";
 /// Where sessions post. Their edits go to `/messages/{id}` below it.
 pub const SPOKEN: &str = "/webhooks/15/hook-token";
-/// A guild channel the service does not serve.
+/// A guild channel that is served only with the whole server.
 pub const ELSEWHERE: u64 = 14;
 /// Added to a person's ID, this gives the ID of their direct message channel with the bot.
 const DIRECT: u64 = 1000;
@@ -129,13 +132,20 @@ pub struct Seen {
 
 #[derive(Debug)]
 struct Guild {
-    threads: BTreeSet<u64>,
+    /// Channels beside the home channel, each with its type and name.
+    channels: BTreeMap<u64, (u8, String)>,
+    /// Channels of another server.
+    foreign: BTreeSet<u64>,
+    /// Each thread with its channel.
+    threads: BTreeMap<u64, u64>,
+    /// The threads that are private.
+    private: BTreeSet<u64>,
     /// The threads that only the archive listing names.
     archived: BTreeSet<u64>,
     messages: BTreeMap<u64, BTreeMap<u64, Value>>,
     public: bool,
-    /// Whether the home channel has the webhook.
-    hook: bool,
+    /// The channels that have the bot's webhook.
+    hooks: BTreeSet<u64>,
     /// What setup changed about the server, the channel, the bot, its application and webhook.
     look: BTreeMap<&'static str, Value>,
     emojis: Vec<String>,
@@ -159,11 +169,14 @@ struct Guild {
 impl Default for Guild {
     fn default() -> Self {
         Self {
-            threads: BTreeSet::new(),
+            channels: BTreeMap::from([(ELSEWHERE, (0, "elsewhere".into()))]),
+            foreign: BTreeSet::new(),
+            threads: BTreeMap::new(),
+            private: BTreeSet::new(),
             archived: BTreeSet::new(),
             messages: BTreeMap::new(),
             public: false,
-            hook: false,
+            hooks: BTreeSet::new(),
             look: BTreeMap::new(),
             emojis: vec!["meolli_teal".into()],
             pins: Vec::new(),
@@ -276,7 +289,39 @@ impl World {
 
     /// Creates a public thread in the home channel without telling the service.
     pub fn add_thread(&self, id: u64) {
-        self.state().threads.insert(id);
+        self.add_thread_in(HOME, id);
+    }
+
+    /// Creates a thread or forum post in a channel without telling the service.
+    pub fn add_thread_in(&self, channel: u64, id: u64) {
+        self.state().threads.insert(id, channel);
+    }
+
+    /// Creates a private thread, which the bot is a member of, without telling the service.
+    pub fn add_private_thread(&self, channel: u64, id: u64) {
+        let mut state = self.state();
+        state.threads.insert(id, channel);
+        state.private.insert(id);
+    }
+
+    /// Creates a channel of a Discord type without telling the service.
+    pub fn add_channel(&self, id: u64, kind: u8, name: &str) {
+        self.state().channels.insert(id, (kind, name.into()));
+    }
+
+    /// Creates a channel in another server that the bot can see.
+    pub fn add_foreign_channel(&self, id: u64) {
+        self.state().foreign.insert(id);
+    }
+
+    /// The channels beside the home channel, each with its type and name.
+    #[must_use]
+    pub fn channels(&self) -> Vec<(u64, u8, String)> {
+        let state = self.state();
+        let channels = state.channels.iter();
+        channels
+            .map(|(id, (kind, name))| (*id, *kind, name.clone()))
+            .collect()
     }
 
     /// Archives a thread without telling the service.
@@ -294,9 +339,9 @@ impl World {
         self.state().hidden = times;
     }
 
-    /// Deletes the webhook without telling the service.
+    /// Deletes the webhooks without telling the service.
     pub fn delete_hook(&self) {
-        self.state().hook = false;
+        self.state().hooks.clear();
     }
 
     /// Sets how many more sessions Discord allows today.
@@ -350,6 +395,16 @@ impl World {
         id
     }
 
+    /// Moves everything written in one place to another without telling the service.
+    pub fn move_messages(&self, from: u64, to: u64) {
+        let mut state = self.state();
+        let mut moved = state.messages.remove(&from).unwrap_or_default();
+        for message in moved.values_mut() {
+            message["channel_id"] = json!(to.to_string());
+        }
+        state.messages.entry(to).or_default().append(&mut moved);
+    }
+
     /// Stores a person's message and announces it.
     pub fn say(&self, place: u64, text: &str) -> u64 {
         self.say_as(recipient(place).unwrap_or(PERSON), place, text)
@@ -365,6 +420,14 @@ impl World {
         drop(state);
         self.dispatch("MESSAGE_CREATE", message);
         id
+    }
+
+    /// Announces a message that Discord itself writes in a person's name.
+    pub fn announce(&self, place: u64, kind: u8, text: &str) {
+        let id = self.id(Duration::ZERO);
+        let mut message = person_message(id, PERSON, place, text);
+        message["type"] = json!(kind);
+        self.dispatch("MESSAGE_CREATE", message);
     }
 
     /// Deletes a message without telling the service.
@@ -485,7 +548,7 @@ impl World {
 
     #[must_use]
     pub fn threads(&self) -> Vec<u64> {
-        self.state().threads.iter().copied().collect()
+        self.state().threads.keys().copied().collect()
     }
 }
 
@@ -529,7 +592,22 @@ fn refuse(status: u16, code: u64) -> Answer {
     }
 }
 
-async fn http(Shared(state): Shared<State>, method: Method, uri: Uri, body: Bytes) -> Response {
+/// Whether a path names what gives access to it, so that the request needs no bot token.
+fn opens_itself(path: &str) -> bool {
+    let parts: Vec<_> = path.trim_matches('/').split('/').collect();
+    matches!(parts.as_slice(), ["webhooks" | "interactions", _, _, ..])
+}
+
+async fn http(
+    Shared(state): Shared<State>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !opens_itself(uri.path()) && !headers.contains_key(AUTHORIZATION) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
     let target = uri.path_and_query().map_or("", |path| path.as_str());
     let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     let (index, fault) = {
@@ -607,7 +685,10 @@ impl Guild {
     }
 
     fn serves(&self, place: u64) -> bool {
-        place == HOME || recipient(place).is_some() || self.threads.contains(&place)
+        place == HOME
+            || recipient(place).is_some()
+            || self.threads.contains_key(&place)
+            || self.channels.contains_key(&place)
     }
 
     fn channel(&self, id: u64) -> Option<Value> {
@@ -628,10 +709,12 @@ impl Guild {
             ))
         } else if let Some(user) = recipient(id) {
             Some(json!({"id":id.to_string(),"type":1,"recipients":[person(user)]}))
-        } else if id == ELSEWHERE {
-            Some(json!({"id":id.to_string(),"guild_id":GUILD.to_string(),"type":0}))
+        } else if self.foreign.contains(&id) {
+            Some(json!({"id":id.to_string(),"guild_id":"99","type":0,"name":"foreign"}))
+        } else if let Some((kind, name)) = self.channels.get(&id) {
+            Some(json!({"id":id.to_string(),"guild_id":GUILD.to_string(),"type":kind,"name":name}))
         } else {
-            self.threads.contains(&id).then(|| thread(id))
+            self.threads.contains_key(&id).then(|| self.thread(id))
         }
     }
 
@@ -641,15 +724,9 @@ impl Guild {
         match (method.as_str(), parts.as_slice()) {
             ("GET", ["gateway", "bot"]) => ok(json!({"url":"wss://gateway.discord.gg",
                 "session_start_limit":{"remaining":self.identifies,"reset_after":0,"max_concurrency":1}})),
-            ("GET", ["guilds", _, "threads", "active"]) => {
-                let active = self.threads.difference(&self.archived);
-                let threads: Vec<_> = active.map(|id| thread(*id)).collect();
-                ok(json!({"threads":threads}))
-            }
-            ("GET", ["channels", _, "threads", "archived", "public"]) => {
-                let archived = self.threads.intersection(&self.archived);
-                let threads: Vec<_> = archived.map(|id| thread(*id)).collect();
-                ok(json!({"threads":threads,"has_more":false}))
+            (_, ["guilds", _, "threads" | "channels", ..])
+            | ("GET", ["channels", _, "threads", ..] | ["channels", _, "users", "@me", ..]) => {
+                self.answer_list(method, &parts, query, body)
             }
             ("POST", ["users", "@me", "channels"]) => {
                 let user = body["recipient_id"].as_str().map_or(0, number);
@@ -667,7 +744,7 @@ impl Guild {
                 } else {
                     self.archived.remove(&number(id));
                 }
-                ok(thread(number(id)))
+                ok(self.thread(number(id)))
             }
             ("GET", ["channels", place, "messages"]) if self.serves(number(place)) => {
                 let after = query
@@ -702,15 +779,15 @@ impl Guild {
                 }
                 ok(message.clone())
             }
-            ("POST", ["channels", _, "messages", id, "threads"]) => {
+            ("POST", ["channels", place, "messages", id, "threads"]) => {
                 if body["name"]
                     .as_str()
                     .is_none_or(|name| name.chars().count() > 100)
                 {
                     return refuse(400, 50_035);
                 }
-                self.threads.insert(number(id));
-                ok(thread(number(id)))
+                self.threads.insert(number(id), number(place));
+                ok(self.thread(number(id)))
             }
             ("DELETE", ["channels", place, "messages", id]) => {
                 let messages = self.messages.entry(number(place)).or_default();
@@ -736,6 +813,82 @@ impl Guild {
             }
             _ => self.answer_look(method, &parts, query, body),
         }
+    }
+
+    /// The requests that list or create channels, and those that list threads.
+    fn answer_list(
+        &mut self,
+        method: &Method,
+        parts: &[&str],
+        query: &str,
+        body: &Value,
+    ) -> Answer {
+        let number = |text: &str| text.parse::<u64>().unwrap_or(0);
+        match (method.as_str(), parts) {
+            ("GET", ["guilds", _, "threads", "active"]) => {
+                let threads: Vec<_> = self
+                    .threads
+                    .keys()
+                    .filter(|id| !self.archived.contains(id))
+                    .map(|id| self.thread(*id))
+                    .collect();
+                ok(json!({"threads":threads}))
+            }
+            ("GET", ["guilds", _, "channels"]) => {
+                let ids = [HOME].into_iter().chain(self.channels.keys().copied());
+                ok(ids.filter_map(|id| self.channel(id)).collect())
+            }
+            ("POST", ["guilds", _, "channels"]) => {
+                let id = self.id(Duration::ZERO);
+                let kind = u8::try_from(body["type"].as_u64().unwrap_or(0)).unwrap_or(0);
+                let name = body["name"].as_str().unwrap_or_default().to_owned();
+                self.channels.insert(id, (kind, name));
+                ok(self.channel(id).unwrap_or_default())
+            }
+            ("GET", ["channels", place, "threads", "archived", archive]) => {
+                let threads = self.archive(number(place), *archive == "private");
+                let threads: Vec<_> = threads.map(|id| self.thread(id)).collect();
+                ok(json!({"threads":threads,"has_more":false}))
+            }
+            (
+                "GET",
+                [
+                    "channels",
+                    place,
+                    "users",
+                    "@me",
+                    "threads",
+                    "archived",
+                    "private",
+                ],
+            ) => {
+                let before = query
+                    .split('&')
+                    .find_map(|field| field.strip_prefix("before="))
+                    .map_or(u64::MAX, number);
+                let left = self.archive(number(place), true).filter(|id| *id < before);
+                let left: Vec<_> = left.collect();
+                let page = left.iter().rev().take(2);
+                let threads: Vec<_> = page.map(|id| self.thread(*id)).collect();
+                ok(json!({"threads":threads,"has_more":left.len() > 2}))
+            }
+            _ => refuse(404, 0),
+        }
+    }
+
+    /// A channel's archived threads, oldest first.
+    fn archive(&self, channel: u64, private: bool) -> impl Iterator<Item = u64> {
+        let archived = self.archived.iter().copied();
+        archived.filter(move |id| {
+            self.threads.get(id) == Some(&channel) && self.private.contains(id) == private
+        })
+    }
+
+    fn thread(&self, id: u64) -> Value {
+        let channel = self.threads.get(&id).copied().unwrap_or(HOME);
+        let kind = if self.private.contains(&id) { 12 } else { 11 };
+        json!({"id":id.to_string(),"guild_id":GUILD.to_string(),"parent_id":channel.to_string(),
+            "type":kind,"thread_metadata":{"archive_timestamp":"2026-01-01T00:00:00.000000+00:00"}})
     }
 
     fn looks(&self, thing: &str, mut plain: Value) -> Value {
@@ -826,29 +979,47 @@ impl Guild {
         body: &Value,
     ) -> Answer {
         match (method.as_str(), parts) {
-            ("GET", ["channels", _, "webhooks"]) => {
+            ("GET", ["channels", place, "webhooks"]) => {
                 // A person's webhook, and one of the bot that only repeats another channel.
                 let others = [
                     json!({"id":"17","type":1,"token":"other","user":{"id":PERSON.to_string()}}),
                     json!({"id":"18","type":2,"user":{"id":BOT.to_string()}}),
                 ];
-                ok(others.into_iter().chain(self.hook.then(hook)).collect())
+                let place = place.parse().unwrap_or(0);
+                let own = self.hooks.contains(&place).then(|| hook(place));
+                ok(others.into_iter().chain(own).collect())
             }
-            ("POST", ["channels", _, "webhooks"]) => {
-                self.hook = true;
-                ok(hook())
+            ("POST", ["channels", place, "webhooks"]) => {
+                let place = place.parse().unwrap_or(0);
+                self.hooks.insert(place);
+                ok(hook(place))
             }
-            ("GET", ["webhooks", _, _]) => ok(self.looks("webhook", hook())),
-            ("PATCH", ["webhooks", _, _]) => self.dress("webhook", hook(), body),
-            (_, ["webhooks", _, token, ..]) if *token == HOOK_TOKEN && !self.hook => {
+            ("GET", ["webhooks", id]) if self.hooks.contains(&hook_channel(id)) => {
+                ok(hook(hook_channel(id)))
+            }
+            ("DELETE", ["webhooks", id]) if self.hooks.remove(&hook_channel(id)) => Answer {
+                status: StatusCode::NO_CONTENT,
+                body: None,
+            },
+            ("GET", ["webhooks", _, _]) => ok(self.looks("webhook", hook(HOME))),
+            ("PATCH", ["webhooks", _, _]) => self.dress("webhook", hook(HOME), body),
+            (_, ["webhooks", id, token, ..])
+                if *token == HOOK_TOKEN && !self.hooks.contains(&hook_channel(id)) =>
+            {
                 refuse(404, 10_015)
             }
-            ("POST", ["webhooks", _, token]) if *token == HOOK_TOKEN => {
-                let author = json!({"id":HOOK.to_string(),"username":body["username"],"bot":true});
-                self.post(hook_place(query), &author, body)
+            ("POST", ["webhooks", id, token]) if *token == HOOK_TOKEN => {
+                let author = json!({"id":id,"username":body["username"],"bot":true});
+                let place = hook_place(id, query);
+                // Discord refuses a thread of another channel.
+                let channel = self.threads.get(&place).copied().unwrap_or(place);
+                if channel != hook_channel(id) {
+                    return refuse(400, 10_003);
+                }
+                self.post(place, &author, body)
             }
-            ("PATCH", ["webhooks", _, token, "messages", id]) if *token == HOOK_TOKEN => {
-                match self.message(hook_place(query), id.parse().unwrap_or(0)) {
+            ("PATCH", ["webhooks", hook, token, "messages", id]) if *token == HOOK_TOKEN => {
+                match self.message(hook_place(hook, query), id.parse().unwrap_or(0)) {
                     Some(message) if !message["webhook_id"].is_null() => {
                         message["components"] = body["components"].clone();
                         ok(message.clone())
@@ -890,22 +1061,30 @@ impl Guild {
     }
 }
 
-fn hook() -> Value {
-    json!({"id":HOOK.to_string(),"type":1,"token":HOOK_TOKEN,"user":{"id":BOT.to_string()}})
+/// The home channel's webhook has the ID [`HOOK`]. Every other ID gives its channel.
+fn hook(channel: u64) -> Value {
+    let id = if channel == HOME {
+        HOOK
+    } else {
+        HOOKS + channel
+    };
+    json!({"id":id.to_string(),"type":1,"token":HOOK_TOKEN,
+        "guild_id":GUILD.to_string(),"channel_id":channel.to_string(),
+        "url":format!("https://discord.com/api/webhooks/{id}/{HOOK_TOKEN}"),"user":{"id":BOT.to_string()}})
 }
 
-/// Where a request to the webhook posts or edits.
-fn hook_place(query: &str) -> u64 {
+fn hook_channel(id: &str) -> u64 {
+    let id = id.parse().unwrap_or(0_u64);
+    id.checked_sub(HOOKS).unwrap_or(HOME)
+}
+
+/// Where a request to a webhook posts or edits.
+fn hook_place(id: &str, query: &str) -> u64 {
     query
         .split('&')
         .find_map(|field| field.strip_prefix("thread_id="))
         .and_then(|id| id.parse().ok())
-        .unwrap_or(HOME)
-}
-
-fn thread(id: u64) -> Value {
-    json!({"id":id.to_string(),"guild_id":GUILD.to_string(),"parent_id":HOME.to_string(),"type":11,
-        "thread_metadata":{"archive_timestamp":"2026-01-01T00:00:00.000000+00:00"}})
+        .unwrap_or_else(|| hook_channel(id))
 }
 
 /// Plays one Gateway connection: Identify or Resume, then every event of the session.

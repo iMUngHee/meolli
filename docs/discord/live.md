@@ -26,7 +26,7 @@ member with `--allow-user MEMBER_ID`. Setup requests channel and permission
 management, message deletion and pinning, thread and webhook management,
 sending, history and reactions. It checks the effective permissions when selecting the channel. The
 bot's authorization omits Administrator because that permission bypasses
-private channel overwrites.
+private channel overwrites, except for a whole server.
 
 Setup reuses an existing verified configuration or creates a private
 `talk` channel with its access rules in one request. It saves the
@@ -40,6 +40,22 @@ running it again changes nothing and what you chose yourself stays. In a server
 that is for meolli only, add `--own-server` to give the server meolli's name and
 icon too. Setup asks for the permission to manage the server only then. A step
 that Discord refuses is named, and setup goes on without it.
+
+meolli serves its home channel, that channel's threads and direct messages with the
+allowed people. `meolli discord setup --whole-server` opens every other channel of the
+server to it, and `--home-only` closes them again. The choice is saved. Setup then also
+prints a link that makes the bot an administrator. That is optional: without it, meolli
+does not see channels that are private to others. What this changes about who can read
+and who is heard is in [Access control](connection.md#access-control).
+
+In such a server a session can also list and create channels and use the rest of the
+server's API:
+
+```sh
+meolli discord channels
+meolli discord channel my-project --topic "Everything about my-project"
+meolli discord api GET guilds/SERVER_ID/roles
+```
 
 On Linux with systemd, setup then installs the user service `meolli.service`,
 which runs `meolli discord serve`, starts at login and restarts after a
@@ -65,9 +81,11 @@ variable can point to a different config file. The bot token is read from the fi
 `token` in the default meolli configuration directory, readable only by its owner.
 Keep both files outside the repository.
 
-The test channel must deny viewing to `@everyone`, grant viewing to no role, and grant
+`whole_server`, set by setup, serves every channel of the guild.
+
+Without it, the test channel must deny viewing to `@everyone`, grant viewing to no role, and grant
 viewing only to the listed people and the bot. The test guild must have no role with
-`ADMINISTRATOR`. The client checks the guild and channel before each POST or PATCH,
+`ADMINISTRATOR` except the bot's own. The client checks the guild and channel before each POST or PATCH,
 including rate-limit retries. This test does not need a pager peer or a Gateway session.
 
 ## Post, edit and retire

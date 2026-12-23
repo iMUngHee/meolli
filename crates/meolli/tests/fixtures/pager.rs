@@ -2,8 +2,8 @@
 //!
 //! `outbox` holds the lines for Discord, `inbox` the lines meolli imported, `acks` the results
 //! it returned and `agents` the aliases that exist. `roster` holds the sessions `who` lists,
-//! each with its state; without it, every alias is a live session. `delay` slows every command
-//! down.
+//! each with its state and perhaps its directory; without it, every alias is a live session.
+//! `delay` slows every command down.
 
 use std::env;
 use std::fs::{self, OpenOptions};
@@ -90,8 +90,10 @@ fn who(dir: &Path) {
         println!("{:wide$}{:8}{:20}{:9}{:10}THREAD", "NAME", "TOOL", "ROOT", "HOST", "LAST");
     }
     for session in sessions.lines() {
-        let (name, host) = session.split_once(' ').unwrap();
-        println!("{name:wide$}{:8}{:20}{host:9}{:10}idle", "claude", "/work/project", "just now");
+        let mut fields = session.split(' ');
+        let (name, host) = (fields.next().unwrap(), fields.next().unwrap());
+        let root = fields.next().unwrap_or("/work/project");
+        println!("{name:wide$}{:8}{root:20}{host:9}{:10}idle", "claude", "just now");
     }
     println!("\npeers: discord (no relay seen) — address their sessions as name@peer");
 }
