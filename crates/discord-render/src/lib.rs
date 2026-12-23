@@ -21,7 +21,7 @@ pub use check::{
     check_partial_components, check_partial_data, processor,
 };
 pub use inbound::token;
-pub use interact::{ControlEntry, ModalEntry, Origin, Outbound, Response, click, submit};
+pub use interact::{ControlEntry, Form, ModalEntry, Origin, Outbound, Response, click, submit};
 pub use render::{
     Control, RenderContext, Rendered, RenderedModal, SendMarker, render_message, render_modal,
     retire,

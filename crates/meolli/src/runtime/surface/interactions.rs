@@ -313,11 +313,13 @@ fn update_surface(
     response: &Response,
     interaction: &Interaction<'_>,
 ) -> Result<Option<Saved>> {
-    if response.writes.is_empty() && response.opened.is_none() {
+    // A form that only shows text writes nothing, yet its submit counts.
+    let submitted = interaction.event.kind == 5 && response.callback["type"] == 7;
+    if response.writes.is_empty() && response.opened.is_none() && !submitted {
         return Ok(None);
     }
     let mut saved = saved.clone();
-    if !response.writes.is_empty() {
+    if submitted || !response.writes.is_empty() {
         let mut state = restore(Some(&saved))?;
         state
             .write_all(&scope.name, &response.writes)
@@ -325,10 +327,17 @@ fn update_surface(
         saved.revision += 1;
         saved.snapshot = state.surfaces().get(&scope.name).map(snapshot);
         saved.rendered = render(&state, &scope.name, &saved)?.map(|rendered| rendered.body);
-        if interaction.event.kind == 5
-            && let Some(custom) = token(interaction.data)
+        if submitted
+            && let Some(used) =
+                token(interaction.data).and_then(|custom| saved.modals.remove(custom))
+            && let Some(form) = used.form
         {
-            saved.modals.remove(custom);
+            // The same form that another person still has open was answered.
+            for other in saved.modals.values_mut() {
+                other
+                    .form
+                    .take_if(|other| other.component_id == form.component_id);
+            }
         }
     }
     if let Some(opened) = &response.opened

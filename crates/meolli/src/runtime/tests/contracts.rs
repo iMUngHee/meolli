@@ -154,7 +154,7 @@ fn a_direct_message_is_a_conversation() {
 }
 
 #[test]
-fn a_submitted_modal_brings_its_text_and_files() {
+fn a_submitted_modal_brings_its_text_and_files_though_the_screen_went_on() {
     let harness = Harness::started();
     let form = json!([{"version":"1.0","createSurface":{
         "surfaceId":"form","catalogId":"urn:meolli:catalog:discord:v1",
@@ -177,6 +177,11 @@ fn a_submitted_modal_brings_its_text_and_files() {
     let control = harness.control(message);
     let modal = answer(&harness, harness.world.click(HOME, message, &control));
     assert_eq!(modal["type"], 9);
+    let progress = json!([{"version":"1.0","updateComponents":{"surfaceId":"form","components":[
+        {"id":"shown","component":"TextDisplay","content":"half done"}]}}]);
+    let body = format!("<a2ui-json>{progress}</a2ui-json>");
+    harness.delivered(harness.mail(AGENT, "home", &body));
+    harness.until("the progress is shown", || harness.shows(HOME, "half done"));
     let input = |index: usize| modal["data"]["components"][index]["component"]["custom_id"].clone();
     let name = "Ada ".repeat(100);
     let submit = harness.world.submit(
@@ -193,6 +198,61 @@ fn a_submitted_modal_brings_its_text_and_files() {
         harness.received("meolli action \"details\"")
     });
     assert!(harness.received(&name) && harness.received("attachments/1/99/a.txt"));
+    assert!(harness.shows(HOME, "half done"));
+}
+
+/// A form that shows only a text, so its submit writes nothing.
+fn approval(status: &str) -> serde_json::Value {
+    json!({"version":"1.0","createSurface":{
+        "surfaceId":"form","catalogId":"urn:meolli:catalog:discord:v1",
+        "components":[
+            {"id":"root","component":"Message","children":["shown","row"]},
+            {"id":"shown","component":"TextDisplay","content":status},
+            {"id":"row","component":"ActionRow","children":["form"]},
+            {"id":"form","component":"Modal","title":"Approve","trigger":"open",
+                "content":["sure"],"action":{"event":{"name":"approve"}}},
+            {"id":"open","component":"Button","label":"Approve"},
+            {"id":"sure","component":"TextDisplay","content":"Are you sure?"}]}})
+}
+
+/// Opens the form on a message and returns what submits it.
+fn opened(harness: &Harness, message: u64) -> serde_json::Value {
+    let control = harness.control(message);
+    let modal = answer(harness, harness.world.click(HOME, message, &control));
+    json!({"custom_id":modal["data"]["custom_id"],"components":[]})
+}
+
+#[test]
+fn a_form_is_applied_once() {
+    let harness = Harness::started();
+    let body = format!("<a2ui-json>{}</a2ui-json>", json!([approval("version 1")]));
+    harness.delivered(harness.mail(AGENT, "home", &body));
+    let message = harness.find(HOME, "version 1").unwrap();
+    let (first, second) = (opened(&harness, message), opened(&harness, message));
+    let submit = |form| answer(&harness, harness.world.submit(HOME, message, form));
+    assert_eq!(submit(&first)["type"], 7);
+    for late in [&first, &second] {
+        assert_eq!(submit(late)["type"], 4);
+    }
+    assert_eq!(submit(&opened(&harness, message))["type"], 7);
+}
+
+#[test]
+fn a_form_does_not_outlive_its_surface() {
+    let harness = Harness::started();
+    let body = format!("<a2ui-json>{}</a2ui-json>", json!([approval("version 1")]));
+    harness.delivered(harness.mail(AGENT, "home", &body));
+    let message = harness.find(HOME, "version 1").unwrap();
+    let form = opened(&harness, message);
+    let delete = json!({"version":"1.0","deleteSurface":{"surfaceId":"form"}});
+    let again = json!([delete, approval("version 2")]);
+    let body = format!("<a2ui-json>{again}</a2ui-json>");
+    harness.delivered(harness.mail(AGENT, "home", &body));
+    harness.until("the new surface is shown", || {
+        harness.shows(HOME, "version 2")
+    });
+    let submit = harness.world.submit(HOME, message, &form);
+    assert_eq!(answer(&harness, submit)["type"], 4);
 }
 
 #[test]

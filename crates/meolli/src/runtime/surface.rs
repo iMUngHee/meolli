@@ -527,6 +527,12 @@ fn prepare(
             .reserve_send(&nonce, &scope.place, &nonce, now_ms()?, Some(&scope.owner))?
             .marker;
     }
+    if messages
+        .iter()
+        .any(|message| message.get("deleteSurface").is_some())
+    {
+        saved.modals.clear();
+    }
     saved.snapshot = latest;
     if saved.snapshot.is_some() {
         saved.rendered = render(&state, &scope.name, &saved)?.map(|rendered| rendered.body);

@@ -26,6 +26,10 @@ const INSTRUCTIONS: &str = r"
   Read any event block for details, then correct the relevant part and resend.
 - Pager previews show at most 280 characters of a body. Fetch the full message with
   `msg_list`; act on each message ID once.
+- You may update a surface while a person fills in one of its forms. The submit is refused
+  if the form itself changed, that is its fields, their values or its action, if somebody
+  else submitted it first, or if it belongs to an item of a list. Name what the answer
+  refers to, such as the version to approve, in the action's context.
 - Read FileUpload values through the modal action's context or set sendDataModel.
   Attachment URLs expire. Fetch an attachment promptly or ask the person to upload
   it again when the URL has expired.

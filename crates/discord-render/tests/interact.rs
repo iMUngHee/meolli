@@ -1,5 +1,5 @@
 //! Interactions offline: clicks, select changes, modal opening and submits, stale clicks
-//! after a list reorder and a modal opened before an agent update
+//! after a list reorder and modals opened before an agent update
 //! (`docs/discord/renderer.md`, "Stale interactions"; `docs/roadmap.md`, stage 2).
 //!
 //! `Session` plays the caller: it keeps the token tables, bumps the revision on every
@@ -336,18 +336,95 @@ fn answers(custom_id: &str, name: &str) -> Value {
 }
 
 #[test]
-fn a_modal_opened_before_an_agent_update_is_refused_on_submit() {
+fn a_submit_is_refused_when_its_form_changed() {
+    let title = |title: &str| {
+        let context = json!({"name": {"@path": "/name"}});
+        json!({"updateComponents": {"surfaceId": SURFACE, "components": [
+            {"id": "form", "component": "Modal", "title": title, "trigger": "open", "content": ["nameLabel"],
+             "action": {"event": {"name": "details", "context": context}}}]}})
+    };
+    for mut change in [
+        json!({"updateDataModel": {"surfaceId": SURFACE, "path": "/name", "value": "Bob"}}),
+        json!({"updateDataModel": {"surfaceId": SURFACE, "path": "/files", "value": [
+            {"id": "1", "filename": "a.png", "url": "https://cdn.discordapp.com/a.png", "contentType": null, "size": 1}]}}),
+        json!({"updateComponents": {"surfaceId": SURFACE, "components": [
+            {"id": "nameLabel", "component": "Label", "label": "Reviewer", "child": "name"}]}}),
+        json!({"updateComponents": {"surfaceId": SURFACE, "components": [
+            {"id": "name", "component": "TextInput", "value": {"@path": "/other"}}]}}),
+        json!({"updateComponents": {"surfaceId": SURFACE, "components": [
+            {"id": "form", "component": "Modal", "title": "Details", "trigger": "open",
+             "content": ["nameLabel", "kindLabel", "tagLabel", "agreeLabel", "fileLabel"],
+             "action": {"event": {"name": "details", "context": {
+                 "name": {"@path": "/other"}, "kind": {"@path": "/kind"}, "tags": {"@path": "/tags"},
+                 "agree": {"@path": "/agree"}, "files": {"@path": "/files"}}}}}]}}),
+        title("Details"),
+        title("Other details"),
+    ] {
+        let mut s = form(&json!({"other": ""}), false);
+        let modal = open_form(&mut s);
+        change["version"] = json!("1.0");
+        s.agent(&change);
+        let response = s.submit("u1", MESSAGE, &answers(&modal, "Ada"));
+        assert_notice(&response, "The screen changed while the form was open.");
+        let text = unescape(&notice_text(&response));
+        assert!(
+            text.contains("Name: Ada") && text.contains("Files: shot.png"),
+            "{text}"
+        );
+        assert_eq!(response.writes, []);
+    }
+}
+
+#[test]
+fn a_submit_is_applied_when_only_the_rest_of_the_screen_changed() {
     let mut s = form(&json!({}), false);
     let modal = open_form(&mut s);
     s.agent(&json!({"version": "1.0", "updateDataModel": {"surfaceId": SURFACE, "path": "/note", "value": "busy"}}));
-    let response = s.submit("u1", MESSAGE, &answers(&modal, "Ada"));
-    assert_notice(&response, "The screen changed while the form was open.");
-    let text = unescape(&notice_text(&response));
-    assert!(
-        text.contains("Name: Ada") && text.contains("Files: shot.png"),
-        "{text}"
+    // The form moves within the message too.
+    s.agent(
+        &json!({"version": "1.0", "updateComponents": {"surfaceId": SURFACE, "components": [
+        {"id": "root", "component": "Message", "children": ["note", "row", "shown"]},
+        {"id": "note", "component": "TextDisplay", "content": {"@path": "/note"}}]}}),
     );
-    assert_eq!(s.data("/name"), json!(""));
+    let response = s.submit("u1", MESSAGE, &answers(&modal, "Ada"));
+    assert_eq!(response.callback["type"], 7);
+    let outbound = response.outbound.clone().unwrap();
+    assert_eq!(outbound.action["action"]["context"]["name"], "Ada");
+    assert_controls_match(&response);
+    s.commit(&response);
+    assert_eq!(
+        (s.data("/name"), s.data("/note")),
+        (json!("Ada"), json!("busy"))
+    );
+}
+
+#[test]
+fn a_form_of_a_list_item_is_refused_after_any_change() {
+    let mut s = Session::create(&json!({"version": "1.0", "createSurface": {
+    "surfaceId": SURFACE, "catalogId": CATALOG_ID,
+    "dataModel": {"items": [{"id": "a", "why": ""}, {"id": "b", "why": ""}]},
+    "components": [
+        {"id": "root", "component": "Message", "children": {"componentId": "row", "path": "/items"}},
+        {"id": "row", "component": "ActionRow", "children": ["form"]},
+        {"id": "form", "component": "Modal", "title": "Reject", "trigger": "open", "content": ["label"],
+         "action": {"event": {"name": "reject"}}},
+        {"id": "open", "component": "Button", "label": "Reject"},
+        {"id": "label", "component": "Label", "label": "Reason", "child": "why"},
+        {"id": "why", "component": "TextInput", "value": {"@path": "why"}}
+    ]}}));
+    let trigger = tokens(&s.body)[0].clone();
+    let opened = s.click(&trigger, &json!({"component_type": 2}));
+    let modal = &opened.callback["data"]["custom_id"];
+    let answer = json!({"custom_id": modal, "components": [
+        {"type": 18, "id": 1, "component": {"type": 4, "id": 2, "custom_id": "2", "value": "late"}}]});
+    assert_eq!(
+        s.submit("u1", MESSAGE, &answer).writes,
+        [("/items/0/why".to_owned(), json!("late"))]
+    );
+    let swapped = json!([{"id": "b", "why": ""}, {"id": "a", "why": ""}]);
+    s.agent(&json!({"version": "1.0", "updateDataModel": {"surfaceId": SURFACE, "path": "/items", "value": swapped}}));
+    let response = s.submit("u1", MESSAGE, &answer);
+    assert_notice(&response, "The screen changed while the form was open.");
 }
 
 #[test]

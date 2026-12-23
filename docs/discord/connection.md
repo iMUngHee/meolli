@@ -191,7 +191,7 @@ The pager side of each round trip (relay records, ack timing, resends) is in [re
 
 1. The click on the `Modal.trigger` button arrives as type 3; meolli answers with callback type 9 and the resolved modal (title, content, a `custom_id` bound to the surface revision, the opener and the source message), within 3 seconds and without asking the agent.
 2. The submit arrives as `INTERACTION_CREATE` type 5 with `data.components` (each `Label` wrapping its input's value).
-3. If the surface changed since the modal opened, the submitter is not the opener, or the modal expired, nothing is written and the person gets the ephemeral notice with their values ([renderer.md](renderer.md#stale-interactions)).
+3. If the form changed since the modal opened, the submitter is not the opener, or the modal expired, nothing is written and the person gets the ephemeral notice with their values ([renderer.md](renderer.md#stale-interactions)).
 4. Otherwise meolli stores the writes and the `Modal.action` (context resolved after the writes) as pending, answers with callback type 7 and the new message, then commits the writes and releases the action to the pager side.
 
 ### 5. A person uploads a file in a modal

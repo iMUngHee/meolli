@@ -16,7 +16,7 @@ use meolli_a2ui::{
 use serde_json::{Map, Value, json};
 
 use crate::inbound::{Answer, ComponentData, ModalData, Resolved, Submitted};
-use crate::render::{Control, RenderContext, Rendered, find, is_resolved};
+use crate::render::{Control, RenderContext, Rendered, find, find_modal, is_resolved};
 use crate::rules::SELECTS;
 use crate::{DiscordCheck, MAX_NODES, check_action, render_message, render_modal};
 
@@ -52,6 +52,10 @@ pub struct ModalEntry {
     pub path: String,
     /// The surface's revision when the modal opened.
     pub revision: u64,
+    /// What the person saw and what a submit would do, if a later revision may still take
+    /// the submit.
+    #[serde(default)]
+    pub form: Option<Form>,
     pub opener_id: String,
     /// The message whose trigger opened it.
     pub message_id: String,
@@ -59,6 +63,20 @@ pub struct ModalEntry {
     /// Each input's `custom_id` and its label's text at opening, so a stale submit can name
     /// the values even after the form was replaced.
     pub labels: Vec<(String, String)>,
+}
+
+/// Everything a submit depends on. As long as it is the same, changes elsewhere on the
+/// surface do not matter to the person who fills in the form.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Form {
+    /// The `Modal` component, which may move within the message.
+    pub component_id: String,
+    body: Value,
+    /// Each input's type, write target and value.
+    inputs: Vec<(String, String, Value)>,
+    /// The action as the agent wrote it, and as it would be sent, without its time. Two
+    /// bindings can have the same value before a submit and different ones after it.
+    action: Option<(Value, Value)>,
 }
 
 /// The parts of an interaction the Gateway envelope carries.
@@ -163,7 +181,7 @@ pub fn click(
     };
     let kind = node.type_name.as_deref().unwrap_or_default();
     if is_resolved(node, "Modal") {
-        return open(&tree, node, entry, origin);
+        return open(p, &tree, node, entry, origin);
     }
     if kind == "Button" {
         let Some(view) = p.view(&entry.surface_id) else {
@@ -229,16 +247,21 @@ pub fn submit(
         return Response::notice_with(ENDED, &values);
     };
     let expired = origin.now_ms.saturating_sub(entry.opened_ms) > MODAL_LIFETIME_MS;
-    if entry.revision != current.revision
-        || origin.user_id != entry.opener_id
-        || origin.message_id != entry.message_id
-        || expired
-    {
+    if origin.user_id != entry.opener_id || origin.message_id != entry.message_id || expired {
         return Response::notice_with(CHANGED, &values);
     }
-    let modal = tree.root.as_ref().and_then(|root| find(root, &entry.path));
-    let inputs = render_modal(&tree, &entry.path, "submit").map(|m| m.inputs);
-    let (Some(modal), Some(inputs)) = (modal, inputs) else {
+    let modal = tree.root.as_ref().and_then(|root| {
+        if entry.revision == current.revision {
+            return find(root, &entry.path);
+        }
+        let opened = entry.form.as_ref()?;
+        let modal = find_modal(root, &opened.component_id)?;
+        (form_of(p, &tree, modal, origin.at).as_ref() == Some(opened)).then_some(modal)
+    });
+    let Some(modal) = modal else {
+        return Response::notice_with(CHANGED, &values);
+    };
+    let Some(inputs) = render_modal(&tree, &modal.path, "submit").map(|m| m.inputs) else {
         return Response::notice_with(CHANGED, &values);
     };
     let Some(writes) = writes_of(&tree, &inputs, &submitted) else {
@@ -286,7 +309,13 @@ fn apply(
 }
 
 /// A click on a modal's trigger: the modal, and the entry to store for its submit.
-fn open(tree: &Tree, modal: &Node, entry: &ControlEntry, origin: &Origin<'_>) -> Response {
+fn open(
+    p: &MessageProcessor<DiscordCheck>,
+    tree: &Tree,
+    modal: &Node,
+    entry: &ControlEntry,
+    origin: &Origin<'_>,
+) -> Response {
     let custom_id = format!("m.{}", origin.interaction_id);
     let Some(rendered) = render_modal(tree, &modal.path, &custom_id) else {
         return Response::notice(ENDED);
@@ -297,6 +326,7 @@ fn open(tree: &Tree, modal: &Node, entry: &ControlEntry, origin: &Origin<'_>) ->
             surface_id: entry.surface_id.clone(),
             path: modal.path.clone(),
             revision: entry.revision,
+            form: form_of(p, tree, modal, origin.at),
             opener_id: origin.user_id.to_owned(),
             message_id: origin.message_id.to_owned(),
             opened_ms: origin.now_ms,
@@ -304,6 +334,50 @@ fn open(tree: &Tree, modal: &Node, entry: &ControlEntry, origin: &Origin<'_>) ->
         }),
         ..Response::reply(json!({"type": 9, "data": rendered.body}))
     }
+}
+
+/// The form of a modal, or `None` when a part of it belongs to a list item: the list may
+/// change its order, and the same path then leads to another item.
+fn form_of(
+    p: &MessageProcessor<DiscordCheck>,
+    tree: &Tree,
+    modal: &Node,
+    at: &Timestamp,
+) -> Option<Form> {
+    let root = tree.root.as_ref()?;
+    let rendered = render_modal(tree, &modal.path, "form")?;
+    let inputs = rendered
+        .inputs
+        .iter()
+        .map(|control| {
+            let node = find(root, &control.path)?;
+            let Some(Prop::Binding(binding)) = node.props.get("value") else {
+                return None;
+            };
+            (node.data_path == root.data_path).then_some(())?;
+            Some((
+                node.type_name.clone()?,
+                binding.write.clone()?,
+                binding.value.clone(),
+            ))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let action = match action_of(modal) {
+        None => None,
+        Some(action) => {
+            let mut sent = p.dispatch(action, None, at).ok()?;
+            if let Some(time) = sent.pointer_mut("/action/timestamp") {
+                time.take();
+            }
+            Some((action.action().clone(), sent))
+        }
+    };
+    (modal.data_path == root.data_path).then(|| Form {
+        component_id: modal.component_id.clone(),
+        body: rendered.body,
+        inputs,
+        action,
+    })
 }
 
 fn current_tree(p: &MessageProcessor<DiscordCheck>, surface_id: &str) -> Option<Tree> {
