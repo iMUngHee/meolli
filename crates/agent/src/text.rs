@@ -110,7 +110,7 @@ fn mail_line(mail: &str, part: Option<u32>, message: &str) -> String {
 #[must_use]
 pub fn person_message(author: &str, place: &str, text: &str, attachments: &[String]) -> String {
     let mut body = summary(
-        &format!("meolli message from {author} (Discord) in {place}"),
+        &format!("meolli message from {author} (Discord) in {place}@discord"),
         "; read in full",
     );
     for line in text.replace("\r\n", "\n").split(is_line_break) {
@@ -122,6 +122,15 @@ pub fn person_message(author: &str, place: &str, text: &str, attachments: &[Stri
         body.push_str(&one_line(attachment));
     }
     body
+}
+
+/// Notes under the summary line what the session's own user did in its room: wrote a message,
+/// or pressed a control whose surface may also hold what other people entered.
+#[must_use]
+pub fn from_room(body: &str, pressed: bool) -> String {
+    let (line, rest) = body.split_once('\n').unwrap_or((body, ""));
+    let did = if pressed { "pressed" } else { "wrote" };
+    format!("{line}\nmeolli room: your user {did} this in the room you opened.\n{rest}")
 }
 
 fn redact_value(value: Value) -> Value {

@@ -7,7 +7,7 @@ use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 use meolli_a2ui::{A2uiError, ErrorKind, MessageProcessor, Surface};
 use meolli_agent::{ResponsePart, check_body, error_notice, local_error};
-use meolli_discord::{DiscordClient, Error as DiscordError, Snowflake};
+use meolli_discord::{ARCHIVED_THREAD, DiscordClient, Error as DiscordError, Snowflake};
 use meolli_discord_render::{
     CATALOG_ID, DiscordCheck, MAX_NODES, ModalEntry, RenderContext, Rendered, SendMarker,
     processor, render_message, retire,
@@ -21,9 +21,6 @@ use serde_json::{Value, json};
 
 use super::backoff::Backoff;
 use super::{Result, now_ms, refused};
-
-/// Discord's error for an edit in an archived thread.
-const ARCHIVED_THREAD: u64 = 50_083;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Saved {
@@ -344,6 +341,27 @@ impl Surfaces {
             saved.rendered = saved.rendered.as_ref().map(retire);
             store.save_surface(&saved.change(scope)?)?;
             live.saved = saved;
+        }
+        Ok(())
+    }
+
+    /// Ends every surface in a place and shows that at once.
+    pub(super) fn end_place(
+        &self,
+        store: &mut Store,
+        discord: &DiscordClient,
+        place: Snowflake,
+    ) -> Result<()> {
+        let place = place.to_string();
+        let scopes: Vec<_> = self
+            .board()
+            .keys()
+            .filter(|scope| scope.place == place)
+            .cloned()
+            .collect();
+        for scope in scopes {
+            self.retire(store, &scope)?;
+            self.deliver(store, discord, &scope)?;
         }
         Ok(())
     }

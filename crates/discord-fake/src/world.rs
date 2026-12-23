@@ -53,6 +53,8 @@ pub struct Fault {
     pub person: Option<String>,
     /// The refusal to answer with. None delays the ordinary answer.
     pub refusal: Option<(u16, u64)>,
+    /// Does what was asked before refusing.
+    pub lost: bool,
     pub delay: Duration,
     /// How many requests it applies to. None keeps it until [`World::heal`].
     pub times: Option<usize>,
@@ -66,6 +68,7 @@ impl Fault {
             path: path.into(),
             person: None,
             refusal: Some((status, code)),
+            lost: false,
             delay: Duration::ZERO,
             times: None,
         }
@@ -78,8 +81,18 @@ impl Fault {
             path: path.into(),
             person: None,
             refusal: None,
+            lost: false,
             delay,
             times: None,
+        }
+    }
+
+    /// Serves the request, but answers as if it had failed on the way.
+    #[must_use]
+    pub fn lose_reply(method: &'static str, path: impl Into<String>) -> Self {
+        Self {
+            lost: true,
+            ..Self::refuse(method, path, 502, 0)
         }
     }
 
@@ -407,6 +420,11 @@ impl World {
     }
 
     #[must_use]
+    pub fn archived(&self) -> Vec<u64> {
+        self.state().archived.iter().copied().collect()
+    }
+
+    #[must_use]
     pub fn threads(&self) -> Vec<u64> {
         self.state().threads.iter().copied().collect()
     }
@@ -474,9 +492,17 @@ async fn http(Shared(state): Shared<State>, method: Method, uri: Uri, body: Byte
     }
     let answer = {
         let mut state = lock(&state);
-        let answer = match fault.and_then(|fault| fault.refusal) {
-            Some((status, code)) => refuse(status, code),
-            None => state.answer(&method, uri.path(), uri.query().unwrap_or(""), &body),
+        let refusal = fault.as_ref().and_then(|fault| fault.refusal);
+        let answer =
+            |state: &mut Guild| state.answer(&method, uri.path(), uri.query().unwrap_or(""), &body);
+        let answer = match refusal {
+            Some((status, code)) => {
+                if fault.is_some_and(|fault| fault.lost) {
+                    answer(&mut state);
+                }
+                refuse(status, code)
+            }
+            None => answer(&mut state),
         };
         if let Some(seen) = state.seen.get_mut(index) {
             seen.answered = Some(Instant::now());
@@ -576,7 +602,16 @@ impl Guild {
             ("GET", ["channels", id]) => self
                 .channel(number(id))
                 .map_or_else(|| refuse(404, 10_003), ok),
-            ("PATCH", ["channels", id]) => ok(thread(number(id))),
+            ("PATCH", ["channels", id]) => {
+                if body["archived"] == true {
+                    if !self.archived.insert(number(id)) {
+                        return refuse(400, 50_083);
+                    }
+                } else {
+                    self.archived.remove(&number(id));
+                }
+                ok(thread(number(id)))
+            }
             ("GET", ["channels", place, "messages"]) if self.serves(number(place)) => {
                 let after = query
                     .split('&')
@@ -609,8 +644,19 @@ impl Guild {
                 ok(message.clone())
             }
             ("POST", ["channels", _, "messages", id, "threads"]) => {
+                if body["name"]
+                    .as_str()
+                    .is_none_or(|name| name.chars().count() > 100)
+                {
+                    return refuse(400, 50_035);
+                }
                 self.threads.insert(number(id));
                 ok(thread(number(id)))
+            }
+            ("DELETE", ["channels", place, "messages", id]) => {
+                let messages = self.messages.entry(number(place)).or_default();
+                let found = messages.remove(&number(id));
+                found.map_or_else(|| refuse(404, 10_008), |_| empty())
             }
             ("PUT" | "DELETE", ["channels", _, "messages", _, "reactions", ..]) => empty(),
             ("POST", ["interactions", id, _, "callback"]) => {
@@ -631,6 +677,7 @@ impl Guild {
     }
 
     fn post(&mut self, place: u64, body: &Value) -> Answer {
+        self.archived.remove(&place);
         let nonce = body["nonce"].clone();
         let id = self
             .messages

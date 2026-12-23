@@ -83,14 +83,15 @@ fn who(dir: &Path) {
             sessions.push_str(&format!("{alias} live\n"));
         }
     }
+    let wide = sessions.lines().map(|line| line.len()).max().unwrap_or(0) + 2;
     if sessions.is_empty() {
         println!("no recent or confirmed available sessions");
     } else {
-        println!("{:38}{:8}{:20}{:9}{:10}THREAD", "NAME", "TOOL", "ROOT", "HOST", "LAST");
+        println!("{:wide$}{:8}{:20}{:9}{:10}THREAD", "NAME", "TOOL", "ROOT", "HOST", "LAST");
     }
     for session in sessions.lines() {
         let (name, host) = session.split_once(' ').unwrap();
-        println!("{name:38}{:8}{:20}{host:9}{:10}idle", "claude", "/work/project", "just now");
+        println!("{name:wide$}{:8}{:20}{host:9}{:10}idle", "claude", "/work/project", "just now");
     }
     println!("\npeers: discord (no relay seen) — address their sessions as name@peer");
 }

@@ -143,7 +143,10 @@ impl Runtime {
             person_record(
                 message.id,
                 message.channel_id,
-                author.global_name.as_ref().unwrap_or(&author.username),
+                (
+                    author.id,
+                    author.global_name.as_ref().unwrap_or(&author.username),
+                ),
                 &message.content,
                 &attachments,
             )

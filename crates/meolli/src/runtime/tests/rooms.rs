@@ -1,0 +1,310 @@
+//! Rooms: a session's own thread while its user is away.
+
+use std::time::Duration;
+
+use meolli_discord_fake::world::{Fault, HOME, PERSON};
+use meolli_store::{ReplyState, Store};
+use serde_json::json;
+
+use super::super::relay::project;
+use super::super::relay_delivery::show_reply;
+use super::{AGENT, HELPER, Harness, OTHER, create};
+
+const MARK: &str = "meolli room: your user ";
+
+impl Harness {
+    /// Opens a session's room and returns its thread.
+    fn room(&self, session: &str, text: &str) -> u64 {
+        self.delivered(self.mail(session, "away", text));
+        self.world
+            .threads()
+            .into_iter()
+            .find(|thread| self.shows(*thread, text))
+            .expect("the room shows the text")
+    }
+
+    /// The mail that carries a text a person wrote.
+    fn quoted(&self, text: &str) -> serde_json::Value {
+        let line = format!("> {text}");
+        let find = || {
+            self.inbox()
+                .into_iter()
+                .find(|mail| mail["body"].as_str().unwrap().lines().any(|l| l == line))
+        };
+        self.until(&format!("{text} arrives"), || find().is_some());
+        find().unwrap()
+    }
+
+    fn marked(&self, text: &str) -> bool {
+        self.quoted(text)["body"].as_str().unwrap().contains(MARK)
+    }
+
+    fn refused(&self, seq: usize) {
+        self.until(&format!("mail {seq} has a result"), || {
+            self.status(seq).is_some()
+        });
+        assert_eq!(self.status(seq).as_deref(), Some("rejected"));
+    }
+}
+
+#[test]
+fn a_session_opens_one_room_and_learns_its_address() {
+    let harness = Harness::started();
+    let room = harness.room(AGENT, "I am fixing the tests.");
+    assert!(harness.shows(HOME, "**agent · project**"));
+    assert_eq!(harness.room(AGENT, "They pass now."), room);
+    let mentions: Vec<_> = harness
+        .world
+        .seen()
+        .into_iter()
+        .filter(|seen| {
+            seen.method == "POST"
+                && seen.body["allowed_mentions"] == json!({"users":[PERSON.to_string()]})
+        })
+        .collect();
+    assert_eq!(mentions.len(), 1);
+    assert!(
+        mentions[0]
+            .body
+            .to_string()
+            .contains(&format!("<@{PERSON}> I am fixing the tests."))
+    );
+    assert!(
+        mentions[0]
+            .target
+            .starts_with(&format!("/channels/{room}/"))
+    );
+    harness.until("the session learns the address", || {
+        harness.received(&format!("meolli room: open at c{room}@discord"))
+    });
+}
+
+#[test]
+fn what_the_user_writes_in_a_room_is_marked_for_its_session_only() {
+    let mut harness = Harness::new();
+    harness.people.push(OTHER);
+    harness.start();
+    harness.settle();
+    let first = harness.room(AGENT, "first room");
+    let second = harness.room(HELPER, "second room");
+    harness.world.say(first, "helper: go on");
+    harness.world.say(second, "stop there");
+    harness.world.say_as(OTHER, first, "me too");
+    harness.world.say(HOME, "a public topic");
+
+    let mail = harness.quoted("helper: go on");
+    assert_eq!(mail["to"], AGENT);
+    assert_eq!(mail["from"], format!("c{first}"));
+    assert!(harness.marked("helper: go on"));
+    assert_eq!(harness.quoted("stop there")["to"], HELPER);
+    assert!(harness.marked("stop there"));
+    assert_eq!(harness.quoted("me too")["to"], AGENT);
+    assert!(!harness.marked("me too"));
+    assert!(!harness.marked("a public topic"));
+}
+
+#[test]
+fn a_closed_room_stays_closed() {
+    let harness = Harness::started();
+    let room = harness.room(AGENT, "opening words");
+    harness.delivered(harness.mail(AGENT, &format!("back-c{room}"), "See you in the terminal."));
+    assert!(harness.shows(room, "See you in the terminal."));
+    assert!(harness.world.archived().contains(&room));
+
+    harness.refused(harness.mail(AGENT, &format!("c{room}"), "a late answer"));
+    harness.refused(harness.mail(AGENT, &format!("back-c{room}"), "again"));
+    assert!(harness.world.archived().contains(&room));
+    assert!(!harness.shows(room, "a late answer"));
+
+    harness.world.say(room, "are you there");
+    harness.until("the room says that it is closed", || {
+        harness.shows(room, "This room is closed")
+    });
+    harness.settle();
+    assert!(!harness.received("> are you there"));
+    let next = harness.room(AGENT, "the next time");
+    assert_ne!(next, room);
+    harness.refused(harness.mail(AGENT, &format!("back-c{room}"), "a stale goodbye"));
+    assert!(!harness.world.archived().contains(&next));
+}
+
+#[test]
+fn a_room_does_not_pass_to_another_session() {
+    let harness = Harness::started();
+    let room = harness.room(AGENT, "opening words");
+    harness.refused(harness.mail(HELPER, &format!("c{room}"), "let me in"));
+    harness.roster("helper live\nagent gone");
+    harness.world.say(room, "go on");
+    harness.until("the room says that its session ended", || {
+        harness.shows(room, "agent has ended, so nobody received this.")
+    });
+    harness.settle();
+    assert!(!harness.received("> go on"));
+    harness.roster("agent live");
+    harness.world.say(room, "and now");
+    harness.until("the room stays closed", || {
+        harness.shows(room, "This room is closed")
+    });
+}
+
+#[test]
+fn a_click_in_a_room_is_marked_and_a_closed_room_has_no_controls() {
+    let harness = Harness::started();
+    let room = harness.room(AGENT, "opening words");
+    harness.delivered(harness.mail(AGENT, &format!("c{room}"), &create("board")));
+    let message = harness.find(room, "board is open").unwrap();
+    let control = harness.control_in(room, message);
+    harness.world.click(room, message, &control);
+    harness.until("the click arrives", || {
+        harness.inbox().iter().any(|mail| {
+            let body = mail["body"].as_str().unwrap();
+            body.starts_with("meolli action") && body.contains("your user pressed this")
+        })
+    });
+    harness.delivered(harness.mail(AGENT, &format!("back-c{room}"), "Done."));
+    let (_, body) = harness
+        .world
+        .posts(room)
+        .into_iter()
+        .find(|(id, _)| *id == message)
+        .unwrap();
+    assert_eq!(body[1]["components"][0]["disabled"], true);
+    assert!(harness.world.archived().contains(&room));
+}
+
+#[test]
+fn an_interrupted_opening_leaves_one_room() {
+    let harness = Harness::started();
+    harness
+        .world
+        .fault(Fault::refuse("POST", format!("/channels/{HOME}/messages/"), 503, 0).times(1));
+    let threads = harness.world.threads().len();
+    let room = harness.room(AGENT, "opening words");
+    assert_eq!(harness.world.threads().len(), threads + 1);
+    harness.within(Duration::from_secs(12), "the address arrives", || {
+        harness.received(&format!("c{room}@discord"))
+    });
+}
+
+#[test]
+fn a_click_for_an_ended_session_does_not_vanish() {
+    let harness = Harness::started();
+    let message = harness.surface("board");
+    harness.roster("helper live\nagent gone");
+    let control = harness.control(message);
+    harness.world.click(HOME, message, &control);
+    harness.until("the person learns it", || {
+        harness.shows(HOME, "The session that made this screen is gone")
+    });
+    assert!(!harness.received("meolli action"));
+}
+
+#[test]
+fn an_opening_begins_with_words_for_the_user() {
+    let harness = Harness::started();
+    harness.refused(harness.mail(AGENT, "away", &create("board")));
+    let session = "0f8fad5b-d9cb-469f-a165-70867728950e";
+    harness.refused(harness.mail(session, "away", "Hello."));
+    assert!(!harness.shows(HOME, "Write in the thread."));
+}
+
+#[test]
+fn a_room_that_closed_before_its_first_words_does_not_hold_back_mail() {
+    let harness = Harness::started();
+    let starts = format!("/channels/{HOME}/messages/");
+    harness
+        .world
+        .fault(Fault::slow("POST", starts, Duration::from_millis(500)).times(1));
+    let opening = harness.mail(AGENT, "away", "opening words");
+    harness.until("the card is posted", || harness.shows(HOME, "Write in the"));
+    let room = harness.find(HOME, "Write in the").unwrap();
+    let posts = format!("/channels/{room}/messages");
+    harness.world.fault(Fault::refuse("POST", posts, 429, 0));
+    harness.until("the room is open", || {
+        harness.world.threads().contains(&room)
+    });
+    harness.roster("helper live\nagent gone");
+    harness.world.say(room, "hello");
+    let closed = || {
+        let store = Store::open(&harness.path("discord.sqlite")).unwrap();
+        store.room(&room.to_string()).unwrap().unwrap().closed
+    };
+    harness.until("the room closes", closed);
+    harness.world.heal();
+    let after = harness.mail(HELPER, "home", "unrelated");
+    harness.refused(opening);
+    harness.delivered(after);
+}
+
+#[test]
+fn a_deleted_thread_makes_way_for_a_new_room() {
+    let harness = Harness::started();
+    let mut rooms = vec![harness.room(AGENT, "opening words")];
+    for announced in [true, false] {
+        harness.world.delete_thread(rooms[0], announced);
+        let text = format!("once more, {announced}");
+        let next = harness.room(AGENT, &text);
+        assert!(!rooms.contains(&next));
+        rooms.insert(0, next);
+    }
+}
+
+#[test]
+fn a_room_closes_although_the_answer_is_lost() {
+    let harness = Harness::started();
+    let room = harness.room(AGENT, "opening words");
+    harness
+        .world
+        .fault(Fault::lose_reply("PATCH", format!("/channels/{room}")).times(1));
+    harness.delivered(harness.mail(AGENT, &format!("back-c{room}"), "Done."));
+    harness.world.say(room, "are you there");
+    harness.until("the room says that it is closed", || {
+        harness.shows(room, "This room is closed")
+    });
+}
+
+#[test]
+fn a_room_that_cannot_open_leaves_no_card() {
+    let harness = Harness::started();
+    let long = "a".repeat(120);
+    harness.roster(&format!("{long} live\nagent live"));
+    harness.room(&long, "a long name");
+    harness
+        .world
+        .delete_message(HOME, harness.find(HOME, "Write in the").unwrap());
+
+    let starts = format!("/channels/{HOME}/messages/");
+    harness
+        .world
+        .fault(Fault::refuse("POST", starts, 403, 50_013));
+    harness.refused(harness.mail(AGENT, "away", "opening words"));
+    assert!(!harness.shows(HOME, "Write in the thread."));
+}
+
+#[test]
+fn a_late_failure_does_not_wake_a_closed_room() {
+    let harness = Harness::new();
+    harness.world.add_thread(500);
+    harness.world.archive_thread(500);
+    let mut store = Store::open(&harness.path("rooms.sqlite")).unwrap();
+    store.open_room("500", AGENT, "opening").unwrap();
+    store.close_room("500").unwrap();
+    let state = ReplyState {
+        origin: "501".into(),
+        place: "500".into(),
+        address: "c500".into(),
+        shown: None,
+        desired: "rejected".into(),
+        reason: None,
+    };
+    show_reply(&harness.discord(), &mut store, &state).unwrap();
+    assert!(harness.shows(HOME, "Your message in <#500> did not reach the session."));
+    assert_eq!(harness.world.archived(), [500]);
+}
+
+#[test]
+fn a_worktree_goes_by_its_project() {
+    for root in ["/src/api", "/src/api/", "/src/api/.agents/worktrees/fix"] {
+        assert_eq!(project(root), "api");
+    }
+}

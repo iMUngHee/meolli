@@ -5,14 +5,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use meolli_agent::{from_room, person_message};
 use meolli_discord::{ChannelKind, DiscordClient, Snowflake};
 use meolli_relay::{
     End, IncomingRecord, Pager, PairMode, Presence, Record, RelayError, RelayResult, Session,
     Status, StorePair, Wait,
 };
 use meolli_store::{
-    IncomingPosition, IncomingState, Notice, Record as Queued, RelayIdentity, RelayMail, Store,
-    SurfaceKey,
+    IncomingPosition, IncomingState, Notice, Record as Queued, RelayIdentity, RelayMail, Room,
+    Store, SurfaceKey,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -20,13 +21,16 @@ use sha2::{Digest, Sha256};
 
 use super::backoff::Backoff;
 use super::outbound::{Nudge, Places};
-use super::relay_delivery::{Delivery, deliver, resolve_place};
+use super::relay_delivery::{Delivery, deliver, show_replies};
+use super::rooms::{Destination, called, destination};
 use super::surface::Surfaces;
 use super::{Result, now_ms, refused};
 
 const BATCH: u32 = 8;
 /// Discord allows 100 characters in a thread name.
 const TITLE: usize = 80;
+/// Minutes without a message until Discord hides a conversation's thread.
+const QUIET: u32 = 1440;
 
 /// The installed pager with a deadline that keeps a relay round short.
 pub(crate) fn installed() -> Pager {
@@ -146,7 +150,7 @@ impl Bridge {
             if places.waiting().contains(&record.place) {
                 continue;
             }
-            match self.address(store, discord, record) {
+            match self.address(store, discord, surfaces, record) {
                 Ok(()) => places.reset(&record.place),
                 Err(error) if matches!(error.downcast_ref(), Some(RelayError::Protocol)) => {
                     self.block(
@@ -216,40 +220,74 @@ impl Bridge {
     }
 
     /// Chooses a message's thread and agent, and allocates its place on the link.
-    fn address(&self, store: &mut Store, discord: &DiscordClient, queued: &Queued) -> Result<()> {
+    fn address(
+        &self,
+        store: &mut Store,
+        discord: &DiscordClient,
+        surfaces: &Surfaces,
+        queued: &Queued,
+    ) -> Result<()> {
         let place: Snowflake = queued.place.parse()?;
-        let mut body = queued.body["body"]
-            .as_str()
-            .ok_or("missing Discord mail body")?
-            .to_owned();
         let text = queued.body["text"].as_str().unwrap_or_default();
+        let author = queued.body["author"].as_str().unwrap_or("meolli");
         let mut address = place;
+        let mut remark = "";
         if queued.body["to"].is_null() && place == discord.home_channel() {
-            if let Some(thread) = home_thread(discord, &queued.origin, text)? {
+            let title = thread_title(text);
+            if let Some(thread) = home_thread(discord, queued.origin.parse()?, &title, QUIET)? {
                 address = thread;
             } else {
-                body.push_str(
-                    "\nmeolli could not start a public thread. Reply in the private home channel.",
-                );
+                remark =
+                    "\nmeolli could not start a public thread. Reply in the private home channel.";
             }
         }
+        let room = store.room(&address.to_string())?;
         let notice = |text| Notice {
             origin: format!("receiver:{}", queued.origin),
             place: address.to_string(),
             text,
         };
-        let (receiver, handover) = match queued.body["to"].as_str() {
-            Some(owner) => (owner.to_owned(), None),
-            None => match self.receiver(store, &address.to_string(), text)? {
+        let (receiver, handover) = if let Some(owner) = queued.body["to"].as_str() {
+            if let Some(name) = queued.body["surface"].as_str()
+                && self.ended(owner)?
+            {
+                surfaces.retire(store, &surface_key(owner, &queued.place, name))?;
+                store.refuse_record(&queued.origin, &owner_gone(queued))?;
+                return Ok(());
+            }
+            (owner.to_owned(), None)
+        } else {
+            let choice = match &room {
+                Some(room) => self.occupant(store, room)?,
+                None => self.receiver(store, &address.to_string(), text)?,
+            };
+            match choice {
                 Choice::Known(receiver) => (receiver, None),
                 Choice::Changed(receiver, text) => (receiver, Some(notice(text))),
                 Choice::Nobody(text) => {
                     store.refuse_record(&queued.origin, &notice(text))?;
                     return Ok(());
                 }
-            },
+            }
         };
-        let author = queued.body["author"].as_str().unwrap_or("meolli");
+        // Records of an earlier version hold the finished text.
+        let mut body = match queued.body["body"].as_str() {
+            Some(body) => body.to_owned(),
+            None => person_message(
+                author,
+                &format!("c{address}"),
+                text,
+                &Vec::deserialize(&queued.body["attachments"])?,
+            ),
+        };
+        body.push_str(remark);
+        let owner = discord.dm_owner().map(|owner| owner.to_string());
+        if queued.body["author_id"].as_str() == owner.as_deref()
+            && owner.is_some()
+            && room.is_some_and(|room| !room.closed && room.owner == receiver)
+        {
+            body = from_room(&body, queued.body["to"].is_string());
+        }
         store.stage_relay_mail(
             &self.identity,
             &RelayMail {
@@ -262,6 +300,33 @@ impl Bridge {
             },
         )?;
         Ok(())
+    }
+
+    /// Whether pager knows that a session has ended. A renamed one is not listed by its old
+    /// name, yet still gets its mail.
+    fn ended(&self, name: &str) -> Result<bool> {
+        let sessions = self.pager.sessions()?;
+        Ok(sessions
+            .iter()
+            .any(|session| session.name == name && session.presence == Presence::Gone))
+    }
+
+    /// The session of a room receives everything in it, and nobody takes its place.
+    fn occupant(&self, store: &Store, room: &Room) -> Result<Choice> {
+        let owner = &room.owner;
+        if room.closed {
+            return Ok(Choice::Nobody(
+                "This room is closed, so nobody received this. Write in the channel above it instead."
+                    .into(),
+            ));
+        }
+        if self.ended(owner)? {
+            store.close_room(&room.place)?;
+            return Ok(Choice::Nobody(format!(
+                "{owner} has ended, so nobody received this. This room is closed."
+            )));
+        }
+        Ok(Choice::Known(owner.clone()))
     }
 
     /// Chooses the session that receives what a person wrote in a place.
@@ -294,8 +359,11 @@ impl Bridge {
                     .into(),
             ));
         };
-        let project = next.root.rsplit('/').next().unwrap_or_default();
-        let receives = format!("{} in {project} receives this conversation", next.name);
+        let receives = format!(
+            "{} in {} receives this conversation",
+            next.name,
+            project(&next.root)
+        );
         Ok(Choice::Changed(
             next.name.clone(),
             match (bound, listed) {
@@ -452,7 +520,7 @@ impl Bridge {
                 )));
             }
             IncomingState::Pending => {
-                let result = deliver_one(store, discord, surfaces, &position, record)?;
+                let result = deliver_one(&self.pager, store, discord, surfaces, &position, record)?;
                 store.finish_incoming(&position, &serde_json::to_string(&result)?)?;
                 result
             }
@@ -466,19 +534,34 @@ impl Bridge {
 }
 
 fn deliver_one(
+    pager: &Pager,
     store: &mut Store,
     discord: &DiscordClient,
     surfaces: &Surfaces,
     position: &IncomingPosition,
     record: &Record,
 ) -> Result<Terminal> {
-    if !matches!(record.to.as_str(), "home" | "dm") && !record.to.starts_with('c') {
-        return Ok(Terminal {
-            status: Status::Rejected,
-            reason: Some("unknown Discord destination".into()),
-        });
-    }
-    let result = resolve_place(discord, &record.to).and_then(|place| {
+    let rejected = |reason| Terminal {
+        status: Status::Rejected,
+        reason: Some(reason),
+    };
+    let addressed = (
+        record.from.as_deref(),
+        record.to.as_str(),
+        record.body.as_str(),
+    );
+    let delivered = destination(pager, store, discord, position, addressed).and_then(|found| {
+        let (place, closing) = match found {
+            Destination::Place(place) => (place, false),
+            Destination::Closing(place) => (place, true),
+            Destination::Done => {
+                return Ok(Terminal {
+                    status: Status::Imported,
+                    reason: None,
+                });
+            }
+            Destination::Refused(reason) => return Ok(rejected(reason)),
+        };
         deliver(
             discord,
             store,
@@ -487,24 +570,30 @@ fn deliver_one(
                 position,
                 from: record.from.as_deref(),
                 place,
+                calls: called(store, discord, position, place)?,
                 body: &record.body,
             },
         )?;
         if let Some(sender) = &record.from {
             store.advance_replies(&format!("c{place}"), sender)?;
         }
-        Ok(())
-    });
-    match result {
-        Ok(()) => Ok(Terminal {
+        if closing {
+            // Anything posted or edited after the archiving would bring the thread back.
+            surfaces.end_place(store, discord, place)?;
+            show_replies(store, discord)?;
+            discord.archive_thread(place)?;
+            store.close_room(&place.to_string())?;
+        }
+        Ok(Terminal {
             status: Status::Imported,
             reason: None,
-        }),
-        Err(error) if refused(error.as_ref()) => Ok(Terminal {
-            status: Status::Rejected,
-            reason: Some(format!("Discord destination is unavailable: {error}")),
-        }),
-        Err(error) => Err(error),
+        })
+    });
+    match delivered {
+        Err(error) if refused(error.as_ref()) => Ok(rejected(format!(
+            "Discord destination is unavailable: {error}"
+        ))),
+        delivered => delivered,
     }
 }
 
@@ -516,28 +605,50 @@ fn reject(store: &mut Store, surfaces: &Surfaces, result: &RelayResult) -> Resul
         && let (Some(owner), Some(name)) =
             (action.body["to"].as_str(), action.body["surface"].as_str())
     {
-        surfaces.retire(
-            store,
-            &SurfaceKey {
-                owner: owner.into(),
-                place: action.place.clone(),
-                name: name.into(),
-            },
-        )?;
-        store.post_notice(&Notice {
-            origin: format!("owner-gone:{}", action.origin),
-            place: action.place.clone(),
-            text: "The session that made this screen is gone, so your input did not arrive.".into(),
-        })?;
+        surfaces.retire(store, &surface_key(owner, &action.place, name))?;
+        store.post_notice(&owner_gone(&action))?;
     }
     store.finish_relay_mail(sequence, "rejected", now_ms()?, result.reason.as_deref())?;
     Ok(())
 }
 
+fn surface_key(owner: &str, place: &str, name: &str) -> SurfaceKey {
+    SurfaceKey {
+        owner: owner.into(),
+        place: place.into(),
+        name: name.into(),
+    }
+}
+
+/// Tells a person that their click or input has no receiver any more.
+fn owner_gone(action: &Queued) -> Notice {
+    Notice {
+        origin: format!("owner-gone:{}", action.origin),
+        place: action.place.clone(),
+        text: "The session that made this screen is gone, so your input did not arrive.".into(),
+    }
+}
+
+/// The name of the project a session works in. A worktree lies inside its project.
+pub(super) fn project(root: &str) -> &str {
+    let root = ["/.agents/worktrees/", "/.claude/worktrees/"]
+        .iter()
+        .find_map(|inside| root.split_once(inside))
+        .map_or(root, |(project, _)| project);
+    root.trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+}
+
 /// Finds or starts the thread of a message in the home channel. None means that Discord
 /// refuses to start one.
-fn home_thread(discord: &DiscordClient, origin: &str, text: &str) -> Result<Option<Snowflake>> {
-    let message = origin.parse()?;
+pub(super) fn home_thread(
+    discord: &DiscordClient,
+    message: Snowflake,
+    title: &str,
+    minutes: u32,
+) -> Result<Option<Snowflake>> {
     let existing = |discord: &DiscordClient| match discord.verify_place(message) {
         Ok(kind) => Ok(kind == ChannelKind::PublicThread),
         Err(error) if error.is_refusal() => Ok(false),
@@ -546,7 +657,7 @@ fn home_thread(discord: &DiscordClient, origin: &str, text: &str) -> Result<Opti
     if existing(discord)? {
         return Ok(Some(message));
     }
-    match discord.create_thread(message, &thread_title(text)) {
+    match discord.create_thread(message, title, minutes) {
         Ok(thread) => Ok(Some(thread)),
         // An earlier request may have started it although its answer was lost.
         Err(error) if error.is_refusal() => Ok(existing(discord)?.then_some(message)),
@@ -555,7 +666,7 @@ fn home_thread(discord: &DiscordClient, origin: &str, text: &str) -> Result<Opti
 }
 
 /// The first line with words, cut to what a channel list shows.
-fn thread_title(text: &str) -> String {
+pub(super) fn thread_title(text: &str) -> String {
     let line = text
         .lines()
         .map(str::trim)

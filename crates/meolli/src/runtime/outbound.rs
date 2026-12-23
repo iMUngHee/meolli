@@ -217,7 +217,7 @@ impl Outbound {
             );
             match posted {
                 Ok(posted) => {
-                    if !posted {
+                    if posted.is_none() {
                         tracing::warn!(text = notice.text, "Discord may not have posted a notice");
                     }
                     self.places.reset(&notice.place);

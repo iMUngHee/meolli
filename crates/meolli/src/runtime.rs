@@ -6,6 +6,7 @@ mod history;
 mod outbound;
 pub(crate) mod relay;
 mod relay_delivery;
+mod rooms;
 mod surface;
 #[cfg(test)]
 mod tests;
@@ -338,7 +339,7 @@ impl Runtime {
                     person_record(
                         message.id,
                         message.channel_id,
-                        &message.author.display_name(),
+                        (message.author.id, &message.author.display_name()),
                         &message.content,
                         &attachments,
                     )
@@ -383,6 +384,7 @@ impl Runtime {
             }
             Event::ThreadDelete(thread) => {
                 self.store.forget_place(&thread.id.to_string())?;
+                self.store.close_room(&thread.id.to_string())?;
                 self.store.commit_dispatch(DispatchCommit {
                     checkpoint: Some(&checkpoint),
                     ..DispatchCommit::default()
@@ -407,16 +409,16 @@ impl Runtime {
 fn person_record(
     id: Snowflake,
     place: Snowflake,
-    author: &str,
+    (author_id, author): (Snowflake, &str),
     text: &str,
     attachments: &[String],
 ) -> Record {
-    let body = meolli_agent::person_message(author, &place.to_string(), text, attachments);
     Record {
         origin: id.to_string(),
         place: place.to_string(),
         body: json!({
-            "author": author, "text": text, "body": body,
+            "author": author, "author_id": author_id.to_string(), "text": text,
+            "attachments": attachments,
         }),
     }
 }

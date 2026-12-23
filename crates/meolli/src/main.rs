@@ -142,7 +142,7 @@ fn run(app: App) -> Result<(), Box<dyn Error>> {
         } => {
             let (target, token) = live::configuration()?;
             let client = meolli_discord::DiscordClient::new(target, &token)?;
-            println!("{}", client.create_thread(message_id, &name)?);
+            println!("{}", client.create_thread(message_id, &name, 1440)?);
         }
         App::Discord {
             command: Discord::Delete { message_id, place },

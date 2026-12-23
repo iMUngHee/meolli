@@ -30,6 +30,8 @@ The name before `@discord` must be non-empty, contain no `@`, and be at most 128
 | `c<snowflake>` | A served channel, thread or DM channel, by Discord ID. Replies to a person's message use this form. |
 | `dm` | The DM channel with the owner (the first allowed user), opened on demand. |
 | `home` | The configured default channel. |
+| `away` | The sender's own room, opened when it has none ([Rooms](#rooms)). |
+| `back-c<snowflake>` | The sender's room with this ID, which closes behind the message. |
 
 Any other name is answered with a `rejected` result, which pager turns into a bounce to the sending session (PR "What crosses, and what is capped").
 
@@ -43,11 +45,23 @@ Any other name is answered with a `rejected` result, which pager turns into a bo
   3. the session a person wrote to last, if it still runs;
   4. the running session that was active last.
 
-  In cases 3 and 4 meolli binds the thread to the session and names it in the thread. When it takes over from an ended session, the notice adds that it has not seen the earlier messages. `pager who` shows only the newest alias of a session, so a renamed session leaves its threads too; the notice then says that pager no longer lists the old name. Afterwards the thread is bound to the alias that last sent text into it. This binding routes people's messages only; it never decides where a surface's actions go. There is no list of sessions to maintain: a session takes part as long as pager lists it under an alias.
+  In cases 3 and 4 meolli binds the thread to the session and names it and its project in the thread. When it takes over from an ended session, the notice adds that it has not seen the earlier messages. `pager who` shows only the newest alias of a session, so a renamed session leaves its threads too; the notice then says that pager no longer lists the old name. Afterwards the thread is bound to the alias that last sent text into it. This binding routes people's messages only; it never decides where a surface's actions go. There is no list of sessions to maintain: a session takes part as long as pager lists it under an alias.
 - **Whether a session runs** follows pager's own rule (`internal/presence/presence.go:32-47`): a Claude Code session by its host process, a Codex session by its loaded thread. pager cannot prove that a Codex session has ended, so a thread keeps such a session until pager stops listing it, 12 hours after its last activity.
 - **A word before a colon that names no listed session** (`https://...`, `TODO: ...`) is plain text.
 - **Nobody to receive it:** when the named session has ended, or no session runs, meolli sends nothing to pager and says so in the thread. pager would accept mail for the alias of an ended session, and nobody would read it.
 - **The list is a table for people** (`internal/deliver/list.go:347`); pager has no machine-readable form of it. If its format changes, meolli stops the relay and says so in the home channel instead of guessing a receiver.
+
+## Rooms
+
+A room is a thread in which one session's user talks with it while away from the terminal. Several sessions can each have one at the same time.
+
+- **Opening.** A session mails `away@discord`, and only does so when its user asked for it in the terminal. meolli posts a card in the home channel, starts a thread under it, posts the mail there with a mention of the owner (the first allowed user), and answers with the room's address. The mail must begin with text, because that is what the owner's phone shows. While the room is open, another `away` mail lands in the same room without a mention.
+- **Talking.** Everything a person writes in the room goes to its session. A name before a colon, the last receiver and the thread binding have no effect there. Mail from any other session to the room is refused.
+- **What the owner wrote** carries a second line `meolli room: ...`, decided by the author's Discord ID, for messages and for clicks. For a click it covers only the press, because a surface's data can also hold what other allowed people entered. The line is information for the session. The permission to act on it is what the user said in the terminal; the skill document tells the session how to apply it.
+- **Closing.** Mail to `back-c<id>` posts its text, disables the controls of every surface in the thread and archives it. The address names the room, so a late goodbye to an earlier room cannot close the current one.
+- **A closed room stays closed.** meolli keeps it on record. Later mail from the session is refused without waking the thread, a message that could not be delivered is reported in the home channel, and a person who writes there is told that nobody received it.
+- **A session that has ended** closes its room at the next message, and the person is told. meolli never picks another session for it. When pager cannot tell whether the session still runs, the message is delivered as usual.
+- **Limit.** The relay names a session by its alias only, so a new session that claims the alias of an open room's session takes the room too. A stable session identifier would prevent it ([requests.md](requests.md)).
 
 ## Surface ownership
 
@@ -58,7 +72,7 @@ A surface belongs to the session that created it, not to the thread.
 - **Who may change it.** `updateComponents`, `updateDataModel` and `deleteSurface` are accepted only from records whose `from` equals the owner. From anyone else they produce an error to that sender saying which session owns the surface; nothing changes.
 - **Where its events go.** Actions and errors for a surface are written with `to` set to the owner, whatever the thread is currently bound to.
 - **No reply address.** A record without `from` (a send with no session has no reply address, `internal/relay/relay.go:248-251`) cannot own or change a surface: its A2UI parts are rejected and, since there is no one to tell, meolli posts a short notice in the place. Its text parts are still posted.
-- **Owner gone.** If pager answers an action record with `rejected` because the owner alias no longer exists, meolli disables the surface's controls and tells the person in the thread that the session that made it is gone.
+- **Owner gone.** If pager lists the owner as ended, or answers an action record with `rejected` because the alias no longer exists, meolli disables the surface's controls and tells the person in the thread that the session that made it is gone.
 - **Alias reassignment (first-version constraint).** pager lets an alias move to another session (`pager claim`). meolli cannot see this through the relay contract, so a surface's events then reach the new holder of the alias, which also passes the ownership check. An alias with open surfaces is therefore operated as non-reassignable: the owner does not claim it for another session. A stable session identifier in relay records, which would make this enforceable, is listed in [requests.md](requests.md).
 
 ## Records meolli writes (Discord to pager)
@@ -188,6 +202,7 @@ These complete the Discord-side steps in [connection.md](../discord/connection.m
 - per inbound part, keyed by origin and part index, the work done and each send's nonce, marker, message ID or uncertain state ([Crash safety](#crash-safety));
 - each surface's owner and render revision, and pending interactions ([connection.md](../discord/connection.md#recording-before-answering));
 - the store ID, link ID and pending inbound records;
+- each room's thread and session, also after it closed ([Rooms](#rooms));
 - the `custom_id` table ([renderer.md](../discord/renderer.md#conversion-rules));
 - the Gateway session for Resume and the last seen message per place for gap filling ([connection.md](../discord/connection.md#filling-gaps)).
 

@@ -21,12 +21,15 @@ use super::{Endpoints, now_ms, run};
 mod contracts;
 mod receivers;
 mod restarts;
+mod rooms;
 
 const PAGER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 /// The session that was active last.
 const AGENT: &str = "agent";
 /// Another session.
 const HELPER: &str = "helper";
+/// A second person who may use the bot.
+const OTHER: u64 = 21;
 /// Longer than any retry the tests wait for.
 const PATIENCE: Duration = Duration::from_secs(12);
 
@@ -252,9 +255,13 @@ impl Harness {
 
     /// The `custom_id` of a message's first button or select.
     fn control(&self, message: u64) -> String {
+        self.control_in(HOME, message)
+    }
+
+    fn control_in(&self, place: u64, message: u64) -> String {
         let (_, body) = self
             .world
-            .posts(HOME)
+            .posts(place)
             .into_iter()
             .find(|(id, _)| *id == message)
             .unwrap();
@@ -973,7 +980,7 @@ fn a_person_learns_about_a_rejection_without_reactions() {
     ));
     let thread = harness.world.say(HOME, "is anyone there");
     harness.until("the rejection is explained", || {
-        harness.shows(thread, "Pager could not deliver this message.")
+        harness.shows(thread, "This message did not reach the session.")
     });
 }
 

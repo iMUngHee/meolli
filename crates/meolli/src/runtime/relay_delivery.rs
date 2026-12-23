@@ -18,6 +18,8 @@ pub(super) struct Delivery<'a> {
     pub position: &'a IncomingPosition,
     pub from: Option<&'a str>,
     pub place: Snowflake,
+    /// The person whom the first text notifies.
+    pub calls: Option<Snowflake>,
     pub body: &'a str,
 }
 
@@ -152,7 +154,12 @@ fn deliver_text(
     text: &str,
     part: u32,
 ) -> Result<()> {
-    let chunks = match split_plain_text(text) {
+    let calls = delivery.calls.filter(|_| part == 1);
+    let text = match calls {
+        Some(person) => format!("<@{person}> {}", text.trim_start()),
+        None => text.to_owned(),
+    };
+    let chunks = match split_plain_text(&text) {
         Ok(chunks) => chunks,
         Err(error) => return refuse_part(store, delivery, part, error.message()),
     };
@@ -161,9 +168,10 @@ fn deliver_text(
             "relay-text:{}:{}:{part}:{index}",
             delivery.position.source_store, delivery.position.origin
         );
-        match send_text(discord, store, delivery.place, &origin, chunk) {
-            Ok(true) => {}
-            Ok(false) => notice(
+        let calls = calls.filter(|_| index == 0);
+        match send_calling(discord, store, delivery.place, &origin, chunk, calls) {
+            Ok(Some(_)) => {}
+            Ok(None) => notice(
                 store,
                 delivery,
                 part,
@@ -184,37 +192,56 @@ fn deliver_text(
     Ok(())
 }
 
-/// Posts a text once per origin. Returns false when Discord may or may not have posted it.
+/// Posts a text once per origin and returns its message, or None when Discord may or may not
+/// have posted it.
 pub(super) fn send_text(
     discord: &DiscordClient,
     store: &mut Store,
     place: Snowflake,
     origin: &str,
     text: &str,
-) -> Result<bool> {
+) -> Result<Option<Snowflake>> {
+    send_calling(discord, store, place, origin, text, None)
+}
+
+/// Posts a text that may notify one person whom it mentions.
+fn send_calling(
+    discord: &DiscordClient,
+    store: &mut Store,
+    place: Snowflake,
+    origin: &str,
+    text: &str,
+    person: Option<Snowflake>,
+) -> Result<Option<Snowflake>> {
     let send = store.reserve_send(
         origin,
         &place.to_string(),
         &meolli_discord::nonce()?,
         now_ms()?,
     )?;
-    if send.message.is_some() || send.uncertain {
-        return Ok(!send.uncertain);
+    if let Some(message) = &send.message {
+        return Ok(Some(message.parse()?));
+    }
+    if send.uncertain {
+        return Ok(None);
     }
     let marker = SendMarker::new(send.marker).ok_or("invalid send marker")?;
     if send.body.is_none() {
-        store.stage_send(send.marker, &render_plain_text(text, marker), None)?;
+        let mut body = render_plain_text(text, marker);
+        if let Some(person) = person {
+            body["allowed_mentions"] = json!({"users":[person.to_string()]});
+        }
+        store.stage_send(send.marker, &body, None)?;
     }
     let send = store
         .send(send.marker)?
         .ok_or("the relay send reservation disappeared")?;
-    if let Some(id) = confirm(store, discord, &send)? {
-        store.finish_send(send.marker, &id.to_string(), None)?;
-        Ok(true)
-    } else {
-        store.mark_send_uncertain(send.marker)?;
-        Ok(false)
+    let message = confirm(store, discord, &send)?;
+    match message {
+        Some(id) => store.finish_send(send.marker, &id.to_string(), None)?,
+        None => store.mark_send_uncertain(send.marker)?,
     }
+    Ok(message)
 }
 
 /// Shows people what became of their messages.
@@ -236,7 +263,11 @@ pub(super) fn show_replies(store: &mut Store, discord: &DiscordClient) -> Result
     Ok(())
 }
 
-fn show_reply(discord: &DiscordClient, store: &mut Store, state: &ReplyState) -> Result<()> {
+pub(super) fn show_reply(
+    discord: &DiscordClient,
+    store: &mut Store,
+    state: &ReplyState,
+) -> Result<()> {
     let message = state.origin.parse()?;
     let place = state.place.parse()?;
     let reacted = discord.reply_reaction(place, message, reply_emoji(&state.desired)?, true);
@@ -253,13 +284,26 @@ fn show_reply(discord: &DiscordClient, store: &mut Store, state: &ReplyState) ->
         }
     }
     if state.desired == "rejected" {
-        let destination = resolve_place(discord, &state.address)?;
+        // Text in a closed room would bring its thread back.
+        let thread = state.address.trim_start_matches('c');
+        let closed = store.room(thread)?.is_some_and(|room| room.closed);
+        let (destination, message) = if closed {
+            (
+                discord.home_channel(),
+                format!("Your message in <#{thread}>"),
+            )
+        } else {
+            (
+                resolve_place(discord, &state.address)?,
+                "This message".into(),
+            )
+        };
         let reason = state
             .reason
             .as_deref()
             .unwrap_or("the receiving session was unavailable");
         let reason: String = reason.chars().take(1000).collect();
-        let body = format!("Pager could not deliver this message. {reason}");
+        let body = format!("{message} did not reach the session. {reason}");
         let posted = send_text(
             discord,
             store,
@@ -267,7 +311,7 @@ fn show_reply(discord: &DiscordClient, store: &mut Store, state: &ReplyState) ->
             &format!("relay-rejection:{}", state.origin),
             &body,
         )?;
-        if !posted {
+        if posted.is_none() {
             tracing::warn!(
                 message = state.origin,
                 "Discord may not have posted a rejection"

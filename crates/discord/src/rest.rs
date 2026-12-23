@@ -12,6 +12,9 @@ use serde_json::{Value, json};
 
 use crate::{DiscordClient, Error, Snowflake, decode_response};
 
+/// Discord's error for a change to an archived thread.
+pub const ARCHIVED_THREAD: u64 = 50_083;
+
 #[derive(Debug, Deserialize)]
 pub struct GatewayInfo {
     pub url: String,
@@ -180,6 +183,15 @@ impl DiscordClient {
         }
     }
 
+    /// Asks Discord whether a thread still exists, instead of trusting an earlier check.
+    ///
+    /// # Errors
+    /// As [`verify_place`](Self::verify_place).
+    pub fn verify_again(&self, id: Snowflake) -> Result<ChannelKind, Error> {
+        self.threads().remove(&id);
+        self.verify_place(id)
+    }
+
     fn threads(&self) -> MutexGuard<'_, HashSet<Snowflake>> {
         self.threads.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -272,18 +284,24 @@ impl DiscordClient {
             .collect())
     }
 
-    /// Starts a public thread attached to a message in the served channel.
+    /// Starts a public thread attached to a message in the served channel. Discord hides it
+    /// after so many minutes without a message.
     ///
     /// # Errors
     /// A privacy refusal, a Discord rejection or an invalid thread response.
-    pub fn create_thread(&self, message: Snowflake, name: &str) -> Result<Snowflake, Error> {
+    pub fn create_thread(
+        &self,
+        message: Snowflake,
+        name: &str,
+        minutes: u32,
+    ) -> Result<Snowflake, Error> {
         self.verify_private()?;
         let home = self.home_channel();
         let thread: Place = self.request(
             &Method::POST,
             &format!("/channels/{home}/messages/{message}/threads"),
             &[],
-            Some(&json!({"name":name,"auto_archive_duration":1440})),
+            Some(&json!({"name":name,"auto_archive_duration":minutes})),
         )?;
         if thread.kind != 11
             || thread.parent_id != Some(home)
@@ -418,19 +436,37 @@ impl DiscordClient {
     /// # Errors
     /// Invalid thread, refusal or transport failure.
     pub fn unarchive_thread(&self, place: Snowflake) -> Result<(), Error> {
+        self.set_archived(place, false)
+    }
+
+    /// Archives a verified public thread. The next message in it brings it back.
+    ///
+    /// # Errors
+    /// Invalid thread, refusal or transport failure.
+    pub fn archive_thread(&self, place: Snowflake) -> Result<(), Error> {
+        self.set_archived(place, true)
+    }
+
+    fn set_archived(&self, place: Snowflake, archived: bool) -> Result<(), Error> {
         if self.verify_place(place)? != ChannelKind::PublicThread {
             return Err(Error::Privacy("the place is not a served public thread"));
         }
-        let updated: Place = self.request(
+        let updated: Result<Place, Error> = self.request(
             &Method::PATCH,
             &format!("/channels/{place}"),
             &[],
-            Some(&json!({"archived":false})),
-        )?;
-        if updated.id != place {
-            return Err(Error::InvalidResponse);
+            Some(&json!({"archived":archived})),
+        );
+        match updated {
+            Ok(updated) if updated.id == place => Ok(()),
+            Ok(_) => Err(Error::InvalidResponse),
+            // An earlier request archived it although its answer was lost.
+            Err(Error::Http {
+                code: Some(ARCHIVED_THREAD),
+                ..
+            }) if archived => Ok(()),
+            Err(error) => Err(error),
         }
-        Ok(())
     }
 
     /// Sends an ephemeral follow-up with the interaction authorization.

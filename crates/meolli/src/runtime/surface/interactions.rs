@@ -98,7 +98,8 @@ impl Surfaces {
             .map(|(scope, outbound)| Record {
                 origin: event.id.to_string(),
                 place: place.to_string(),
-                body: json!({"to":scope.owner,"surface":scope.name,"body":meolli_agent::action_notice(
+                body: json!({"to":scope.owner,"surface":scope.name,
+                    "author_id":interaction.user.to_string(),"body":meolli_agent::action_notice(
                     &outbound.action, outbound.data_model.as_ref(), &interaction.name)}),
             });
         let effect = CallbackEffect {

@@ -2,6 +2,7 @@
 
 mod interaction;
 mod relay;
+mod rooms;
 mod send;
 pub use relay::{
     IncomingPosition, IncomingState, Projection, RelayIdentity, RelayMail, ReplyState,
@@ -15,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use interaction::{CallbackEffect, CallbackState, SurfaceChange};
+pub use rooms::Room;
 pub use send::PendingSend;
 
 #[derive(Debug, thiserror::Error)]
@@ -90,7 +92,7 @@ impl Store {
         let transaction = connection.transaction()?;
         let version: u32 =
             transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if version > 5 {
+        if version > 6 {
             return Err(Error::Schema(version));
         }
         if version == 0 {
@@ -107,7 +109,10 @@ impl Store {
         }
         if version < 5 {
             transaction.execute_batch("ALTER TABLE relay_outgoing DROP COLUMN fallback")?;
-            transaction.pragma_update(None, "user_version", 5)?;
+        }
+        if version < 6 {
+            transaction.execute_batch(include_str!("room-schema.sql"))?;
+            transaction.pragma_update(None, "user_version", 6)?;
         }
         transaction.commit()?;
         Ok(Self { connection })

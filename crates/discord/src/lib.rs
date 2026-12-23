@@ -6,7 +6,9 @@ mod setup;
 
 pub mod gateway;
 
-pub use rest::{CallbackOutcome, ChannelKind, GatewayInfo, GatewayLimit, IncomingMessage};
+pub use rest::{
+    ARCHIVED_THREAD, CallbackOutcome, ChannelKind, GatewayInfo, GatewayLimit, IncomingMessage,
+};
 pub use setup::{Provision, Setup, SetupTarget};
 
 use std::collections::HashSet;
@@ -291,6 +293,8 @@ impl DiscordClient {
 
     /// Creates a message in a served place using the stored send nonce.
     ///
+    /// It notifies only the people its body allows mentions for.
+    ///
     /// # Errors
     /// A privacy refusal, invalid body, Discord rejection or uncertain create.
     pub fn post_in(&self, place: Snowflake, body: &Value, nonce: &str) -> Result<Receipt, Error> {
@@ -300,7 +304,9 @@ impl DiscordClient {
             return Err(Error::Nonce);
         }
         let mut fields = body.as_object().ok_or(Error::MissingMarker)?.clone();
-        fields.insert("allowed_mentions".into(), mention_settings());
+        fields
+            .entry("allowed_mentions")
+            .or_insert_with(mention_settings);
         fields.insert("nonce".into(), json!(nonce));
         fields.insert("enforce_nonce".into(), json!(true));
         let path = format!("/channels/{place}/messages");
