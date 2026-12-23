@@ -30,7 +30,7 @@ Supporting documents: [a2ui/conformance.md](a2ui/conformance.md) (which official
 | Express inference format | Later | The third lever if composition targets are missed, after catalog descriptions and examples ([roadmap.md](roadmap.md#targets-per-model), F-AGT-21). |
 | Streaming of model output | Out | Sessions send whole messages ([agent.md](a2ui/agent.md)). |
 | Basic catalog rendering, web and native adapters | Out | meolli renders the Discord catalog only ([renderer.md](discord/renderer.md)). |
-| File attachments from agents | Later | `File` stays in the catalog but is pruned from the skill and rejected until bytes can be uploaded safely ([renderer.md](discord/renderer.md#file-rendering)). |
+| Files from a session on another machine than the service | Out | `meolli attach` hands a file over through the service's own state directory ([renderer.md](discord/renderer.md#files)). |
 | Several guilds, sharding, HTTP interactions endpoint, slash commands | Out | One bot in one guild for one owner ([connection.md](discord/connection.md)). |
 | Private threads, forum and media channels | Out | Not needed for the first version ([connection.md](discord/connection.md#supported-places)). |
 | meolli spawning agent processes itself | Out | Agents are reached through pager only ([relay-peer.md](pager/relay-peer.md)). |
@@ -165,7 +165,9 @@ Amended 2026-12-06, at stage 2d: interactions are handled (`crates/discord-rende
 
 Amended 2026-12-24: the Discord documentation pin moved from `bb64849` to `5d4d536` (17 commits) and the pager pin from `3babf92` to `eaf9262` (release 0.9.0). Discord added the Collapsible, Overflow Menu, Menu Action Item and Color Picker components and the Thumbnail `size`; all are in the catalog, and the catalog cross-check reports 24 of 24 types and 239 of 239 fields. The new reference counts nested components toward the 40, which confirms the count meolli already used. Unarchiving a thread now takes `SEND_MESSAGES_IN_THREADS`, which the bot has. pager 0.9.0 leaves the relay protocol as it is; its new inboxes for people appear in `pager who` and are skipped.
 
-Cross-document points checked by reading: run-case counts per stage in [roadmap.md](roadmap.md) (303 core and 133 agent) add up to the 436 run cases; the `File` decision is the same in the catalog, renderer, agent and out-of-scope sections; catalog derivation is skipped in conformance and not implemented in the core; the reaction permission appears in both the connection and relay documents.
+Amended 2026-12-24: sessions can show files of their machine ([renderer.md](discord/renderer.md#files)), and people can change what a message shows without the session ([catalog.md](discord/catalog.md#controls-that-need-no-answer)). `File` is rendered and no longer pruned from the skill, and the catalog declares one function, `setValue`. How Discord treats the files of an edited message differs from its documentation in the empty `attachments` of the answer; the observed rules are in renderer.md.
+
+Cross-document points checked by reading: run-case counts per stage in [roadmap.md](roadmap.md) (303 core and 133 agent) add up to the 436 run cases; the `File` decision is the same in the catalog, renderer and agent documents; catalog derivation is skipped in conformance and not implemented in the core; the reaction permission appears in both the connection and relay documents.
 
 ### Fresh-session verification (2026-12-05)
 

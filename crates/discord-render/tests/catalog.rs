@@ -40,12 +40,7 @@ fn the_catalog_loads_with_the_core_loader() {
 
 #[test]
 fn accepted_examples_create_their_surfaces() {
-    for name in [
-        "valid",
-        "every-component",
-        "over-limit",
-        "file-not-supported",
-    ] {
+    for name in ["valid", "every-component", "over-limit", "file-from-web"] {
         let payload = example(name);
         let mut p = processor();
         p.process(&payload)
@@ -114,14 +109,9 @@ fn every_rendered_type_resolves() {
         .unwrap();
     let mut seen = BTreeSet::new();
     types(tree.root.as_ref().unwrap(), &mut seen);
-    let expected: BTreeSet<String> = catalog()
-        .components()
-        .keys()
-        .filter(|name| name.as_str() != "File")
-        .cloned()
-        .collect();
+    let expected: BTreeSet<String> = catalog().components().keys().cloned().collect();
     assert_eq!(seen, expected);
-    assert_eq!(seen.len(), 28);
+    assert_eq!(seen.len(), 29);
     assert!(tree.problems.is_empty(), "{:?}", tree.problems);
 }
 

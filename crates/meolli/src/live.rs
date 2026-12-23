@@ -14,6 +14,9 @@ use meolli_discord_render::{
 };
 use serde_json::Value;
 
+use crate::files::{Files, Version};
+use crate::runtime::state_file;
+
 pub(crate) fn post(body: &str) -> Result<(), Box<dyn Error>> {
     let mut state = processor();
     let parts = apply(&mut state, body)?;
@@ -44,8 +47,10 @@ pub(crate) fn post(body: &str) -> Result<(), Box<dyn Error>> {
         return Err("the response contains no message to post".into());
     }
     let client = configured_client()?;
+    let files = Files::beside(&state_file()?);
     for (id, message) in outgoing {
-        let receipt = client.post(&message)?;
+        let version = Version::first(&files, &message);
+        let receipt = client.post((&version.body, &version.files))?;
         if let Some(id) = id {
             println!("surface {id} {}", receipt.id);
         } else {
@@ -75,16 +80,19 @@ pub(crate) fn edit(
     }
     let client = configured_client()?;
     let existing = client.editable(message_id)?;
-    let message = match after {
+    let receipt = match after {
         Some(id) => {
             let marker =
                 SendMarker::new(existing.marker()).ok_or("the message has no valid send marker")?;
             let revision = u64::try_from(previous.len())?;
-            render(&state, id, marker, revision)?
+            let message = render(&state, id, marker, revision)?;
+            // The files go up again, because the message does not tell which addresses they
+            // came from.
+            let version = Version::first(&Files::beside(&state_file()?), &message);
+            client.edit(&existing, (&version.body, &version.files))?
         }
-        None => retire(existing.body()),
+        None => client.edit(&existing, &retire(existing.body()))?,
     };
-    let receipt = client.edit(&existing, &message)?;
     let kind = if after.is_some() {
         "surface"
     } else {
@@ -99,6 +107,7 @@ fn apply<'a>(
     body: &'a str,
 ) -> Result<Vec<ResponsePart<'a>>, Box<dyn Error>> {
     let parts = check_body(body)?;
+    Files::beside(&state_file()?).check(&parts)?;
     for part in &parts {
         if let ResponsePart::Payload(payload) = part {
             for message in payload.messages() {

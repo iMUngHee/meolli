@@ -24,7 +24,7 @@ Setup uses the only server the bot is in. With several it lists them, and
 is missing. The server owner is automatically allowed. Add each additional
 member with `--allow-user MEMBER_ID`. Setup requests channel and permission
 management, message deletion and pinning, thread and webhook management,
-sending, history and reactions. It checks the effective permissions when selecting the channel. The
+sending, files, history and reactions. It checks the effective permissions when selecting the channel. The
 bot's authorization omits Administrator because that permission bypasses
 private channel overwrites, except for a whole server.
 

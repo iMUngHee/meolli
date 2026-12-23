@@ -15,10 +15,11 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::sync::oneshot;
 
-use super::surface::confirm;
+use super::surface::{confirm, staged_body};
 use super::{Endpoints, now_ms, run};
 
 mod contracts;
+mod files;
 mod local;
 mod receivers;
 mod restarts;
@@ -1043,7 +1044,9 @@ fn only_a_send_that_may_have_reached_discord_is_searched_for() {
     let (refused, unreadable, ahead) = (send("refused"), send("unreadable"), send("ahead"));
     let attempt = |marker| {
         let send = store.send(marker).unwrap().unwrap();
-        confirm(&store, &discord, &send)
+        let body = staged_body(&send).unwrap();
+        confirm(&store, &discord, &send, (&body).into())
+            .map(|receipt| receipt.map(|receipt| receipt.id))
     };
     let posts = format!("/channels/{HOME}/messages");
 

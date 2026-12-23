@@ -111,6 +111,7 @@ The stage 3 [manual tier](live.md) exercises the private test channel's post, ed
 | `DELETE /channels/{id}/messages/{id}` | Remove the card of a room whose thread Discord refused. |
 | Interaction callbacks of types 4 and 7 | Carry `allowed_mentions` with empty `parse` in their message data; types 6 and 9 carry no message data and no mention settings (interactions/receiving-and-responding.mdx:287-323). |
 | `PATCH /channels/{id}/messages/{id}` | Edit a surface message. Only the bot can edit its messages; `IS_COMPONENTS_V2` can be set but never removed, which matches meolli never turning a surface back into plain text (resources/message.mdx:163, 1217, 1241). Every edit carries `allowed_mentions` with empty `parse`, because an edit without it re-parses mentions with the defaults (resources/message.mdx:1219). |
+| The posts and edits above with files | The same JSON as the `payload_json` part of a `multipart/form-data` request, with a `files[n]` part for each upload and `attachments` naming what the message holds afterwards ([renderer.md](renderer.md#files); reference.mdx, Uploading Files). The time allowed is 15 seconds and 8 more for each MiB. |
 | `GET /channels/{id}` | Startup check of the home channel's `permission_overwrites`; the guild and parent of a place; the name of a channel for [routing](../pager/relay-peer.md#conversations-and-agent-routing). |
 | `GET` and `POST /guilds/{id}/channels` | Find a server's channels, and create one when a session's user asked for it (resources/guild.mdx:893-935). |
 | `GET /channels/{id}/threads/archived/public` | Find served threads archived during a gap. |
@@ -126,7 +127,7 @@ The stage 3 [manual tier](live.md) exercises the private test channel's post, ed
 | `POST /interactions/{id}/{token}/callback` | Interaction responses. |
 | `POST /webhooks/{application_id}/{token}` | Ephemeral follow-up messages carrying the rest of a stale-form notice when the submitted values pass 4000 characters ([renderer.md](renderer.md#stale-interactions); interactions/receiving-and-responding.mdx:420-478). |
 
-Not used in the first version: other follow-up uses, edits of the original interaction response, slash commands, file uploads.
+Not used in the first version: other follow-up uses, edits of the original interaction response, slash commands, files in an interaction response.
 
 ### Requests of sessions
 
@@ -167,14 +168,14 @@ The time of the first create request is stored before the request and cleared ag
 When a stored send has no recorded result:
 
 - **No request can have reached Discord:** post it, however long ago it was stored. An outage delays a send and never drops it.
-- **Within a minute of the first request:** resend with the same `nonce` and `enforce_nonce: true`; Discord returns the existing message instead of creating a second one (resources/message.mdx:1120, 1131). The window is documented only as "the past few minutes".
+- **Within a minute of the start of the first request:** resend with the same `nonce` and `enforce_nonce: true`; Discord returns the existing message instead of creating a second one (resources/message.mdx:1120, 1131). The window is documented only as "the past few minutes".
 - **Sent through the webhook:** never resend, because a webhook has no nonce. Search as below, for 3 seconds after the answer was lost, in case the message appears late.
 - **Later:** search the channel's history from the moment of the send: page forward with `after` set to a snowflake generated from the send's timestamp (`(timestamp_ms - 1420070400000) << 22`, `developers/reference.mdx:167-176`) up to the newest message, for a message of the bot, or of the webhook if the send went through it, whose first component `id` equals the marker. If found, adopt it. The same search follows when Discord refuses a request made after one without an answer.
 - **Not found, or history unreadable:** meolli does not resend. A missing marker does not prove the send failed (a person may have deleted the message), and resending could duplicate it. The send is marked **uncertain** and the sender receives an error saying the message may or may not have been posted. A duplicate is never created silently. A surface given up this way ends together with that error and the end of its send, in one transaction, so a restart cannot post it.
 
 ## Permissions
 
-The bot is invited with: `VIEW_CHANNEL`, `SEND_MESSAGES`, `SEND_MESSAGES_IN_THREADS`, `READ_MESSAGE_HISTORY`, `CREATE_PUBLIC_THREADS`, `ADD_REACTIONS` for the reply-state reactions in [relay-peer.md](../pager/relay-peer.md#waiting-for-a-reply), `MANAGE_WEBHOOKS` for [the sessions' names](#who-speaks), `PIN_MESSAGES` for the guide, `MANAGE_THREADS` and `MANAGE_MESSAGES`, and `MANAGE_CHANNELS` and `MANAGE_ROLES` to create the private channel (topics/permissions.mdx:49-93). `MANAGE_GUILD` is requested only for a server that the owner calls meolli's own. For a server served as a whole, setup offers `ADMINISTRATOR`, because a channel closed to others is otherwise closed to the bot too (topics/permissions.mdx:46); it works without. A leaked token would do more harm with each of them, so the token stays in a file that only its owner can read. `ATTACH_FILES` waits for file support ([renderer.md](renderer.md#file-rendering)). A locked thread is reported instead of unlocked. A home channel served alone must also be private ([Access control](#access-control)).
+The bot is invited with: `VIEW_CHANNEL`, `SEND_MESSAGES`, `SEND_MESSAGES_IN_THREADS`, `READ_MESSAGE_HISTORY`, `CREATE_PUBLIC_THREADS`, `ADD_REACTIONS` for the reply-state reactions in [relay-peer.md](../pager/relay-peer.md#waiting-for-a-reply), `MANAGE_WEBHOOKS` for [the sessions' names](#who-speaks), `PIN_MESSAGES` for the guide, `ATTACH_FILES` for [the files sessions show](renderer.md#files), `MANAGE_THREADS` and `MANAGE_MESSAGES`, and `MANAGE_CHANNELS` and `MANAGE_ROLES` to create the private channel (topics/permissions.mdx:49-93). `MANAGE_GUILD` is requested only for a server that the owner calls meolli's own. For a server served as a whole, setup offers `ADMINISTRATOR`, because a channel closed to others is otherwise closed to the bot too (topics/permissions.mdx:46); it works without. A leaked token would do more harm with each of them, so the token stays in a file that only its owner can read. A locked thread is reported instead of unlocked. A home channel served alone must also be private ([Access control](#access-control)).
 
 ## Round trips (Discord side)
 

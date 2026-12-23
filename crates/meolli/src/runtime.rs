@@ -23,6 +23,7 @@ use meolli_store::{Checkpoint, DispatchCommit, Record, Store};
 use serde_json::json;
 use tokio::sync::{mpsc, oneshot, watch};
 
+use crate::files::Files;
 use access::Access;
 use backoff::Backoff;
 use outbound::{Nudge, Outbound};
@@ -111,7 +112,7 @@ fn run(
     discord.verify_place(discord.home_channel())?;
     let mut store = Store::open(&endpoints.state)?;
     store.recover_callbacks(now_ms()?)?;
-    let surfaces = Arc::new(Surfaces::load(&store)?);
+    let surfaces = Arc::new(Surfaces::load(&store, Files::beside(&endpoints.state))?);
     let access = Arc::new(Access::default());
     let floors = history::Floors::settle(&discord, &store)?;
     let (nudge, nudges) = Nudge::channel();
@@ -441,26 +442,33 @@ fn now_ms() -> Result<i64> {
     )?)
 }
 
-pub(crate) fn state_path() -> Result<PathBuf> {
+/// Where the service keeps its state, whether or not that exists.
+pub(crate) fn state_file() -> Result<PathBuf> {
     let home = std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .unwrap_or(crate::home()?.join(".local/state"));
-    let dir = home.join("meolli");
+    Ok(home.join("meolli/discord.sqlite"))
+}
+
+/// The state file in a directory that only the owner can open.
+pub(crate) fn state_path() -> Result<PathBuf> {
+    let state = state_file()?;
+    let dir = state.parent().ok_or("the state directory has no path")?;
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
         builder.mode(0o700);
-        builder.create(&dir)?;
-        if std::fs::metadata(&dir)?.permissions().mode() & 0o077 != 0 {
+        builder.create(dir)?;
+        if std::fs::metadata(dir)?.permissions().mode() & 0o077 != 0 {
             return Err("the meolli state directory must be accessible only by its owner".into());
         }
     }
     #[cfg(not(unix))]
-    builder.create(&dir)?;
-    Ok(dir.join("discord.sqlite"))
+    builder.create(dir)?;
+    Ok(state)
 }
 
 pub(crate) fn lock_state(path: &Path) -> Result<std::fs::File> {

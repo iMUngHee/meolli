@@ -1,6 +1,7 @@
 //! Discord REST and Gateway transport.
 
 mod api;
+mod attachments;
 mod channels;
 mod furnish;
 mod limits;
@@ -10,6 +11,7 @@ mod webhook;
 
 pub mod gateway;
 
+pub use attachments::{Attachments, Outgoing, Upload};
 pub use channels::{ChannelKind, NewKind, ServerChannel, Thread, same_name};
 pub use furnish::Furnished;
 pub use rest::{
@@ -17,7 +19,7 @@ pub use rest::{
 };
 pub use setup::{Provision, Setup, SetupTarget};
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::io::Read;
 use std::net::SocketAddr;
@@ -36,6 +38,8 @@ use serde_json::{Value, json};
 const API: &str = "https://discord.com/api/v10";
 const VIEW_CHANNEL: u64 = 1 << 10;
 const ADMINISTRATOR: u64 = 1 << 3;
+/// How long a request without files may take.
+const TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_REPLY_BYTES: u64 = 512 * 1024;
 
 /// An ID accepted by Discord's REST routes.
@@ -160,6 +164,9 @@ pub enum Error {
     /// The edit would change the send marker.
     #[error("Discord edit would change the message's send marker")]
     ChangedMarker,
+    /// A file to send is gone or cannot be opened.
+    #[error("the attached file {0} cannot be read")]
+    Unreadable(String),
     /// System randomness was unavailable for the create nonce.
     #[error("could not create a Discord send nonce")]
     Nonce,
@@ -205,6 +212,8 @@ impl Error {
 pub struct Receipt {
     /// The ID returned by Discord.
     pub id: Snowflake,
+    /// The files its components show, each ID by its name.
+    pub files: BTreeMap<String, Snowflake>,
 }
 
 /// A previously posted Discord message confirmed to belong to this bot.
@@ -223,7 +232,8 @@ impl EditableMessage {
         self.marker
     }
 
-    /// The components and flags from the original message.
+    /// The components and flags from the original message. It shows its files by name, so an
+    /// edit without [`Attachments`] can send it back.
     #[must_use]
     pub fn body(&self) -> &Value {
         &self.body
@@ -310,7 +320,7 @@ impl DiscordClient {
             ))
             .https_only(endpoint.starts_with("https:"))
             .no_proxy()
-            .timeout(Duration::from_secs(15))
+            .timeout(TIMEOUT)
             .retry(reqwest::retry::never())
             .redirect(reqwest::redirect::Policy::none())
     }
@@ -320,8 +330,8 @@ impl DiscordClient {
     /// # Errors
     ///
     /// A refused privacy check, invalid payload, Discord refusal, or transport error.
-    pub fn post(&self, body: &Value) -> Result<Receipt, Error> {
-        self.post_in(self.target.channel, body, &nonce()?)
+    pub fn post<'a>(&self, message: impl Into<Outgoing<'a>>) -> Result<Receipt, Error> {
+        self.post_in(self.target.channel, message, &nonce()?)
     }
 
     /// Creates a message in a served place using the stored send nonce.
@@ -330,21 +340,26 @@ impl DiscordClient {
     ///
     /// # Errors
     /// A privacy refusal, invalid body, Discord rejection or uncertain create.
-    pub fn post_in(&self, place: Snowflake, body: &Value, nonce: &str) -> Result<Receipt, Error> {
-        marker(body)?;
+    pub fn post_in<'a>(
+        &self,
+        place: Snowflake,
+        message: impl Into<Outgoing<'a>>,
+        nonce: &str,
+    ) -> Result<Receipt, Error> {
+        let message = message.into();
         if nonce.is_empty() || nonce.len() > 25 || !nonce.bytes().all(|c| c.is_ascii_alphanumeric())
         {
             return Err(Error::Nonce);
         }
-        let mut fields = body.as_object().ok_or(Error::MissingMarker)?.clone();
-        fields
-            .entry("allowed_mentions")
-            .or_insert_with(mention_settings);
-        fields.insert("nonce".into(), json!(nonce));
-        fields.insert("enforce_nonce".into(), json!(true));
+        let mut body = new_message(message)?;
+        body["nonce"] = json!(nonce);
+        body["enforce_nonce"] = json!(true);
         let path = format!("/channels/{place}/messages");
-        let result = self.mutate(place, &Method::POST, &path, &[], &Value::Object(fields))?;
-        Ok(Receipt { id: result.id })
+        let message = Outgoing {
+            body: &body,
+            ..message
+        };
+        self.mutate(place, &Method::POST, &path, &[], message)
     }
 
     /// Reads an existing bot-owned message and its marker.
@@ -369,7 +384,8 @@ impl DiscordClient {
         if current.id != id || current.channel_id != place || current.author.id != bot {
             return Err(Error::NotOwned);
         }
-        let body = json!({"flags": 32768, "components": current.components});
+        let mut body = json!({"flags": 32768, "components": current.components});
+        attachments::name_held(&mut body);
         let marker = marker(&body)?;
         Ok(EditableMessage {
             place,
@@ -384,8 +400,12 @@ impl DiscordClient {
     /// # Errors
     ///
     /// A changed marker, refused privacy check, Discord refusal, or transport error.
-    pub fn edit(&self, current: &EditableMessage, body: &Value) -> Result<Receipt, Error> {
-        self.edit_in(current.place, current.id, current.marker, body)
+    pub fn edit<'a>(
+        &self,
+        current: &EditableMessage,
+        message: impl Into<Outgoing<'a>>,
+    ) -> Result<Receipt, Error> {
+        self.edit_in(current.place, current.id, current.marker, message)
     }
 
     /// Edits a message this bot posted with a known marker, without reading it first.
@@ -393,18 +413,19 @@ impl DiscordClient {
     /// # Errors
     ///
     /// A changed marker, refused privacy check, Discord refusal, or transport error.
-    pub fn edit_in(
+    pub fn edit_in<'a>(
         &self,
         place: Snowflake,
         id: Snowflake,
         sent: u32,
-        body: &Value,
+        message: impl Into<Outgoing<'a>>,
     ) -> Result<Receipt, Error> {
-        if marker(body)? != sent {
+        let message = message.into();
+        if marker(message.body)? != sent {
             return Err(Error::ChangedMarker);
         }
         let path = format!("/channels/{place}/messages/{id}");
-        self.edit_at(place, id, &path, &[], body)
+        self.edit_at(place, id, &path, &[], message)
     }
 
     fn edit_at(
@@ -413,14 +434,21 @@ impl DiscordClient {
         id: Snowflake,
         path: &str,
         query: &[(&str, String)],
-        body: &Value,
+        message: Outgoing<'_>,
     ) -> Result<Receipt, Error> {
-        let body = json!({"flags": 32768, "allowed_mentions": mention_settings(), "components": body["components"]});
-        let result = self.mutate(place, &Method::PATCH, path, query, &body)?;
+        let mut body = json!({"flags": 32768, "allowed_mentions": mention_settings(), "components": message.body["components"]});
+        if let Some(files) = message.files {
+            body["attachments"] = files.listed();
+        }
+        let message = Outgoing {
+            body: &body,
+            ..message
+        };
+        let result = self.mutate(place, &Method::PATCH, path, query, message)?;
         if result.id != id {
             return Err(Error::InvalidResponse);
         }
-        Ok(Receipt { id: result.id })
+        Ok(result)
     }
 
     fn verify_private(&self) -> Result<(), Error> {
@@ -507,7 +535,7 @@ impl DiscordClient {
         query: &[(&str, String)],
         body: Option<&Value>,
     ) -> Result<T, Error> {
-        self.limited(method, path, query, body, || Ok(()))
+        self.limited(method, path, query, body.map(Outgoing::from), || Ok(()))
     }
 
     /// Creates or edits a message, checking the place again before every attempt.
@@ -517,19 +545,22 @@ impl DiscordClient {
         method: &Method,
         path: &str,
         query: &[(&str, String)],
-        body: &Value,
-    ) -> Result<MessageRef, Error> {
+        message: Outgoing<'_>,
+    ) -> Result<Receipt, Error> {
         let create = *method == Method::POST;
         let mut sent = false;
-        let result = self.limited(method, path, query, Some(body), || {
+        let result = self.limited(method, path, query, Some(message), || {
             sent = false;
             self.verify_place(place)?;
             sent = true;
             Ok(())
         });
-        let result: Result<MessageRef, Error> = result.and_then(|result: MessageRef| {
+        let result = result.and_then(|result: MessageRef| {
             if result.channel_id == place {
-                Ok(result)
+                Ok(Receipt {
+                    id: result.id,
+                    files: attachments::shown(&result.components),
+                })
             } else {
                 Err(Error::InvalidResponse)
             }
@@ -549,7 +580,7 @@ impl DiscordClient {
         method: &Method,
         path: &str,
         query: &[(&str, String)],
-        body: Option<&Value>,
+        message: Option<Outgoing<'_>>,
         mut before: impl FnMut() -> Result<(), Error>,
     ) -> Result<T, Error> {
         let mut url = Url::parse(&format!("{}{path}", self.endpoint))
@@ -567,8 +598,11 @@ impl DiscordClient {
                 &self.http
             };
             let mut request = http.request(method.clone(), url.clone());
-            if let Some(body) = body {
-                request = request.json(body);
+            if let Some(Outgoing { body, files }) = message {
+                request = match files.filter(|files| !files.added.is_empty()) {
+                    Some(files) => files.upload(request, body, TIMEOUT)?,
+                    None => request.json(body),
+                };
             }
             let response = request.send().map_err(|_source| Error::Transport)?;
             let global = response
@@ -604,6 +638,19 @@ fn uncertain(error: Error) -> Error {
 fn has_webhook_token(path: &str) -> bool {
     path.strip_prefix("/webhooks/")
         .is_some_and(|rest| rest.contains('/'))
+}
+
+/// The fields every new message has.
+fn new_message(message: Outgoing<'_>) -> Result<Value, Error> {
+    marker(message.body)?;
+    let mut body = message.body.clone();
+    if body["allowed_mentions"].is_null() {
+        body["allowed_mentions"] = mention_settings();
+    }
+    if let Some(files) = message.files.filter(|files| !files.added.is_empty()) {
+        body["attachments"] = files.listed();
+    }
+    Ok(body)
 }
 
 fn mention_settings() -> Value {
@@ -758,6 +805,8 @@ impl TryFrom<String> for Permissions {
 struct MessageRef {
     id: Snowflake,
     channel_id: Snowflake,
+    #[serde(default)]
+    components: Vec<Value>,
 }
 
 #[derive(Deserialize)]

@@ -2,14 +2,17 @@
 
 mod interactions;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::SystemTime;
 
 use meolli_a2ui::{A2uiError, ErrorKind, MessageProcessor, Surface};
 use meolli_agent::{ResponsePart, check_body, error_notice, local_error};
-use meolli_discord::{ARCHIVED_THREAD, DiscordClient, Error as DiscordError, Snowflake};
+use meolli_discord::{
+    ARCHIVED_THREAD, DiscordClient, Error as DiscordError, Outgoing, Receipt, Snowflake,
+};
 use meolli_discord_render::{
-    CATALOG_ID, DiscordCheck, MAX_NODES, ModalEntry, RenderContext, Rendered, SendMarker,
+    CATALOG_ID, DiscordCheck, FileRef, MAX_NODES, ModalEntry, RenderContext, Rendered, SendMarker,
     processor, render_message, retire,
 };
 use meolli_store::{
@@ -21,6 +24,7 @@ use serde_json::{Value, json};
 
 use super::backoff::Backoff;
 use super::{Result, now_ms, refused};
+use crate::files::{Files, HeldFiles, Version, addresses};
 
 /// How long a message whose request got no answer may take to appear in the history.
 const APPEARS_MS: i64 = 3_000;
@@ -35,6 +39,9 @@ struct Saved {
     #[serde(default)]
     refused_revision: Option<u64>,
     message: Option<String>,
+    /// The files the message holds for certain.
+    #[serde(default)]
+    held: HeldFiles,
     rendered: Option<Value>,
     modals: BTreeMap<String, ModalEntry>,
 }
@@ -43,6 +50,8 @@ struct Live {
     saved: Saved,
     /// A REST edit is running, so no interaction may set the message.
     editing: bool,
+    /// What the message shows while a press waits for the upload of a file.
+    before: Option<Saved>,
     retry: Backoff,
 }
 
@@ -53,6 +62,7 @@ struct Live {
 pub(super) struct Surfaces {
     live: Mutex<BTreeMap<SurfaceKey, Live>>,
     edited: Condvar,
+    files: Files,
 }
 
 type Board<'a> = MutexGuard<'a, BTreeMap<SurfaceKey, Live>>;
@@ -66,12 +76,20 @@ enum Step {
         revision: u64,
         /// The message carries the session's name, not the bot's.
         spoken: bool,
-        body: Value,
+        version: Version,
+        intact: Box<Intact>,
     },
 }
 
+/// What stays true of a message when Discord refuses an edit.
+struct Intact {
+    held: HeldFiles,
+    /// The surface before the press that the edit would have shown.
+    before: Option<Saved>,
+}
+
 impl Surfaces {
-    pub(super) fn load(store: &Store) -> Result<Self> {
+    pub(super) fn load(store: &Store, files: Files) -> Result<Self> {
         let live = store
             .surfaces()?
             .into_iter()
@@ -80,6 +98,7 @@ impl Surfaces {
         Ok(Self {
             live: Mutex::new(live),
             edited: Condvar::new(),
+            files,
         })
     }
 
@@ -98,6 +117,7 @@ impl Surfaces {
         part: Option<(&IncomingPosition, u32)>,
     ) -> Result<()> {
         let parts = check_body(body)?;
+        self.files.check(&parts)?;
         let mut messages = BTreeMap::<&str, Vec<&Value>>::new();
         for part in &parts {
             if let ResponsePart::Payload(payload) = part {
@@ -166,6 +186,23 @@ impl Surfaces {
         Ok(())
     }
 
+    /// Deletes old copies of files that no surface can show.
+    ///
+    /// Only the lane that also takes mail calls this, so no surface comes up meanwhile.
+    pub(super) fn sweep_files(&self) -> Result<()> {
+        let mut used = BTreeSet::new();
+        for live in self.board().values() {
+            let mut shown = live.saved.addresses();
+            shown.extend(live.saved.rendered.as_ref().map_or_default(addresses));
+            used.extend(
+                shown
+                    .iter()
+                    .filter_map(|address| Some(FileRef::parse(address)?.id().to_owned())),
+            );
+        }
+        Ok(self.files.sweep(&used, SystemTime::now())?)
+    }
+
     /// Makes the edits still to do, and tries again what a temporary failure left behind.
     pub(super) fn deliver_due(&self, store: &mut Store, discord: &DiscordClient) {
         let scopes: Vec<_> = self
@@ -195,11 +232,14 @@ impl Surfaces {
                     marker,
                     revision,
                     spoken,
-                    body,
+                    version,
+                    intact,
                 } => {
                     let place = scope.place.parse()?;
-                    let result = edit(discord, place, message, (marker, spoken), &body);
-                    self.finish_edit(store, scope, (marker, revision), result)
+                    let sent = (&version.body, &version.files).into();
+                    let result = edit(discord, place, message, (marker, spoken), sent)
+                        .map(|sent| version.held(&sent));
+                    self.finish_edit(store, scope, (marker, revision), *intact, result)
                 }
             };
             if let Some(live) = self.board().get_mut(scope) {
@@ -236,18 +276,36 @@ impl Surfaces {
         if saved.delivered_revision == settled || saved.refused_revision == settled {
             return Ok(None);
         }
-        let Some(body) = saved.rendered.clone() else {
+        let Some(rendered) = &saved.rendered else {
             return Ok(None);
         };
+        let message = message.parse()?;
+        let version = Version::new(&self.files, rendered, &saved.held, &saved.addresses());
+        let intact = Box::new(Intact {
+            held: saved.held.clone(),
+            before: live
+                .before
+                .take()
+                .filter(|before| before.revision + 1 == saved.revision),
+        });
+        if version.changes(&saved.held) {
+            // Until Discord answers, nobody knows which files the message holds.
+            let mut unknown = saved.clone();
+            unknown.held.clear();
+            store.save_surface(&unknown.change(scope)?)?;
+            live.saved = unknown;
+        }
+        let saved = &live.saved;
         let spoken = store
             .send(saved.marker)?
             .is_some_and(|send| send.speaker.is_some());
         let step = Step::Edit {
             spoken,
-            message: message.parse()?,
+            message,
             marker: saved.marker,
             revision: saved.revision,
-            body,
+            version,
+            intact,
         };
         live.editing = true;
         Ok(Some(step))
@@ -260,14 +318,17 @@ impl Surfaces {
         scope: &SurfaceKey,
         send: &PendingSend,
     ) -> Result<()> {
-        let problem = match confirm(store, discord, send) {
-            Ok(Some(message)) => {
+        let posted = staged_body(send)?;
+        let version = Version::first(&self.files, &posted);
+        let first = (&version.body, &version.files).into();
+        let problem = match confirm(store, discord, send, first) {
+            Ok(Some(receipt)) => {
+                let message = receipt.id;
                 let mut board = self.board();
                 let live = board.get_mut(scope).ok_or("the surface disappeared")?;
                 let mut saved = live.saved.clone();
-                let posted: Value =
-                    serde_json::from_str(send.body.as_deref().ok_or("missing staged body")?)?;
                 saved.message = Some(message.to_string());
+                saved.held = version.held(&receipt);
                 saved.delivered_revision =
                     (saved.rendered.as_ref() == Some(&posted)).then_some(saved.revision);
                 store.finish_send(
@@ -292,7 +353,8 @@ impl Surfaces {
         store: &mut Store,
         scope: &SurfaceKey,
         (marker, revision): (u32, u64),
-        result: std::result::Result<(), DiscordError>,
+        intact: Intact,
+        result: std::result::Result<HeldFiles, DiscordError>,
     ) -> Result<()> {
         let mut board = self.board();
         self.edited.notify_all();
@@ -305,9 +367,10 @@ impl Surfaces {
         live.editing = false;
         let ended = live.saved.snapshot.is_none() && live.saved.revision == revision;
         match result {
-            Ok(()) if ended => drop_surface(store, &mut board, scope),
-            Ok(()) => {
+            Ok(_) if ended => drop_surface(store, &mut board, scope),
+            Ok(held) => {
                 let mut saved = live.saved.clone();
+                saved.held = held;
                 saved.delivered_revision = Some(revision);
                 store.save_surface(&saved.change(scope)?)?;
                 live.saved = saved;
@@ -328,8 +391,16 @@ impl Surfaces {
                 if ended {
                     return drop_surface(store, &mut board, scope);
                 }
-                let mut saved = live.saved.clone();
-                saved.refused_revision = Some(revision);
+                let mut saved = match intact.before {
+                    // Its controls are the ones on the screen, so they have to go on working.
+                    Some(before) if live.saved.revision == revision => before,
+                    _ => {
+                        let mut saved = live.saved.clone();
+                        saved.refused_revision = Some(revision);
+                        saved
+                    }
+                };
+                saved.held = intact.held;
                 store.save_surface(&saved.change(scope)?)?;
                 live.saved = saved;
                 Ok(())
@@ -455,13 +526,13 @@ fn edit(
     place: Snowflake,
     message: Snowflake,
     (marker, spoken): (u32, bool),
-    body: &Value,
-) -> std::result::Result<(), DiscordError> {
+    version: Outgoing<'_>,
+) -> std::result::Result<Receipt, DiscordError> {
     let edit = || {
         if spoken {
-            discord.edit_spoken(place, message, marker, body)
+            discord.edit_spoken(place, message, marker, version)
         } else {
-            discord.edit_in(place, message, marker, body)
+            discord.edit_in(place, message, marker, version)
         }
     };
     match edit() {
@@ -470,13 +541,10 @@ fn edit(
             ..
         }) => {
             discord.unarchive_thread(place)?;
-            edit()?;
+            edit()
         }
-        result => {
-            result?;
-        }
+        result => result,
     }
-    Ok(())
 }
 
 fn prepare(
@@ -517,6 +585,7 @@ fn prepare(
             delivered_revision: None,
             refused_revision: None,
             message: None,
+            held: HeldFiles::new(),
             rendered: None,
             modals: BTreeMap::new(),
         },
@@ -554,6 +623,7 @@ impl Live {
         Self {
             saved,
             editing: false,
+            before: None,
             retry: Backoff::default(),
         }
     }
@@ -565,6 +635,11 @@ impl Saved {
             scope: scope.clone(),
             body: Some(serde_json::to_value(self)?),
         })
+    }
+
+    /// The files it may show, now or after a press. An ended surface shows nothing else.
+    fn addresses(&self) -> BTreeSet<String> {
+        self.snapshot.as_ref().map_or_default(addresses)
     }
 
     fn context(&self) -> Result<RenderContext> {
@@ -633,32 +708,33 @@ pub(super) fn confirm(
     store: &Store,
     discord: &DiscordClient,
     send: &PendingSend,
-) -> Result<Option<Snowflake>> {
+    message: Outgoing<'_>,
+) -> Result<Option<Receipt>> {
     if let Some(speaker) = &send.speaker {
-        return confirm_spoken(store, discord, send, speaker);
+        return confirm_spoken(store, discord, send, message, speaker);
     }
     let place = send.place.parse()?;
-    let now = now_ms()?;
     let mut untouched = send.attempted_ms.is_none();
+    let attempted = send.attempted_ms.map_or_else(now_ms, Ok)?;
     if untouched {
-        store.set_send_attempt(send.marker, Some(now))?;
+        store.set_send_attempt(send.marker, Some(attempted))?;
     }
-    // A clock set back gives a negative age, which says nothing about the real one.
-    let age = now.saturating_sub(send.attempted_ms.unwrap_or(now));
-    if (0..60_000).contains(&age) {
-        let body = staged_body(send)?;
-        for _ in 0..2 {
-            match discord.post_in(place, &body, &send.nonce) {
-                Ok(receipt) => return Ok(Some(receipt.id)),
-                Err(DiscordError::UncertainCreate) => untouched = false,
-                Err(error) if untouched => {
-                    store.set_send_attempt(send.marker, None)?;
-                    return Err(error.into());
-                }
-                // A refusal says nothing about an earlier request, which may have arrived.
-                Err(error) if error.is_refusal() => break,
-                Err(error) => return Err(error.into()),
+    for _ in 0..2 {
+        // A clock set back gives a negative age, which says nothing about the real one. An
+        // upload may have taken longer than Discord remembers the nonce.
+        if !(0..60_000).contains(&now_ms()?.saturating_sub(attempted)) {
+            break;
+        }
+        match discord.post_in(place, message, &send.nonce) {
+            Ok(receipt) => return Ok(Some(receipt)),
+            Err(DiscordError::UncertainCreate) => untouched = false,
+            Err(error) if untouched => {
+                store.set_send_attempt(send.marker, None)?;
+                return Err(error.into());
             }
+            // A refusal says nothing about an earlier request, which may have arrived.
+            Err(error) if error.is_refusal() => break,
+            Err(error) => return Err(error.into()),
         }
     }
     search(discord, send, place)
@@ -671,21 +747,21 @@ fn confirm_spoken(
     store: &Store,
     discord: &DiscordClient,
     send: &PendingSend,
+    message: Outgoing<'_>,
     speaker: &str,
-) -> Result<Option<Snowflake>> {
+) -> Result<Option<Receipt>> {
     let place = send.place.parse()?;
     let now = now_ms()?;
     if send.attempted_ms.is_none() {
-        let body = staged_body(send)?;
         let posted = match discord.voice(place, speaker) {
             Ok(voice) => {
                 store.set_send_attempt(send.marker, Some(now_ms()?))?;
-                discord.speak_in(place, &body, &voice)
+                discord.speak_in(place, message, &voice)
             }
             Err(error) => Err(error),
         };
         match posted {
-            Ok(receipt) => return Ok(Some(receipt.id)),
+            Ok(receipt) => return Ok(Some(receipt)),
             Err(DiscordError::UncertainCreate) => {
                 store.set_send_attempt(send.marker, Some(now_ms()?))?;
             }
@@ -696,7 +772,7 @@ fn confirm_spoken(
                 store.drop_speaker(send.marker)?;
                 let mut send = send.clone();
                 send.speaker = None;
-                return confirm(store, discord, &send);
+                return confirm(store, discord, &send, message);
             }
             Err(error) => {
                 store.set_send_attempt(send.marker, None)?;
@@ -712,7 +788,7 @@ fn confirm_spoken(
     Ok(found)
 }
 
-fn staged_body(send: &PendingSend) -> Result<Value> {
+pub(super) fn staged_body(send: &PendingSend) -> Result<Value> {
     Ok(serde_json::from_str(
         send.body.as_deref().ok_or("missing staged body")?,
     )?)
@@ -722,7 +798,7 @@ fn search(
     discord: &DiscordClient,
     send: &PendingSend,
     place: Snowflake,
-) -> Result<Option<Snowflake>> {
+) -> Result<Option<Receipt>> {
     match find_message(discord, send, place) {
         Err(error) if refused(error.as_ref()) => {
             tracing::warn!(reason = %error, "Discord history is not readable");
@@ -736,7 +812,7 @@ fn find_message(
     discord: &DiscordClient,
     send: &PendingSend,
     place: Snowflake,
-) -> Result<Option<Snowflake>> {
+) -> Result<Option<Receipt>> {
     discord.verify_place(place)?;
     let bot = discord.bot_id()?;
     let hook = if send.speaker.is_some() {
@@ -758,7 +834,10 @@ fn find_message(
                 .and_then(|component| component["id"].as_u64())
                 == Some(u64::from(send.marker))
         }) {
-            return Ok(Some(found.id));
+            return Ok(Some(Receipt {
+                id: found.id,
+                files: found.files(),
+            }));
         }
         if page.len() < 100 {
             return Ok(None);

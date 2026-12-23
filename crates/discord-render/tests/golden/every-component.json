@@ -55,13 +55,20 @@
               ]
             },
             {
-              "type": 14,
+              "type": 13,
               "id": 6,
+              "file": {
+                "url": "meolli-file:0123456789abcdef01234567/report.pdf"
+              }
+            },
+            {
+              "type": 14,
+              "id": 8,
               "spacing": 1
             },
             {
               "type": 24,
-              "id": 8,
+              "id": 9,
               "items": [
                 {
                   "label": "Fixes",
@@ -69,7 +76,7 @@
                   "components": [
                     {
                       "type": 10,
-                      "id": 9,
+                      "id": 10,
                       "content": "- Faster start\n- Fewer retries"
                     }
                   ]
@@ -78,38 +85,38 @@
             },
             {
               "type": 1,
-              "id": 10,
+              "id": 11,
               "components": [
                 {
                   "type": 2,
-                  "id": 11,
+                  "id": 12,
                   "style": 1,
                   "label": "Ship",
-                  "custom_id": "7.1.11"
-                },
-                {
-                  "type": 2,
-                  "id": 12,
-                  "style": 2,
-                  "label": "Details",
                   "custom_id": "7.1.12"
                 },
                 {
                   "type": 2,
                   "id": 13,
                   "style": 2,
-                  "label": "Extras",
+                  "label": "Details",
                   "custom_id": "7.1.13"
                 },
                 {
-                  "type": 25,
+                  "type": 2,
                   "id": 14,
+                  "style": 2,
+                  "label": "Extras",
+                  "custom_id": "7.1.14"
+                },
+                {
+                  "type": 25,
+                  "id": 15,
                   "groups": [
                     {
                       "components": [
                         {
                           "type": 26,
-                          "id": 15,
+                          "id": 16,
                           "style": 3,
                           "label": "Open the logs",
                           "url": "https://example.com/logs"
@@ -121,10 +128,10 @@
                       "components": [
                         {
                           "type": 26,
-                          "id": 16,
+                          "id": 17,
                           "style": 2,
                           "label": "Abort",
-                          "custom_id": "7.1.16"
+                          "custom_id": "7.1.17"
                         }
                       ]
                     }
@@ -137,12 +144,12 @@
         },
         {
           "type": 1,
-          "id": 17,
+          "id": 18,
           "components": [
             {
               "type": 3,
-              "id": 18,
-              "custom_id": "7.1.18",
+              "id": 19,
+              "custom_id": "7.1.19",
               "options": [
                 {
                   "label": "Staging",
@@ -158,45 +165,45 @@
         },
         {
           "type": 1,
-          "id": 19,
+          "id": 20,
           "components": [
             {
               "type": 5,
-              "id": 20,
-              "custom_id": "7.1.20"
+              "id": 21,
+              "custom_id": "7.1.21"
             }
           ]
         },
         {
           "type": 1,
-          "id": 21,
+          "id": 22,
           "components": [
             {
               "type": 6,
-              "id": 22,
-              "custom_id": "7.1.22"
+              "id": 23,
+              "custom_id": "7.1.23"
             }
           ]
         },
         {
           "type": 1,
-          "id": 23,
+          "id": 24,
           "components": [
             {
               "type": 7,
-              "id": 24,
-              "custom_id": "7.1.24"
+              "id": 25,
+              "custom_id": "7.1.25"
             }
           ]
         },
         {
           "type": 1,
-          "id": 25,
+          "id": 26,
           "components": [
             {
               "type": 8,
-              "id": 26,
-              "custom_id": "7.1.26",
+              "id": 27,
+              "custom_id": "7.1.27",
               "channel_types": [
                 0
               ]
@@ -207,63 +214,63 @@
     },
     "controls": [
       {
-        "customId": "7.1.11",
-        "path": "/children/0/children/5/children/0",
+        "customId": "7.1.12",
+        "path": "/children/0/children/6/children/0",
         "componentId": "ship",
         "dataPath": "/",
         "occurrence": 0
       },
       {
-        "customId": "7.1.12",
-        "path": "/children/0/children/5/children/1",
+        "customId": "7.1.13",
+        "path": "/children/0/children/6/children/1",
         "componentId": "detailsForm",
         "dataPath": "/",
         "occurrence": 0
       },
       {
-        "customId": "7.1.13",
-        "path": "/children/0/children/5/children/2",
+        "customId": "7.1.14",
+        "path": "/children/0/children/6/children/2",
         "componentId": "extrasForm",
         "dataPath": "/",
         "occurrence": 0
       },
       {
-        "customId": "7.1.16",
-        "path": "/children/0/children/5/children/3/children/1",
+        "customId": "7.1.17",
+        "path": "/children/0/children/6/children/3/children/1",
         "componentId": "abort",
         "dataPath": "/",
         "occurrence": 0
       },
       {
-        "customId": "7.1.18",
+        "customId": "7.1.19",
         "path": "/children/1/children/0",
         "componentId": "envPick",
         "dataPath": "/",
         "occurrence": 0
       },
       {
-        "customId": "7.1.20",
+        "customId": "7.1.21",
         "path": "/children/2/children/0",
         "componentId": "userPick",
         "dataPath": "/",
         "occurrence": 0
       },
       {
-        "customId": "7.1.22",
+        "customId": "7.1.23",
         "path": "/children/3/children/0",
         "componentId": "rolePick",
         "dataPath": "/",
         "occurrence": 0
       },
       {
-        "customId": "7.1.24",
+        "customId": "7.1.25",
         "path": "/children/4/children/0",
         "componentId": "mentionPick",
         "dataPath": "/",
         "occurrence": 0
       },
       {
-        "customId": "7.1.26",
+        "customId": "7.1.27",
         "path": "/children/5/children/0",
         "componentId": "channelPick",
         "dataPath": "/",
@@ -272,9 +279,9 @@
     ],
     "modals": [
       {
-        "path": "/children/0/children/5/children/1",
+        "path": "/children/0/children/6/children/1",
         "body": {
-          "custom_id": "modal:/children/0/children/5/children/1",
+          "custom_id": "modal:/children/0/children/6/children/1",
           "title": "Details",
           "components": [
             {
@@ -318,14 +325,14 @@
         "inputs": [
           {
             "customId": "2",
-            "path": "/children/0/children/5/children/1/content/0/child",
+            "path": "/children/0/children/6/children/1/content/0/child",
             "componentId": "nameInput",
             "dataPath": "/",
             "occurrence": 0
           },
           {
             "customId": "4",
-            "path": "/children/0/children/5/children/1/content/1/child",
+            "path": "/children/0/children/6/children/1/content/1/child",
             "componentId": "kindChoice",
             "dataPath": "/",
             "occurrence": 0
@@ -333,9 +340,9 @@
         ]
       },
       {
-        "path": "/children/0/children/5/children/2",
+        "path": "/children/0/children/6/children/2",
         "body": {
-          "custom_id": "modal:/children/0/children/5/children/2",
+          "custom_id": "modal:/children/0/children/6/children/2",
           "title": "Extras",
           "components": [
             {
@@ -397,28 +404,28 @@
         "inputs": [
           {
             "customId": "2",
-            "path": "/children/0/children/5/children/2/content/0/child",
+            "path": "/children/0/children/6/children/2/content/0/child",
             "componentId": "tagChoice",
             "dataPath": "/",
             "occurrence": 0
           },
           {
             "customId": "4",
-            "path": "/children/0/children/5/children/2/content/1/child",
+            "path": "/children/0/children/6/children/2/content/1/child",
             "componentId": "agreeBox",
             "dataPath": "/",
             "occurrence": 0
           },
           {
             "customId": "6",
-            "path": "/children/0/children/5/children/2/content/2/child",
+            "path": "/children/0/children/6/children/2/content/2/child",
             "componentId": "fileInput",
             "dataPath": "/",
             "occurrence": 0
           },
           {
             "customId": "8",
-            "path": "/children/0/children/5/children/2/content/3/child",
+            "path": "/children/0/children/6/children/2/content/3/child",
             "componentId": "colorInput",
             "dataPath": "/",
             "occurrence": 0

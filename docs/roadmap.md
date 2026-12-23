@@ -101,7 +101,6 @@ Items decided as Later in the scope documents, with what brings each back:
 | Express (F-AGT-21, F-AGT-23, F-AGT-24, F-AGT-47, F-AGT-51 to F-AGT-53) | composition targets are missed after the first two levers |
 | Stateful check (F-AGT-10) | stateless checks pass but the renderer often rejects cross-message errors |
 | Parse scaling budgets (F-AGT-48) | parsing shows up in profiles |
-| `File` rendering ([renderer.md](discord/renderer.md#file-rendering)) | attachments from agents are taken into scope |
 | Display names from select `resolved` data ([catalog.md](discord/catalog.md)) | agents need names rather than IDs |
 
 ## Hypotheses

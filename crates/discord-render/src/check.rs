@@ -11,6 +11,7 @@ use meolli_a2ui::{
 };
 use serde_json::Value;
 
+use crate::files::{MAX_FILES, shown_files};
 use crate::render::{
     RenderContext, SendMarker, WRAPPERS, emit_message, emit_modal, find, is_resolved,
 };
@@ -315,6 +316,16 @@ fn emitted_limits(tree: &Tree, locator: &Locator<'_>) -> Vec<Finding> {
             node_path,
             "",
             format!("A message shows at most {MAX_EMITTED} components"),
+        ));
+    }
+    if shown_files(&message.body).len() > MAX_FILES {
+        let last = emitted.iter().zip(&origins).rfind(|(component, origin)| {
+            !shown_files(component).is_empty() && locator.names(origin)
+        });
+        findings.push(Finding::new(
+            last.map_or_default(|(_, origin)| origin.clone()),
+            "",
+            format!("A message shows at most {MAX_FILES} attached files"),
         ));
     }
     findings.extend(text_total(&emitted, &origins, locator, "message"));

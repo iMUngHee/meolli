@@ -4,11 +4,11 @@ use std::collections::BTreeMap;
 
 use meolli_a2ui::{A2uiError, SurfaceMode};
 use meolli_discord_render::{
-    check_partial_components, check_partial_data, processor, split_plain_text,
+    catalog, check_partial_components, check_partial_data, processor, split_plain_text,
 };
 use serde_json::Value;
 
-use crate::{DirectJsonParser, ResponsePart, ResponseSyntax, discord_catalog};
+use crate::{DirectJsonParser, ResponsePart, ResponseSyntax};
 
 /// Splits and checks prose and A2UI against the facts available in the body.
 ///
@@ -17,7 +17,7 @@ use crate::{DirectJsonParser, ResponsePart, ResponseSyntax, discord_catalog};
 /// A format, A2UI or Discord validation error. Stateless checking cannot see the earlier
 /// contents of a surface that the body updates without creating.
 pub fn check_body(body: &str) -> Result<Vec<ResponsePart<'_>>, A2uiError> {
-    let catalog = discord_catalog()?;
+    let catalog = catalog();
     let parser = DirectJsonParser::new(std::slice::from_ref(&catalog));
     let parts = parser.parse_response(body, ResponseSyntax::Tagged, SurfaceMode::AssumeUnknown)?;
     let mut known = processor();

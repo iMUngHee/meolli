@@ -17,7 +17,7 @@ mod text;
 pub use blocks::{CLOSE_TAG, OPEN_TAG, RawPart, has_format_content, unwrap, wrap};
 pub use catalog::{Transformer, provide, provide_document, transform};
 pub use check::check_body;
-pub use discord::{MANAGED_SKILL, discord_catalog, discord_skill};
+pub use discord::{MANAGED_SKILL, discord_skill};
 pub use format::DirectJsonFormat;
 pub use prompt::prompt_snippet;
 pub use response::{DirectJsonParser, DirectJsonPayload, ResponsePart, ResponseSyntax, decompile};

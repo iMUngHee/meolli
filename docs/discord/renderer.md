@@ -45,7 +45,7 @@ Decision values are the same as in [core.md](../a2ui/core.md#decisions): **Inclu
 | F-RND-16 | Include | Adapted: Text Display content is Discord markdown passed through unchanged. The safety concern behind the feature (untrusted markup) becomes mention and link control: every message create, edit and message-bearing callback (types 4 and 7) carries `allowed_mentions` with an empty `parse` list, because an edit without it re-parses mentions with the defaults (resources/message.mdx:1219 in the Discord source); modal and acknowledgment callbacks carry no message data. Link and media URLs follow the [content policy](#content-policy). | F-CORE-26 |
 | F-RND-17 | Include | Unresolved, unknown-type and cyclic nodes render nothing (AD:329-408; NR:79-80). With the renderer's validation settings (see [Validation settings](#validation-settings)) only missing-root and pending states can reach rendering, and a surface without a root posts no message. | F-CORE-45 |
 | F-RND-18 | Exclude | Multi-version basic catalogs. v1.0 only. | F-CORE-07 |
-| F-RND-19 | Include | The Discord catalog is a custom catalog registered with the renderer; its 27 components each have one builder (AD:183-202). | F-BP-03, F-BP-05 |
+| F-RND-19 | Include | The Discord catalog is a custom catalog registered with the renderer; its 29 components each have one builder, except `Show` and `Pages`, which are resolved first ([Conversion rules](#conversion-rules)) (AD:183-202). | F-BP-03, F-BP-05 |
 | F-RND-20 | Exclude | Universal custom elements are a web interop layer (UCE). | F-BP-10 |
 | F-RND-21 | Exclude | View teardown hooks release live widgets and subscriptions (AD:460-493). meolli holds no live views; message retirement on delete is part of F-RND-01. | F-BP-08 |
 | F-BP-01 | Include | The renderer consumes the resolved tree and action builder from the core and does not reimplement parsing, catalog resolution, pointer evaluation, templates or composition checks (AD:71-84). | F-CORE-45 |
@@ -71,7 +71,7 @@ Decision values are the same as in [core.md](../a2ui/core.md#decisions): **Inclu
 |---|---|
 | `createSurface` without a root | Nothing is posted yet. |
 | First accepted state with a root | Post one message with `flags` including `IS_COMPONENTS_V2` (`1 << 15`) and `allowed_mentions.parse` empty. Store the message ID with the surface. |
-| Accepted `updateComponents` or `updateDataModel` | Re-render and edit the stored message. Consecutive changes within a short window are coalesced into one edit to stay inside rate limits ([connection.md](connection.md)). |
+| Accepted `updateComponents` or `updateDataModel` | Re-render and edit the stored message, uploading the [files](#files) it lacks. Consecutive changes within a short window are coalesced into one edit to stay inside rate limits ([connection.md](connection.md)). |
 | Select change or modal submit by a person | Write the values, re-render, and answer the interaction with an in-place update of the same message ([connection.md](connection.md) gives the callback type). |
 | Button with an `event` action | Acknowledge without changing the message, send the action to the agent, and let the agent's later update drive the next edit. |
 | `deleteSurface` | Edit the message once more with every interactive component disabled and keep the content, so the conversation keeps its record. The surface state and its `custom_id` mappings are dropped. |
@@ -110,7 +110,7 @@ All changes to one surface, whether from the agent (pager records) or from peopl
 ## Content policy
 
 - **Mentions:** `allowed_mentions.parse` is empty on every message create, edit and message-bearing callback (types 4 and 7); modal and acknowledgment callbacks carry no message data. Agent text cannot ping anyone.
-- **URLs:** media URLs (`Thumbnail`, gallery items), link button URLs and Markdown link targets and bare URLs in Text Display must use `https:`; anything else is a validation error. meolli never fetches these URLs itself; Discord does.
+- **URLs:** media URLs (`Thumbnail`, gallery items), link button URLs and Markdown link targets and bare URLs in Text Display must use `https:`; anything else is a validation error, except the address of an [attached file](#files) as a media URL. meolli never fetches these URLs itself; Discord does.
 - **Diagnostics:** logs and error texts never contain the bot token, interaction tokens, or the query parameters of signed Discord attachment URLs.
 
 ## Size budgets
@@ -141,11 +141,34 @@ The renderer runs the core with these `ValidationConfig` flags (BP:862-904 in [c
 
 The Discord check needs the resolved candidate tree, after template expansion, before the core commits a message. The core therefore exposes one pre-commit hook that receives the candidate surface state and returns either acceptance or a list of errors in the core's error type. The core's resolver also takes a node budget (400 per surface, [Size budgets](#size-budgets)) and stops resolving when it is spent, so the hook never receives an unbounded tree. A rejection leaves the surface unchanged and is reported like any core validation error. This is the only Discord-specific requirement the renderer places on the core.
 
-## `File` rendering
+## Files
 
-Discord's File component accepts only `attachment://` references (components/reference.mdx:1842 in the Discord source), so showing a file means uploading its bytes with the message. Agents send text through pager, not file bytes, so meolli would have to fetch an agent-supplied URL and re-upload it, which means downloading arbitrary content on the owner's machine.
+A session shows a file of its machine in a `File`, a `Thumbnail` or a gallery item. Discord takes the bytes only with the message (components/reference.mdx:1842 in the Discord source), and mail carries text, so the bytes take their own way:
 
-**Decision: Later.** In the first version, `File` stays in the catalog document, but the agent skill document omits it (catalog pruning, see [agent.md](../a2ui/agent.md)) and the Discord check rejects a `File` with `VALIDATION_FAILED` and a message that file attachments are not supported yet. Reconsidered with the attachment work listed as out of scope in [README.md](../README.md).
+1. `meolli attach <file>` copies the file into the `files` directory beside the service's state file and prints `meolli-file:<id>/<name>`. The ID is random, 24 hexadecimal digits. The name keeps letters, digits, `.`, `_` and `-` of the original; the original name goes to Discord as the attachment's title.
+2. The surface carries that address in a `url`. An address is the only way to name a file: a path is refused, so mail cannot make the service read anything but a copy. `File` takes nothing else; the media components also take `https:` URLs, which Discord fetches.
+3. The renderer leaves the address in the body. The sender replaces it with `attachment://<name>` and uploads what the message does not hold yet. Files of the same name in one message get a number in front.
+
+Consequences:
+
+- **An address is enough.** Whoever can send mail to `discord` and knows an address can show the copy. The ID cannot be guessed, but it stands in the surface's state and in the mail that sent it.
+- **The same machine and state directory.** `meolli attach`, `meolli check` and `meolli send` use the state directory of the user that runs them (`XDG_STATE_HOME`). `check` and `send` refuse an address without a copy there, and so does the service.
+- **Limits.** 20 MiB for a file, which Discord allows in every server; no empty files; 10 different attached files in what a message shows. The check before commit counts them. The size of all files together is not checked. Discord's documentation gives 25 MiB for a whole request (resources/message.mdx:1111), but its server took 200 MiB in ten files, and refused one file of 21 MiB (413, code 40005; observed on 2026-12-24).
+- **Any text that is an address is checked.** `check` and `send` look at every text of a message, because a binding can lead any of them to a `url`. An address without a copy is refused also where it would only be shown as text.
+- **Clean-up.** At its start and every hour the service deletes the copies made more than 7 days ago that no surface refers to. A surface keeps its copies until it ends, because a hidden tab may need them again; an old copy goes soon after that. What Discord holds stays with the message.
+
+An edit uploads only what is missing. meolli stores with each surface which files its message holds. Discord's rules for that, observed on 2026-12-24 for messages of the bot and of the webhook:
+
+| Edit | Effect |
+|---|---|
+| Without `attachments` and without uploads | Every file stays, also those no component shows, and a component can show a hidden one again. |
+| `attachments` with `{id, filename}` of a held file | The file stays and `attachment://<filename>` works. With `{id}` alone the file stays, but the reference is refused (400, code 50035). |
+| A held file left out of `attachments` | The file is deleted. |
+| Uploads without `attachments` | A component cannot show a file held from before (400). |
+
+The `attachments` of Discord's answer are empty for these messages, even when hidden files are held, so what a message holds is known only from what meolli sent. Before an edit that changes the files the stored list is cleared, and it is written again only from a successful answer. After a lost answer the next version uploads its files once more instead of naming one that may be gone.
+
+A file that another state of the screen needs, such as a hidden tab's, stays in the message while there is room among the 10, so turning back needs no upload. When the surface ends, the message keeps what it shows and the hidden files go. An interaction callback of type 7 can show only files the message holds. When a press needs another one, it is answered with type 6 and an edit uploads the file; the person sees the change a moment later. When Discord refuses that edit or the copy is gone, the press is taken back: the message stays as it is, its controls go on working, and the agent gets a `VALIDATION_FAILED` error. A press whose action went to the agent is not taken back.
 
 ## Cross-check
 

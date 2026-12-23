@@ -12,7 +12,12 @@ fn run(home: &Path, args: &[&str], input: &str) -> Output {
     for key in ["HOME", "PATH"] {
         Command::env(&mut command, key, home);
     }
-    for key in ["MEOLLI_CONFIG", "XDG_CONFIG_HOME", "XDG_DATA_HOME"] {
+    for key in [
+        "MEOLLI_CONFIG",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_STATE_HOME",
+    ] {
         Command::env_remove(&mut command, key);
     }
     let mut process = command
@@ -168,7 +173,7 @@ fn skill_installs_and_reinstalls_without_discord_configuration() {
     assert!(skill.contains("The report is ready for review."));
     assert!(skill.contains("meolli send <address>"));
     assert!(skill.contains("letters, digits and underscores"));
-    assert!(!skill.contains("\"File\":"));
+    assert!(skill.contains("\"File\":"));
     for relative in [".claude/skills/meolli", ".agents/skills/meolli"] {
         assert_eq!(
             std::fs::read_link(home.path().join(relative)).unwrap(),
@@ -190,4 +195,84 @@ fn skill_install_refuses_an_unmanaged_skill_in_place() {
         "custom skill"
     );
     assert!(!home.path().join(".claude/skills/meolli").exists());
+}
+
+fn with_file(address: &str) -> String {
+    tagged(&json!({"version":"1.0","createSurface":{
+        "surfaceId":"files","catalogId": CATALOG,"components":[
+            {"id":"root","component":"Message","children":["report"]},
+            {"id":"report","component":"File","url":address}
+        ]
+    }}))
+}
+
+#[test]
+fn an_attached_file_can_be_shown() {
+    let home = tempfile::tempdir().unwrap();
+    let file = home.path().join("분기 보고서.pdf");
+    std::fs::write(&file, "report").unwrap();
+    let chart = home.path().join("chart.png");
+    std::fs::write(&chart, "chart").unwrap();
+    let attached = run(
+        home.path(),
+        &["attach", file.to_str().unwrap(), chart.to_str().unwrap()],
+        "",
+    );
+    assert!(attached.status.success(), "{}", diagnostic(&attached));
+    // Later changes to the original do not reach the message.
+    std::fs::remove_file(&file).unwrap();
+    let printed = String::from_utf8(attached.stdout).unwrap();
+    let addresses: Vec<_> = printed.lines().collect();
+    assert_eq!(addresses.len(), 2);
+    assert!(addresses[0].starts_with("meolli-file:") && addresses[0].ends_with("/______.pdf"));
+    assert!(addresses[1].ends_with("/chart.png"));
+    for address in addresses {
+        let checked = run(home.path(), &["check"], &with_file(address));
+        assert!(checked.status.success(), "{}", diagnostic(&checked));
+    }
+}
+
+#[test]
+fn only_attached_files_are_accepted() {
+    let home = tempfile::tempdir().unwrap();
+    let empty = home.path().join("empty.txt");
+    std::fs::write(&empty, "").unwrap();
+    let big = home.path().join("big.bin");
+    let size = 20 * 1024 * 1024 + 1;
+    std::fs::File::create(&big).unwrap().set_len(size).unwrap();
+    for (path, why) in [
+        (empty, "is empty"),
+        (big, "20 MiB"),
+        (home.path().to_owned(), "is not a file"),
+        (home.path().join("gone"), "gone"),
+    ] {
+        let refused = run(home.path(), &["attach", path.to_str().unwrap()], "");
+        assert!(!refused.status.success());
+        assert_eq!(refused.stdout.len(), 0);
+        assert!(
+            diagnostic(&refused).contains(why),
+            "{}",
+            diagnostic(&refused)
+        );
+    }
+    let unknown = "meolli-file:0123456789abcdef01234567/report.pdf";
+    let checked = run(home.path(), &["check"], &with_file(unknown));
+    assert!(!checked.status.success());
+    let problem = diagnostic(&checked);
+    assert!(
+        problem.contains("VALIDATION_FAILED")
+            && problem.contains("/components/1/url")
+            && problem.contains("meolli attach"),
+        "{problem}"
+    );
+    // A part of a surface is checked the same.
+    let part = tagged(&json!({"version":"1.0","updateDataModel":{
+        "surfaceId":"files","path":"/shots","value":[{"url":unknown}]
+    }}));
+    let checked = run(home.path(), &["check"], &part);
+    assert!(
+        diagnostic(&checked).contains("/value/0/url"),
+        "{}",
+        diagnostic(&checked)
+    );
 }

@@ -510,7 +510,7 @@
         },
         "url": {
           "$ref": "common_types.json#/$defs/DynamicString",
-          "description": "https: URL of the image."
+          "description": "https: URL of the image, or the address that `meolli attach` printed."
         },
         "description": {
           "$ref": "common_types.json#/$defs/DynamicString",
@@ -561,7 +561,7 @@
                 "properties": {
                   "url": {
                     "type": "string",
-                    "description": "https: URL of the image or video."
+                    "description": "https: URL of the image or video, or the address that `meolli attach` printed."
                   },
                   "description": {
                     "type": "string",
@@ -591,7 +591,7 @@
     },
     "File": {
       "type": "object",
-      "description": "An attached file. Not supported yet: a surface with a File is rejected.",
+      "description": "A file for download, such as a document or a log. Images show in a MediaGallery.",
       "allowedParents": [
         "Message",
         "Container",
@@ -605,7 +605,7 @@
         },
         "url": {
           "$ref": "common_types.json#/$defs/DynamicString",
-          "description": "The file to attach."
+          "description": "The address that `meolli attach` printed (meolli-file:...). No web address."
         },
         "spoiler": {
           "type": "boolean",

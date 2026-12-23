@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::body::Bytes;
 use axum::extract::State as Shared;
-use axum::http::header::AUTHORIZATION;
+use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
@@ -126,9 +126,13 @@ pub struct Seen {
     pub method: String,
     pub target: String,
     pub body: Value,
+    /// The names of the files it uploads.
+    pub files: Vec<String>,
     pub received: Instant,
     pub answered: Option<Instant>,
 }
+
+type File = (String, Vec<u8>);
 
 #[derive(Debug)]
 struct Guild {
@@ -143,6 +147,10 @@ struct Guild {
     /// The threads that only the archive listing names.
     archived: BTreeSet<u64>,
     messages: BTreeMap<u64, BTreeMap<u64, Value>>,
+    /// The files each message holds, with their names and bytes.
+    files: BTreeMap<u64, BTreeMap<u64, File>>,
+    /// The files that came with the request being answered.
+    uploads: Vec<File>,
     public: bool,
     /// The channels that have the bot's webhook.
     hooks: BTreeSet<u64>,
@@ -175,6 +183,8 @@ impl Default for Guild {
             private: BTreeSet::new(),
             archived: BTreeSet::new(),
             messages: BTreeMap::new(),
+            files: BTreeMap::new(),
+            uploads: Vec::new(),
             public: false,
             hooks: BTreeSet::new(),
             look: BTreeMap::new(),
@@ -517,6 +527,14 @@ impl World {
             .collect()
     }
 
+    /// The files a message holds, shown or not: the name and bytes of each.
+    #[must_use]
+    pub fn files(&self, message: u64) -> Vec<(String, Vec<u8>)> {
+        let state = self.state();
+        let files = state.files.get(&message).into_iter().flatten();
+        files.map(|(_, file)| file.clone()).collect()
+    }
+
     /// The names over the bot's and the sessions' messages in a place, oldest first.
     #[must_use]
     pub fn speakers(&self, place: u64) -> Vec<String> {
@@ -598,6 +616,46 @@ fn opens_itself(path: &str) -> bool {
     matches!(parts.as_slice(), ["webhooks" | "interactions", _, _, ..])
 }
 
+/// The JSON of a request, and the files beside it when it is a form.
+fn read_body(headers: &HeaderMap, body: &[u8]) -> (Value, Vec<File>) {
+    let kind = headers
+        .get(CONTENT_TYPE)
+        .and_then(|kind| kind.to_str().ok());
+    let Some(boundary) = kind.and_then(|kind| kind.strip_prefix("multipart/form-data; boundary="))
+    else {
+        return (
+            serde_json::from_slice(body).unwrap_or(Value::Null),
+            Vec::new(),
+        );
+    };
+    let find = |bytes: &[u8], wanted: &str| {
+        bytes
+            .windows(wanted.len())
+            .position(|window| window == wanted.as_bytes())
+    };
+    let end = format!("\r\n--{boundary}");
+    let (mut json, mut files) = (Value::Null, Vec::new());
+    let mut rest = &body[boundary.len() + 2..];
+    while let Some(head) = find(rest, "\r\n\r\n") {
+        let about = String::from_utf8_lossy(&rest[..head]).into_owned();
+        let bytes = &rest[head + 4..];
+        let length = find(bytes, &end).expect("a complete form");
+        let field = |name: &str| {
+            let (_, value) = about.split_once(&format!("{name}=\""))?;
+            Some(value.split('"').next()?.to_owned())
+        };
+        if field("; name").as_deref() == Some("payload_json") {
+            json = serde_json::from_slice(&bytes[..length]).expect("JSON in payload_json");
+        } else {
+            assert_eq!(field("; name"), Some(format!("files[{}]", files.len())));
+            let name = field("filename").expect("a file name");
+            files.push((name, bytes[..length].to_vec()));
+        }
+        rest = &bytes[length + end.len()..];
+    }
+    (json, files)
+}
+
 async fn http(
     Shared(state): Shared<State>,
     method: Method,
@@ -609,13 +667,14 @@ async fn http(
         return StatusCode::UNAUTHORIZED.into_response();
     }
     let target = uri.path_and_query().map_or("", |path| path.as_str());
-    let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let (body, uploads) = read_body(&headers, &body);
     let (index, fault) = {
         let mut state = lock(&state);
         state.seen.push(Seen {
             method: method.to_string(),
             target: target.to_owned(),
             body: body.clone(),
+            files: uploads.iter().map(|(name, _)| name.clone()).collect(),
             received: Instant::now(),
             answered: None,
         });
@@ -629,6 +688,7 @@ async fn http(
     }
     let answer = {
         let mut state = lock(&state);
+        state.uploads = uploads;
         let refusal = fault.as_ref().and_then(|fault| fault.refusal);
         let answer =
             |state: &mut Guild| state.answer(&method, uri.path(), uri.query().unwrap_or(""), &body);
@@ -770,14 +830,14 @@ impl Guild {
                 let Some(message) = self.message(number(place), number(id)) else {
                     return refuse(404, 10_008);
                 };
-                if method == Method::PATCH {
-                    // Nobody but the author may edit a message.
-                    if !message["webhook_id"].is_null() {
-                        return refuse(403, 50_005);
-                    }
-                    message["components"] = body["components"].clone();
+                if method == Method::GET {
+                    return ok(message.clone());
                 }
-                ok(message.clone())
+                // Nobody but the author may edit a message.
+                if !message["webhook_id"].is_null() {
+                    return refuse(403, 50_005);
+                }
+                self.show(number(place), number(id), body)
             }
             ("POST", ["channels", place, "messages", id, "threads"]) => {
                 if body["name"]
@@ -798,13 +858,13 @@ impl Guild {
             | ("PUT", ["channels", _, "thread-members", _]) => empty(),
             ("POST", ["interactions", id, _, "callback"]) => {
                 if body["type"] == 7
-                    && let Some((place, message)) = self.interactions.get(&number(id))
-                    && let Some(message) = self
-                        .messages
-                        .get_mut(place)
-                        .and_then(|messages| messages.get_mut(message))
+                    && let Some((place, message)) = self.interactions.get(&number(id)).copied()
+                    && self.message(place, message).is_some()
                 {
-                    message["components"] = body["data"]["components"].clone();
+                    let shown = self.show(place, message, &body["data"]);
+                    if !shown.status.is_success() {
+                        return shown;
+                    }
                 }
                 empty()
             }
@@ -1019,11 +1079,9 @@ impl Guild {
                 self.post(place, &author, body)
             }
             ("PATCH", ["webhooks", hook, token, "messages", id]) if *token == HOOK_TOKEN => {
-                match self.message(hook_place(hook, query), id.parse().unwrap_or(0)) {
-                    Some(message) if !message["webhook_id"].is_null() => {
-                        message["components"] = body["components"].clone();
-                        ok(message.clone())
-                    }
+                let (place, id) = (hook_place(hook, query), id.parse().unwrap_or(0));
+                match self.message(place, id) {
+                    Some(message) if !message["webhook_id"].is_null() => self.show(place, id, body),
                     _ => refuse(404, 10_008),
                 }
             }
@@ -1049,15 +1107,96 @@ impl Guild {
                 (!nonce.is_null() && message["nonce"] == nonce).then_some(*id)
             });
         let hook = (author["username"] != "meolli").then(|| author["id"].clone());
-        let id = id.unwrap_or_else(|| self.id(Duration::ZERO));
+        if let Some(sent) = id.and_then(|id| self.message(place, id)) {
+            return ok(sent.clone());
+        }
+        let id = self.id(Duration::ZERO);
         let message = json!({"id":id.to_string(),"channel_id":place.to_string(),"nonce":nonce,
-            "author":author,"webhook_id":hook,"components":body["components"]});
-        self.messages
-            .entry(place)
-            .or_default()
-            .entry(id)
-            .or_insert_with(|| message.clone());
-        ok(message)
+            "author":author,"webhook_id":hook});
+        let messages = self.messages.entry(place).or_default();
+        messages.insert(id, message);
+        let shown = self.show(place, id, body);
+        if !shown.status.is_success()
+            && let Some(messages) = self.messages.get_mut(&place)
+        {
+            messages.remove(&id);
+        }
+        shown
+    }
+
+    /// Sets a message's components and files as Discord does. Without a list every file stays,
+    /// and a component may show each of them again. With one, or with uploads, only what is
+    /// listed stays, and a component can show only what is listed by name.
+    fn show(&mut self, place: u64, id: u64, body: &Value) -> Answer {
+        let uploads = std::mem::take(&mut self.uploads);
+        let mut files = self.files.get(&id).cloned().unwrap_or_default();
+        let mut named: BTreeMap<String, u64> = files
+            .iter()
+            .filter(|_| uploads.is_empty())
+            .map(|(id, (name, _))| (name.clone(), *id))
+            .collect();
+        if let Some(listed) = body["attachments"].as_array() {
+            named.clear();
+            let mut left = BTreeMap::new();
+            for entry in listed {
+                let kept = entry["id"].as_str().and_then(|id| id.parse().ok());
+                let (id, file) = match (kept, entry["id"].as_u64()) {
+                    (Some(id), _) => (id, files.get(&id)),
+                    (None, Some(n)) => {
+                        let file = usize::try_from(n).ok().and_then(|n| uploads.get(n));
+                        (self.id(Duration::ZERO), file)
+                    }
+                    _ => return refuse(400, 50_035),
+                };
+                let Some(file) = file else {
+                    return refuse(400, 50_035);
+                };
+                if entry["filename"] == *file.0 {
+                    named.insert(file.0.clone(), id);
+                }
+                left.insert(id, file.clone());
+            }
+            files = left;
+        }
+        let mut components = body["components"].clone();
+        if !resolve_files(&mut components, &named) {
+            return refuse(400, 50_035);
+        }
+        self.files.insert(id, files);
+        let Some(message) = self.message(place, id) else {
+            return refuse(404, 10_008);
+        };
+        message["components"] = components;
+        // Discord does not tell of a file that no component shows.
+        message["attachments"] = json!([]);
+        ok(message.clone())
+    }
+}
+
+/// Replaces the names of a message's files with addresses. False when one names no file.
+fn resolve_files(value: &mut Value, named: &BTreeMap<String, u64>) -> bool {
+    match value {
+        Value::Array(items) => items.iter_mut().all(|item| resolve_files(item, named)),
+        Value::Object(fields) => {
+            let own = fields.get("file").and_then(|file| file["url"].as_str());
+            if own.is_some_and(|url| !url.starts_with("attachment://")) {
+                return false;
+            }
+            let Some(url) = fields.get("url").and_then(Value::as_str) else {
+                return fields.values_mut().all(|field| resolve_files(field, named));
+            };
+            let Some(name) = url.strip_prefix("attachment://") else {
+                return url.starts_with("https:");
+            };
+            let Some(id) = named.get(name) else {
+                return false;
+            };
+            let address = format!("https://cdn.discordapp.com/attachments/1/{id}/{name}?ex=1");
+            fields.insert("url".into(), address.into());
+            fields.insert("attachment_id".into(), id.to_string().into());
+            true
+        }
+        _ => true,
     }
 }
 

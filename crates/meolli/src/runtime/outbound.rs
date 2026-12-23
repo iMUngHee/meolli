@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use meolli_discord::{DiscordClient, Snowflake};
 use meolli_store::{Record, Store};
@@ -22,6 +22,8 @@ use super::{Result, refused};
 
 const BATCH: u32 = 8;
 const TICK: Duration = Duration::from_secs(1);
+/// How often old copies of attached files are looked for.
+const SWEEP: Duration = Duration::from_hours(1);
 
 /// Asks the outbound lane for a round now instead of at its next tick.
 #[derive(Debug, Clone)]
@@ -99,6 +101,8 @@ pub(super) struct Outbound {
     relay: Bridge,
     checks: Backoff,
     places: Places,
+    /// When old files were last looked for.
+    swept: Option<Instant>,
 }
 
 impl Outbound {
@@ -119,6 +123,7 @@ impl Outbound {
             relay,
             checks: Backoff::default(),
             places: Places::default(),
+            swept: None,
         }
     }
 
@@ -152,6 +157,10 @@ impl Outbound {
         );
         self.surfaces.deliver_due(&mut self.store, &self.discord);
         more |= retried("notice", self.post_notices());
+        if self.swept.is_none_or(|last| last.elapsed() > SWEEP) {
+            self.swept = Some(Instant::now());
+            retried("deleting old files", self.surfaces.sweep_files());
+        }
         more
     }
 

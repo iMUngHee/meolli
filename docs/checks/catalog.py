@@ -6,7 +6,7 @@ Checks that every component type and every structure field in the pinned
 Discord components reference has a row in the document, then runs the marked
 examples: the catalog excerpt against catalog_definition.json, each payload
 against agent_to_renderer.json with the excerpt as catalog.json, the
-composition rules, the action row slot rule and the File rejection.
+composition rules, the action row slot rule and the File address rule.
 The full catalog (the fourth argument) must meet the same catalog rules, list each
 component once in anyComponent, require `component`, match the Components table, have
 a property for every Represent field row, bind every input's `value` as a DataBinding,
@@ -59,7 +59,7 @@ scope_failed = bool(not types or types - doc_types or doc_types - types or dup_t
 print(f'fields={len(fields)} rows={len(rows)} missing={sorted(fields - set(seen))} duplicate={sorted(k for k, v in seen.items() if v > 1)} unknown={sorted(set(seen) - fields)} incomplete={bad}')
 REQUIRED = {'catalog': ('example',), 'valid': ('example', 'expect'),
             'invalid-parent': ('example', 'expect'), 'over-limit': ('example', 'expect'),
-            'every-component': ('example', 'expect'), 'file-not-supported': ('example', 'expect')}
+            'every-component': ('example', 'expect'), 'file-from-web': ('example', 'expect')}
 markers = collections.Counter(re.findall(r'<!-- (example|expect): ([\w-]+)', text))
 marker_problems = [f'{kind} {name}: {markers[(kind, name)]}' for name, kinds in REQUIRED.items()
                    for kind in kinds if markers[(kind, name)] != 1]
@@ -178,10 +178,10 @@ def check(name):
     root = byid['root'][1]
     if 'allowedParents' in cat['components'][root['component']] and 'Surface' not in cat['components'][root['component']]['allowedParents']:
         result = result or ('UNALLOWED_PARENT', f'/components/{byid["root"][0]}')
-    if not result:  # Discord check: the File rejection and the action row slot rule
+    if not result:  # Discord check: the File address rule and the action row slot rule
         for i, c in enumerate(comps):
-            if c['component'] == 'File':
-                result = result or ('VALIDATION_FAILED', f'/components/{i}')
+            if c['component'] == 'File' and not c['url'].startswith('meolli-file:'):
+                result = result or ('VALIDATION_FAILED', f'/components/{i}/url')
     if not result:
         for i, c in enumerate(comps):
             if c['component'] == 'ActionRow':

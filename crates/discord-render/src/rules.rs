@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use crate::catalog;
 use crate::component::{bound, plain, value};
+use crate::files::FileRef;
 use crate::render::is_resolved;
 use crate::shown;
 
@@ -239,12 +240,19 @@ impl Walker {
     fn rules(&mut self, node: &Node, scope: &Scope) {
         let kind = node.type_name.as_deref().unwrap_or_default();
         match kind {
-            "File" => self.find(node, "", "File attachments are not supported yet"),
-            "Message" => {
-                if resolved(node, "children")
-                    .iter()
-                    .all(|c| is_resolved(c, "File"))
+            "File" => {
+                if let Some(url) = self.text(node, "url", true)
+                    && FileRef::parse(&url).is_none()
                 {
+                    self.find(
+                        node,
+                        "/url",
+                        "A File shows a file that meolli attach copied, by the address it printed",
+                    );
+                }
+            }
+            "Message" => {
+                if resolved(node, "children").is_empty() {
                     self.find(node, "/children", "A message needs at least one component");
                 }
             }
@@ -399,7 +407,7 @@ impl Walker {
                 self.find(node, "/action", "A link has no action");
             }
             if let Some(url) = self.text(node, "url", true) {
-                self.url(node, "/url", &url, 512);
+                self.link(node, &url);
             }
         } else {
             if !has_action && !scope.trigger {
@@ -442,7 +450,7 @@ impl Walker {
 
     fn thumbnail(&mut self, node: &Node) {
         if let Some(url) = self.text(node, "url", true) {
-            self.url(node, "/url", &url, usize::MAX);
+            self.media(node, "/url", &url);
         }
         let own = self.text_limit(node, "description", false, 1024);
         let label = self.label(node);
@@ -474,7 +482,7 @@ impl Walker {
                 }
             };
             if let Some(url) = item.get("url").and_then(Value::as_str) {
-                self.url(node, &at("url"), url, usize::MAX);
+                self.media(node, &at("url"), url);
             }
             match item.get("description").and_then(Value::as_str) {
                 Some(text) if text_length(text) > 1024 => self.find(
@@ -841,16 +849,22 @@ impl Walker {
         }
     }
 
-    fn url(&mut self, node: &Node, pointer: &str, url: &str, most: usize) {
-        if !is_https(url) {
-            self.find(node, pointer, "A media or link URL must use https");
-        }
-        if text_length(url) > most {
+    fn media(&mut self, node: &Node, pointer: &str, url: &str) {
+        if !is_https(url) && FileRef::parse(url).is_none() {
             self.find(
                 node,
                 pointer,
-                format!("A link URL holds at most {most} characters"),
+                "A media URL must use https or be an address that meolli attach printed",
             );
+        }
+    }
+
+    fn link(&mut self, node: &Node, url: &str) {
+        if !is_https(url) {
+            self.find(node, "/url", "A link URL must use https");
+        }
+        if text_length(url) > 512 {
+            self.find(node, "/url", "A link URL holds at most 512 characters");
         }
     }
 }

@@ -1,5 +1,6 @@
 //! Input, configuration and transport wiring for the meolli commands.
 
+mod files;
 mod install;
 mod live;
 mod runtime;
@@ -14,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use clap::{Parser, Subcommand};
+use files::Files;
 use meolli_a2ui::A2uiError;
 use meolli_agent::{check_body, error_notice, local_error};
 
@@ -35,6 +37,15 @@ enum App {
         address: String,
         #[arg(allow_hyphen_values = true)]
         body: Option<String>,
+    },
+    /// Copy files for a surface to show, and print the address of each.
+    ///
+    /// The address goes into the url of a File, Thumbnail or `MediaGallery` item. A file holds at
+    /// most 20 MiB. Whoever can write to a session here can show a copy whose address they
+    /// know. A copy is deleted when it is 7 days old and no surface refers to it.
+    Attach {
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
     },
     /// Install the skill that teaches agents how to compose a Discord surface.
     Skill {
@@ -122,7 +133,13 @@ fn main() -> ExitCode {
 fn run(app: App) -> Result<(), Box<dyn Error>> {
     match app {
         App::Check { file } => {
-            check_body(&read_body(file.as_deref())?)?;
+            check(&read_body(file.as_deref())?)?;
+        }
+        App::Attach { files } => {
+            let copies = Files::beside(&runtime::state_path()?);
+            for file in files {
+                println!("{}", copies.attach(&file)?);
+            }
         }
         App::Send { address, body } => {
             if address.is_empty() || address.starts_with('-') {
@@ -132,7 +149,7 @@ fn run(app: App) -> Result<(), Box<dyn Error>> {
                 Some(body) => body,
                 None => read_body(None)?,
             };
-            check_body(bounded_body(&body)?)?;
+            check(bounded_body(&body)?)?;
             let sent = Command::new("pager")
                 .args(["send", "--", &address, &body])
                 .status()?;
@@ -205,6 +222,12 @@ fn run(app: App) -> Result<(), Box<dyn Error>> {
             live::edit(message_id, &read_body(file.as_deref())?, &previous)?;
         }
     }
+    Ok(())
+}
+
+fn check(body: &str) -> Result<(), Box<dyn Error>> {
+    let parts = check_body(body)?;
+    Files::beside(&runtime::state_file()?).check(&parts)?;
     Ok(())
 }
 

@@ -8,7 +8,7 @@ use meolli_store::{DispatchCommit, IncomingPosition, Notice, Record, ReplyState,
 use serde_json::json;
 
 use super::relay::is_alias;
-use super::surface::{Surfaces, confirm};
+use super::surface::{Surfaces, confirm, staged_body};
 use super::{Result, now_ms, refused};
 
 /// How many reply states one round shows.
@@ -255,7 +255,8 @@ fn send_as(
     let send = store
         .send(send.marker)?
         .ok_or("the relay send reservation disappeared")?;
-    let message = confirm(store, discord, &send)?;
+    let body = staged_body(&send)?;
+    let message = confirm(store, discord, &send, (&body).into())?.map(|sent| sent.id);
     match message {
         Some(id) => store.finish_send(send.marker, &id.to_string(), None)?,
         None => store.mark_send_uncertain(send.marker)?,

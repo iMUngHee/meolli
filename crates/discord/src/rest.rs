@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeMap;
 use std::thread;
 use std::time::Instant;
 
@@ -8,6 +9,7 @@ use reqwest::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::attachments::shown;
 use crate::channels::{ChannelKind, Place};
 use crate::{DiscordClient, Error, Snowflake, decode_response};
 
@@ -50,6 +52,14 @@ pub struct IncomingMessage {
     pub webhook_id: Option<Snowflake>,
     #[serde(rename = "type", default)]
     pub kind: u8,
+}
+
+impl IncomingMessage {
+    /// The files its components show, each ID by its name.
+    #[must_use]
+    pub fn files(&self) -> BTreeMap<String, Snowflake> {
+        shown(&self.components)
+    }
 }
 
 #[derive(Debug, Deserialize)]

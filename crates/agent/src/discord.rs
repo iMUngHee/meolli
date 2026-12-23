@@ -1,18 +1,18 @@
-//! The catalog and skill used by sessions that compose Discord messages.
+//! The skill used by sessions that compose Discord messages.
 
-use meolli_a2ui::{A2uiError, Catalog};
+use meolli_a2ui::A2uiError;
 use meolli_discord_render::{catalog, processor};
-use serde_json::json;
+use serde_json::{Value, json};
 
-use crate::{Skill, Transformer, prompt_snippet, transform};
+use crate::{Skill, prompt_snippet};
 
 /// Marks the skill file installed by meolli.
 pub const MANAGED_SKILL: &str = "<!-- managed by meolli -->";
 
-const INSTRUCTIONS: &str = r"
+const INSTRUCTIONS: &str = r#"
 ## Sending and receiving
 
-- Run `meolli check` on the complete body first. Once you have a reply address, send it with
+- Run `meolli check` on the complete body first, from a file or standard input. Once you have a reply address, send it with
   `meolli send <address> [body]`. Use the address the person's pager message supplied.
 - Text outside the A2UI blocks is posted as prose. Group a parent and newly referenced
   children in the same component update. Within one conversation, choose a unique
@@ -33,6 +33,36 @@ const INSTRUCTIONS: &str = r"
 - Read FileUpload values through the modal action's context or set sendDataModel.
   Attachment URLs expire. Fetch an attachment promptly or ask the person to upload
   it again when the URL has expired.
+
+## Files
+
+- `meolli attach <file>...` copies files of up to 20 MiB and prints an address for each. Put the
+  address into a `url`, unchanged: `{"id": "report", "component": "File", "url": "<address>"}`
+  for a document, `"items": [{"url": "<address>"}]` in a MediaGallery for images, or a
+  Thumbnail. A path or an https link does not work in a File.
+- Run it on the machine and as the user that runs the meolli service. A message shows at most
+  10 attached files. A copy is deleted when it is 7 days old and no surface refers to it.
+- Everyone who can read the channel can download the file, so attach only what your user wants
+  shown there. The address alone is enough to show the copy; do not post it as text.
+
+## Screens that change without you
+
+- Put everything the person may want to look at into one surface and let them move in it:
+  `setValue` in the `action.functionCall` of a Button or MenuActionItem, `Show` and `Pages`, as
+  in the second example. Discord shows the change at once, also while you are busy or gone, and
+  you are not told. Only a file that the message does not hold yet takes a moment. Use an `event` for what you have to act on, and name in its context what
+  the person has selected.
+- Tabs: a Show for each tab with its name as `value` and the bound path as `matches`. Filter: the
+  item's own field as `value` and the select's bound list as `matches`. Details that stay away
+  until something is picked: `whenEmpty` is `hide`.
+- A select writes its choice to the path of its `value` binding, so give it an `action` only when
+  you want to hear of the choice.
+- In a list item, a path without a leading slash belongs to the item and a path with one to the
+  whole surface.
+- A message shows at most 40 components, those inside others included. What Show hides and other
+  pages hold does not count. `meolli check` reports what a press could reach by turning a page;
+  if a combination of presses goes over the limit, the person reads that it could not be shown
+  and you get the error.
 
 ## The server's channels
 
@@ -83,23 +113,7 @@ const INSTRUCTIONS: &str = r"
   with a last sentence to `back-c<id>@discord`. Pager mail, a poke or a hook in your terminal
   is not their return. A closed room never opens again. Do not open a new one until they ask
   for it in the terminal.
-";
-
-/// The Discord catalog supported for agent composition.
-///
-/// # Errors
-///
-/// When the pruned catalog does not satisfy the core catalog rules.
-pub fn discord_catalog() -> Result<Catalog, A2uiError> {
-    let full = catalog();
-    let supported = full
-        .components()
-        .keys()
-        .filter(|name| name.as_str() != "File")
-        .cloned()
-        .collect();
-    transform(&full, &[Transformer::Components(supported)])
-}
+"#;
 
 /// The installed meolli skill, with an example checked through the real renderer.
 ///
@@ -107,7 +121,7 @@ pub fn discord_catalog() -> Result<Catalog, A2uiError> {
 ///
 /// Propagates validation errors from the catalog, examples or generated skill.
 pub fn discord_skill() -> Result<Skill, A2uiError> {
-    let catalog = discord_catalog()?;
+    let catalog = catalog();
     let example = json!([{
         "version": "1.0",
         "createSurface": {"surfaceId": "review", "catalogId": catalog.id(), "components": [
@@ -117,14 +131,52 @@ pub fn discord_skill() -> Result<Skill, A2uiError> {
             {"id": "ack", "component": "Button", "label": "Acknowledge", "action": {"event": {"name": "acknowledge"}}}
         ]}
     }]);
-    processor()
-        .process(&example)
-        .map_err(|failure| failure.error)?;
-    let snippet = prompt_snippet(&[catalog], &[example], None)?;
+    let explorer = explorer(catalog.id());
+    for example in [&example, &explorer] {
+        processor()
+            .process(example)
+            .map_err(|failure| failure.error)?;
+    }
+    let snippet = prompt_snippet(&[catalog], &[example, explorer], None)?;
     Skill::new(
         "meolli",
         "Compose and send interactive surfaces to Discord through meolli.",
         &format!("{MANAGED_SKILL}\n\n{snippet}\n{INSTRUCTIONS}"),
         None,
     )
+}
+
+/// A screen with tabs, a filter, pages and details that a person moves in without the agent.
+fn explorer(catalog: &str) -> Value {
+    let set = |path: &str, value: Value| json!({"functionCall": {"@call": "setValue", "args": {"path": path, "value": value}}});
+    json!([{
+        "version": "1.0",
+        "createSurface": {"surfaceId": "tests", "catalogId": catalog, "dataModel": {
+            "tab": "results", "states": [], "page": 1, "picked": null,
+            "tests": [
+                {"name": "login", "state": "failed", "log": "Expected 200, got 500."},
+                {"name": "search", "state": "passed", "log": "12 ms"}
+            ]
+        }, "components": [
+            {"id": "root", "component": "Message", "children": ["tabs", "resultsTab", "summaryTab"]},
+            {"id": "tabs", "component": "ActionRow", "children": ["toResults", "toSummary"]},
+            {"id": "toResults", "component": "Button", "label": "Results", "action": set("/tab", json!("results"))},
+            {"id": "toSummary", "component": "Button", "label": "Summary", "action": set("/tab", json!("summary"))},
+            {"id": "summaryTab", "component": "Show", "value": "summary", "matches": {"@path": "/tab"}, "children": ["summary"]},
+            {"id": "summary", "component": "TextDisplay", "content": "1 of 2 tests failed."},
+            {"id": "resultsTab", "component": "Show", "value": "results", "matches": {"@path": "/tab"}, "children": ["filter", "list"]},
+            {"id": "filter", "component": "ActionRow", "children": ["states"]},
+            {"id": "states", "component": "StringSelect", "placeholder": "All results", "required": false, "minValues": 0, "maxValues": 2,
+                "value": {"@path": "/states"},
+                "options": [{"label": "Failed", "value": "failed"}, {"label": "Passed", "value": "passed"}]},
+            {"id": "list", "component": "Pages", "page": {"@path": "/page"}, "pageSize": 1,
+                "children": {"path": "/tests", "componentId": "test"}},
+            {"id": "test", "component": "Show", "value": {"@path": "state"}, "matches": {"@path": "/states"}, "children": ["row", "details"]},
+            {"id": "row", "component": "Section", "children": ["name"], "accessory": "open"},
+            {"id": "name", "component": "TextDisplay", "content": {"@path": "name"}},
+            {"id": "open", "component": "Button", "label": "Log", "action": set("/picked", json!({"@path": "name"}))},
+            {"id": "details", "component": "Show", "value": {"@path": "name"}, "matches": {"@path": "/picked"}, "whenEmpty": "hide", "children": ["log"]},
+            {"id": "log", "component": "TextDisplay", "content": {"@path": "log"}}
+        ]}
+    }])
 }

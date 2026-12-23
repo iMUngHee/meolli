@@ -12,6 +12,7 @@ use meolli_store::{CallbackEffect, Checkpoint, DispatchCommit, Record, Store, Su
 use serde_json::{Value, json};
 
 use super::{Board, Live, Saved, Surfaces, render, report_for, restore, snapshot};
+use crate::files::show_held;
 use crate::runtime::access::Access;
 use crate::runtime::{Result, now_ms};
 
@@ -137,6 +138,7 @@ impl Surfaces {
                 saved.delivered_revision = Some(saved.revision);
                 store.save_surface(&saved.change(scope)?)?;
             }
+            live.before = shown_until_upload(&live.saved, &response);
             live.saved = saved;
         }
         drop(board);
@@ -175,6 +177,11 @@ impl Surfaces {
                         continue;
                     }
                     response.callback = json!({"type":6});
+                } else if let Some((_, live)) = found
+                    && !show_held(&mut response.callback, &live.saved.held)
+                {
+                    // An answer cannot upload. The edit that follows does.
+                    response.callback = json!({"type":6});
                 }
             }
             return Ok((board, scope, response));
@@ -201,6 +208,16 @@ fn find<'a>(
                 5 => saved.modals.contains_key(custom),
                 _ => false,
             }
+    })
+}
+
+/// What the message goes on showing after a press that needs an upload first. A press that the
+/// agent hears of has none, because it cannot be taken back.
+fn shown_until_upload(saved: &Saved, response: &Response) -> Option<Saved> {
+    let waits = response.applied && response.callback["type"] == 6 && response.outbound.is_none();
+    waits.then(|| Saved {
+        delivered_revision: Some(saved.revision),
+        ..saved.clone()
     })
 }
 

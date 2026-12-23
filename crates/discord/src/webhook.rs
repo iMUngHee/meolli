@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
-    ChannelKind, DiscordClient, Error, Receipt, Snowflake, User, marker, mention_settings,
+    ChannelKind, DiscordClient, Error, Outgoing, Receipt, Snowflake, User, marker, new_message,
 };
 
 const NAME: &str = "meolli";
@@ -106,41 +106,43 @@ impl DiscordClient {
     ///
     /// # Errors
     /// A privacy refusal, invalid body, Discord rejection or uncertain create.
-    pub fn speak_in(
+    pub fn speak_in<'a>(
         &self,
         place: Snowflake,
-        body: &Value,
+        message: impl Into<Outgoing<'a>>,
         voice: &Voice,
     ) -> Result<Receipt, Error> {
-        marker(body)?;
-        let mut fields = body.as_object().ok_or(Error::MissingMarker)?.clone();
-        fields
-            .entry("allowed_mentions")
-            .or_insert_with(mention_settings);
-        fields.insert("username".into(), json!(voice.name));
+        let message = message.into();
+        let mut body = new_message(message)?;
+        body["username"] = json!(voice.name);
         if let Some(face) = &voice.face {
-            fields.insert("avatar_url".into(), json!(face));
+            body["avatar_url"] = json!(face);
         }
+        let message = Outgoing {
+            body: &body,
+            ..message
+        };
         let mut query = self.thread_query(place)?;
         query.push(("wait", "true".into()));
         let path = format!("/webhooks/{}/{}", voice.hook.id, voice.hook.token);
-        let result = self.mutate(place, &Method::POST, &path, &query, &Value::Object(fields));
+        let result = self.mutate(place, &Method::POST, &path, &query, message);
         self.forget_lost_hook(&voice.hook, &result);
-        Ok(Receipt { id: result?.id })
+        result
     }
 
     /// Edits a message posted with [`speak_in`](Self::speak_in), which the bot itself cannot.
     ///
     /// # Errors
     /// A changed marker, a privacy refusal, Discord rejection or transport failure.
-    pub fn edit_spoken(
+    pub fn edit_spoken<'a>(
         &self,
         place: Snowflake,
         id: Snowflake,
         sent: u32,
-        body: &Value,
+        message: impl Into<Outgoing<'a>>,
     ) -> Result<Receipt, Error> {
-        if marker(body)? != sent {
+        let message = message.into();
+        if marker(message.body)? != sent {
             return Err(Error::ChangedMarker);
         }
         // A new webhook could not edit what the lost one posted.
@@ -152,7 +154,7 @@ impl DiscordClient {
                 detail: None,
             })?;
         let path = format!("/webhooks/{}/{}/messages/{id}", hook.id, hook.token);
-        let result = self.edit_at(place, id, &path, &self.thread_query(place)?, body);
+        let result = self.edit_at(place, id, &path, &self.thread_query(place)?, message);
         self.forget_lost_hook(&hook, &result);
         result
     }

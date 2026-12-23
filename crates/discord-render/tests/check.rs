@@ -265,6 +265,27 @@ fn vanishing_section(accessory: &str) -> Value {
     )
 }
 
+fn file(id: &str, url: &str) -> Value {
+    json!({"id": id, "component": "File", "url": url})
+}
+
+/// The reference to the `n`th file a session attached.
+fn attached(n: usize) -> String {
+    format!("meolli-file:{n:024x}/a.pdf")
+}
+
+/// A gallery of ten attached images and a file, `different` of them not the same.
+fn files(gallery: usize, different: usize) -> Value {
+    let items: Vec<_> = (1..=gallery).map(|n| json!({"url": attached(n)})).collect();
+    message(
+        &["shots", "f"],
+        &[
+            json!({"id": "shots", "component": "MediaGallery", "items": items}),
+            file("f", &attached(different)),
+        ],
+    )
+}
+
 fn thumbnail(url: &str) -> Value {
     json!({"id": "thumb", "component": "Thumbnail", "url": url})
 }
@@ -792,8 +813,38 @@ fn cases() -> Vec<Case> {
                     json!({"id": "f", "component": "File", "url": "https://example.com/a.pdf"}),
                 ],
             ),
+            "/components/2/url",
+            "meolli attach",
+        ),
+        refuse(
+            "file",
+            message(&["f"], &[file("f", "meolli-file:../../token/a.pdf")]),
+            "/components/1/url",
+            "meolli attach",
+        ),
+        accept("file", message(&["f"], &[file("f", &attached(1))])),
+        accept(
+            "file",
+            section(&["t"], "thumb", &[text("t", "x"), thumbnail(&attached(1))]),
+        ),
+        refuse(
+            "file",
+            message(
+                &["row"],
+                &[
+                    json!({"id": "row", "component": "ActionRow", "children": ["b"]}),
+                    json!({"id": "b", "component": "Button", "label": "x", "style": "link", "url": attached(1)}),
+                ],
+            ),
+            "/components/2/url",
+            "must use https",
+        ),
+        accept("file.count", files(10, 10)),
+        refuse(
+            "file.count",
+            files(10, 11),
             "/components/2",
-            "not supported yet",
+            "at most 10 attached files",
         ),
         refuse(
             "message.empty",

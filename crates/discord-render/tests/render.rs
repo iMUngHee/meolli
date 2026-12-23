@@ -626,7 +626,7 @@ fn goldens_cover_every_rendered_component() {
         }
     }
     let expected: BTreeSet<u64> = [
-        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 17, 18, 19, 21, 22, 23, 24, 25, 26, 28,
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 17, 18, 19, 21, 22, 23, 24, 25, 26, 28,
     ]
     .into();
     assert_eq!(types, expected);
@@ -709,7 +709,7 @@ fn a_new_revision_changes_only_the_tokens() {
         old[0],
         format!(
             "{MARKER}.1.{}",
-            first.body["components"][0]["components"][5]["components"][0]["id"]
+            first.body["components"][0]["components"][6]["components"][0]["id"]
         )
     );
     let paths = |r: &meolli_discord_render::Rendered| {

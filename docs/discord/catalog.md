@@ -8,7 +8,7 @@ How meolli defines the Discord components reference as one A2UI v1.0 catalog, fi
 - **One surface is one Discord message.** The surface's `root` is a `Message`; its children are the message's top-level components. A `Modal` sits where its trigger, a button or menu item, appears and is sent as an interaction response when that is clicked.
 - **Agents never set Discord plumbing.** `type`, `id` and `custom_id` are assigned by the renderer. Selection and input state lives in the data model through bindings, not in per-option `default` flags.
 - **Two layers of validation.** The core checks the A2UI schema and the type-level nesting rules (`allowedParents`, `allowedChildren`). A Discord check run on the resolved candidate tree before commit enforces slot rules and Discord's counts and lengths. Both report A2UI `error` messages, so an agent fixes either kind the same way.
-- **Support scope.** Every type and field is decided below. Two parts are defined in the catalog but their rendering is decided elsewhere: `File` needs uploaded bytes ([renderer.md](renderer.md)), and the display names in select `resolved` data are left out of the first version.
+- **Support scope.** Every type and field is decided below. The bytes a `File` shows are uploaded from a copy the session attached ([renderer.md](renderer.md#files)). The display names in select `resolved` data are left out.
 
 ## Components
 
@@ -28,7 +28,7 @@ How meolli defines the Discord components reference as one A2UI v1.0 catalog, fi
 | `TextDisplay` | 10 | message, modal | `Message`, `Container`, `CollapsibleItem`, `Section`, `Modal`, `Show`, `Pages` | none | Include |
 | `Thumbnail` | 11 | message | `Section` | none | Include |
 | `MediaGallery` | 12 | message | `Message`, `Container`, `CollapsibleItem`, `Show`, `Pages` | none | Include |
-| `File` | 13 | message | `Message`, `Container`, `CollapsibleItem`, `Show`, `Pages` | none | Defined; rendering decided in [renderer.md](renderer.md) |
+| `File` | 13 | message | `Message`, `Container`, `CollapsibleItem`, `Show`, `Pages` | none | Include |
 | `Separator` | 14 | message | `Message`, `Container`, `CollapsibleItem`, `Show`, `Pages` | none | Include |
 | `Container` | 17 | message | `Message`, `Show`, `Pages` | `ActionRow`, `TextDisplay`, `Section`, `MediaGallery`, `Separator`, `File`, `Collapsible`, `Show`, `Pages` | Include |
 | `Label` | 18 | modal | `Modal` | `TextInput`, `StringSelect`, `UserSelect`, `RoleSelect`, `MentionableSelect`, `ChannelSelect`, `FileUpload`, `RadioGroup`, `CheckboxGroup`, `Checkbox`, `ColorPicker` | Include |
@@ -370,12 +370,13 @@ A message that uses each rendered component type once or more while keeping ever
     "dataModel": {"page": 1, "name": "", "kind": null, "tags": [], "agree": false, "color": null, "files": [], "pick": [], "users": [], "roles": [], "mentions": [], "channels": []},
     "components": [
       {"id": "root", "component": "Message", "children": ["card", "pickRow", "userRow", "roleRow", "mentionRow", "channelRow"]},
-      {"id": "card", "component": "Container", "accentColor": 3447003, "children": ["intro", "about", "gallery", "changes", "details", "actions"]},
+      {"id": "card", "component": "Container", "accentColor": 3447003, "children": ["intro", "about", "gallery", "report", "changes", "details", "actions"]},
       {"id": "intro", "component": "TextDisplay", "content": "## Release checklist"},
       {"id": "about", "component": "Section", "children": ["aboutText"], "accessory": "logo"},
       {"id": "aboutText", "component": "TextDisplay", "content": "Build 412 passed all checks."},
       {"id": "logo", "component": "Thumbnail", "url": "https://example.com/logo.png", "description": "Project logo", "size": "small"},
       {"id": "gallery", "component": "MediaGallery", "items": [{"url": "https://example.com/before.png", "description": "Before"}, {"url": "https://example.com/after.png", "description": "After", "spoiler": true}]},
+      {"id": "report", "component": "File", "url": "meolli-file:0123456789abcdef01234567/report.pdf"},
       {"id": "changes", "component": "Pages", "page": {"@path": "/page"}, "children": ["rule"]},
       {"id": "rule", "component": "Separator", "spacing": "small"},
       {"id": "details", "component": "Show", "value": "staging", "matches": {"@path": "/pick"}, "children": ["notes"]},
@@ -421,12 +422,12 @@ A message that uses each rendered component type once or more while keeping ever
 }
 ```
 
-### File is not supported yet
+### File from an address
 
-A file attachment in a container. Expected: schema-valid and composition-valid, rejected by the Discord check with `VALIDATION_FAILED` at `/components/2` because file attachments are not supported yet ([renderer.md](renderer.md#file-rendering)); the surface is not created.
+A file named by its web address. Expected: schema-valid and composition-valid, rejected by the Discord check with `VALIDATION_FAILED` at `/components/2/url` because meolli uploads only files that a session attached ([renderer.md](renderer.md#files)); the surface is not created.
 
-<!-- example: file-not-supported -->
-<!-- expect: file-not-supported VALIDATION_FAILED /components/2 -->
+<!-- example: file-from-web -->
+<!-- expect: file-from-web VALIDATION_FAILED /components/2/url -->
 ```json
 {
   "version": "1.0",
@@ -575,19 +576,19 @@ The `Source` column cites the field's row in `developers/components/reference.md
 | Text Display Interaction Response.id | Inbound | Read by the renderer to find the node. | reference.mdx:1607 |
 | Thumbnail.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:1689 |
 | Thumbnail.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:1690 |
-| Thumbnail.media | Represent | `url` (`DynamicString`) becomes `media.url`; only `https:` URLs. | reference.mdx:1691 |
+| Thumbnail.media | Represent | `url` (`DynamicString`) becomes `media.url`; an `https:` URL or the address of an [attached file](renderer.md#files). | reference.mdx:1691 |
 | Thumbnail.description | Represent | `description` (`DynamicString`), alt text, max 1024 characters. | reference.mdx:1692 |
 | Thumbnail.spoiler | Represent | `spoiler` (boolean). | reference.mdx:1693 |
 | Thumbnail.size | Represent | `size` enum `largeResponsive`, `large`, `mediumResponsive`, `medium`, `small` (Discord 0-4). | reference.mdx:1694 |
 | Media Gallery.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:1769 |
 | Media Gallery.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:1770 |
 | Media Gallery.items | Represent | `items`: a literal array or a data binding to an array of `{url, description?, spoiler?}`, 1-10 items. | reference.mdx:1771 |
-| Media Gallery Item.media | Represent | Item `url` becomes `media.url`; only `https:` URLs. | reference.mdx:1778 |
+| Media Gallery Item.media | Represent | Item `url` becomes `media.url`; an `https:` URL or the address of an [attached file](renderer.md#files). | reference.mdx:1778 |
 | Media Gallery Item.description | Represent | Item `description`, alt text, max 1024 characters. | reference.mdx:1779 |
 | Media Gallery Item.spoiler | Represent | Item `spoiler` (boolean). | reference.mdx:1780 |
 | File.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:1840 |
 | File.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:1841 |
-| File.file | Represent | `url` (`DynamicString`). Discord accepts only `attachment://` here, so the renderer must upload the bytes; whether meolli fetches an agent-given `https:` URL and attaches it is decided in renderer.md. | reference.mdx:1842 |
+| File.file | Represent | `url` (`DynamicString`), the address of an attached file ([renderer.md](renderer.md#files)). Discord accepts only `attachment://` here, which the sender fills in. | reference.mdx:1842 |
 | File.spoiler | Represent | `spoiler` (boolean). | reference.mdx:1843 |
 | File.name | Exclude | Response-only; Discord ignores it in requests. | reference.mdx:1844 |
 | File.size | Exclude | Response-only; Discord ignores it in requests. | reference.mdx:1845 |
@@ -734,7 +735,7 @@ One read-only command checks that every component type in the pinned reference h
 - the full catalog document against the same rules, with `component` required in every component and each component listed once in `anyComponent`, and against this document: the component names and their `allowedParents` and `allowedChildren` equal [Components](#components), every Represent row in [Field decisions](#field-decisions) has its property, every input in [Input values and actions](#input-values-and-actions) binds `value` as a `DataBinding`, and the excerpt's components equal the full catalog's apart from `description` and `title`;
 - each payload against `agent_to_renderer.json`, with the full catalog served as `catalog.json` (SP:146-153);
 - the composition rules (child `allowedParents` first, then the parent's `allowedChildren`, then the root against `Surface`);
-- two rules of the Discord check: the action row slot rule and the rejection of `File`;
+- two rules of the Discord check: the action row slot rule and the address a `File` must have;
 - each result against its `expect:` comment, exiting 1 on any difference.
 
 Run from the repository root with the pinned A2UI and Discord documentation checkouts and the full catalog document as arguments; without the catalog it exits 1. It needs `jsonschema` 4.x (for example `uv run --no-project --with 'jsonschema==4.*' python ...`).
@@ -754,7 +755,7 @@ full catalog: components=29 schema_errors=0 id_matches=True protocol=1.0 extra_r
 full catalog vs scope: table=29 missing=[] unknown=[] parent_mismatch=[] child_mismatch=[] represent=94 missing_properties=[] unmapped=[] inputs=11 bad_value=[] excerpt_drift=[]
 payload_examples=5 missing_expect=[] unknown_expect=[]
 every-component: schema_errors=0 result=accepted expected=accepted ok
-file-not-supported: schema_errors=0 result=VALIDATION_FAILED /components/2 expected=VALIDATION_FAILED /components/2 ok
+file-from-web: schema_errors=0 result=VALIDATION_FAILED /components/2/url expected=VALIDATION_FAILED /components/2/url ok
 invalid-parent: schema_errors=0 result=UNALLOWED_PARENT /components/1 expected=UNALLOWED_PARENT /components/1 ok
 over-limit: schema_errors=0 result=VALIDATION_FAILED /components/1/children expected=VALIDATION_FAILED /components/1/children ok
 valid: schema_errors=0 result=accepted expected=accepted ok

@@ -22,9 +22,8 @@ pub(crate) const MENU_LINK_STYLE: u64 = 3;
 pub(crate) const SELECTS: [u64; 5] = [3, 5, 6, 7, 8];
 
 impl Emitter {
-    /// The component `node` emits: `None` for a node that is not resolved, a `File` (the
-    /// Discord check refuses it, `docs/discord/renderer.md`, "`File` rendering") and a
-    /// `Message` below the root.
+    /// The component `node` emits: `None` for a node that is not resolved and a `Message`
+    /// below the root.
     pub(crate) fn emit(&mut self, node: &Node) -> Option<Value> {
         if node.state != NodeState::Resolved {
             return None;
@@ -80,6 +79,10 @@ impl Emitter {
                 put(&mut out, "size", size);
             }
             "MediaGallery" => put(&mut out, "items", gallery_items(node)),
+            "File" => {
+                put(&mut out, "file", string(node, "url").as_deref().map(media));
+                put(&mut out, "spoiler", boolean(node, "spoiler"));
+            }
             "Separator" => {
                 put(&mut out, "divider", boolean(node, "divider"));
                 let spacing = match string(node, "spacing").as_deref() {
@@ -366,6 +369,7 @@ fn discord_type(kind: &str) -> Option<u64> {
         "TextDisplay" => 10,
         "Thumbnail" => 11,
         "MediaGallery" => 12,
+        "File" => 13,
         "Separator" => 14,
         "Container" => 17,
         "Label" => 18,

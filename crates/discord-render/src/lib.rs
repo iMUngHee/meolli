@@ -8,6 +8,7 @@
 
 mod check;
 mod component;
+mod files;
 mod inbound;
 mod interact;
 mod render;
@@ -23,6 +24,7 @@ pub use check::{
     DiscordCheck, MAX_ACTION_BYTES, MAX_COMPONENTS, MAX_DATA_MODEL_BYTES, check_action,
     check_partial_components, check_partial_data, processor,
 };
+pub use files::{FileRef, MAX_FILES, show_uploads, shown_files};
 pub use inbound::token;
 pub use interact::{ControlEntry, Form, ModalEntry, Origin, Outbound, Response, click, submit};
 pub use render::{
