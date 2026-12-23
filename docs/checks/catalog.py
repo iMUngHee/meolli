@@ -106,6 +106,9 @@ STRUCT = {'Action Row': [('ActionRow', None)], 'Button': [('Button', None)], 'St
           'Label': [('Label', None)], 'File Upload': [('FileUpload', None)], 'Radio Group': [('RadioGroup', None)],
           'Radio Group Option': [('RadioGroup', 'options')], 'Checkbox Group': [('CheckboxGroup', None)],
           'Checkbox Group Option': [('CheckboxGroup', 'options')], 'Checkbox': [('Checkbox', None)],
+          'Collapsible': [('Collapsible', None)], 'Collapsible Item': [('CollapsibleItem', None)],
+          'Overflow Menu': [('OverflowMenu', None)], 'Overflow Menu Group': [('MenuActionItem', None)],
+          'Menu Action Item': [('MenuActionItem', None)], 'Color Picker': [('ColorPicker', None)],
           'Unfurled Media Item': [('Thumbnail', None), ('MediaGallery', 'items'), ('File', None)]}
 def item_properties(schema):
     for branch in [schema] + schema.get('oneOf', []):

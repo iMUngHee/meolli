@@ -2,7 +2,7 @@
 
 What meolli implements of the Discord Gateway and REST API to receive people's messages and interactions and to post, edit and retire surface messages. Facts are cited against the pinned Discord documentation source (see [the source baseline](../README.md#source-baseline)).
 
-**How to read citations:** `events/gateway.mdx:101-118` means lines 101-118 of `developers/events/gateway.mdx` in https://github.com/discord/discord-api-docs at commit `bb64849`. The same page is published at https://docs.discord.com/developers/events/gateway (same path, without `.mdx`). Line numbers refer to the pinned commit, not to the live site.
+**How to read citations:** `events/gateway.mdx:101-118` means lines 101-118 of `developers/events/gateway.mdx` in https://github.com/discord/discord-api-docs at commit `5d4d536`. The same page is published at https://docs.discord.com/developers/events/gateway (same path, without `.mdx`). Line numbers refer to the pinned commit, not to the live site.
 
 ## Summary
 
@@ -36,12 +36,12 @@ What meolli implements of the Discord Gateway and REST API to receive people's m
 When a session cannot be resumed (op 9 `d: false`, or a restart after the session timed out), events in between are lost from the Gateway and are recovered from REST:
 
 1. **Durable before seen.** A person's message counts as processed only after its pager record is stored ([relay-peer.md](../pager/relay-peer.md#records-meolli-writes-discord-to-pager)). A live message is stored together with the Resume checkpoint before its place is checked. The check runs outside the lane that answers interactions: a served place releases the message to pager and moves the place's cursor, a refusal deletes the message with its content, and a temporary failure keeps it, and the messages behind it in the same place, for a retry. Each served place keeps this cursor: the highest message ID up to which every message has a checked record. A crash before storing leaves the cursor behind the message, so it is read again.
-2. **Backfill, oldest first.** On every fresh Identify, for each served channel, thread and DM, meolli pages through `GET /channels/{id}/messages?after={cursor}` (100 per page) until it reaches the newest message, processing messages in ascending ID order and deduplicating by ID (resources/message.mdx:935-953). A gap longer than 100 messages is simply several pages. A place without a cursor starts at the moment meolli first served the home channel, which is stored once, when the service starts; messages from before are not delivered, neither from history nor from a resumed session. The start is not a thread's own ID, because the first message of a forum post has that ID (topics/threads.mdx:224). What only a server served as a whole adds, which is everything except the home channel, its public threads and DMs, starts at the first service start after the opening. When the service starts for the home channel alone, that moment is forgotten, so what was written in the rest of the server while it was closed stays unread after it is opened again, also where a cursor is older.
+2. **Backfill, oldest first.** On every fresh Identify, for each served channel, thread and DM, meolli pages through `GET /channels/{id}/messages?after={cursor}` (100 per page) until it reaches the newest message, processing messages in ascending ID order and deduplicating by ID (resources/message.mdx:935-953). A gap longer than 100 messages is simply several pages. A place without a cursor starts at the moment meolli first served the home channel, which is stored once, when the service starts; messages from before are not delivered, neither from history nor from a resumed session. The start is not a thread's own ID, because the first message of a forum post has that ID (topics/threads.mdx:226). What only a server served as a whole adds, which is everything except the home channel, its public threads and DMs, starts at the first service start after the opening. When the service starts for the home channel alone, that moment is forgotten, so what was written in the rest of the server while it was closed stays unread after it is opened again, also where a cursor is older.
 3. **Live events wait.** While a place is being backfilled, live `MESSAGE_CREATE` events for it are buffered and merged in ID order afterwards, so a live event cannot move the cursor past unread history. Each place is settled by itself: a place that is gone (404) loses its cursor, one that is refused is reported and skipped, and a temporary failure is retried after 1 s doubling to 60 s while the other places go on. When the threads cannot be listed, the channel, the threads meolli already knows and every place with a waiting live message are still read. No listing contains DMs, so meolli opens the DM channel of each allowed person to find its ID. A person whose channel is refused is skipped, and a temporary failure is retried without holding back the others. Recovery ends only when no live message waits for its place to be read.
 4. **Archived threads.** Threads archived during the gap are not in `GUILD_CREATE`; meolli lists them with `GET /channels/{id}/threads/archived/public` (resources/channel.mdx:804) for each served channel with threads, and with `/private` for text channels of a server served as a whole (or, where the bot may not manage threads, `GET /channels/{id}/users/@me/threads/archived/private` for those it is a member of, resources/channel.mdx:851), paging with `before` while the response says `has_more`, back to the oldest cursor it holds, and backfills those it serves. A channel whose list Discord refuses does not hold back the others.
 5. **Unreadable history.** Without `READ_MESSAGE_HISTORY` Discord returns an empty list instead of an error (resources/message.mdx:937-939). meolli checks its permissions in each served place at startup and again before each backfill, and suspends a place where it lacks the permission, reporting it instead of silently skipping messages.
 
-Interactions in the gap cannot be recovered: their tokens expired after 3 seconds (interactions/receiving-and-responding.mdx:351), and the person sees Discord's "interaction failed" and clicks again.
+Interactions in the gap cannot be recovered: their tokens expired after 3 seconds (interactions/receiving-and-responding.mdx:352), and the person sees Discord's "interaction failed" and clicks again.
 
 ## Events consumed
 
@@ -59,11 +59,11 @@ Interactions in the gap cannot be recovered: their tokens expired after 3 second
 | Place | First version | Notes |
 |---|---|---|
 | Home channel | Yes | The one configured text channel. |
-| Public thread in the home channel | Yes | Sending needs `SEND_MESSAGES_IN_THREADS`; `SEND_MESSAGES` has no effect in threads (topics/threads.mdx:73-75). |
+| Public thread in the home channel | Yes | Sending needs `SEND_MESSAGES_IN_THREADS`; `SEND_MESSAGES` has no effect in threads (topics/threads.mdx:75-77). |
 | DM with the bot | Yes, inbound and outbound | DM content arrives even without `MESSAGE_CONTENT` (events/gateway.mdx:497-501). Outbound DMs open the channel with `POST /users/@me/channels`. |
 | Other text and announcement channels | With the whole server | A message starts a thread, as in the home channel. |
-| Private thread | With the whole server | Those Discord shows to the bot: by membership or `MANAGE_THREADS` (topics/threads.mdx:77, 164). |
-| Forum and media channels | With the whole server | Each post is a thread. meolli opens none itself, because messages cannot be posted directly (topics/threads.mdx:207-226). |
+| Private thread | With the whole server | Those Discord shows to the bot: by membership or `MANAGE_THREADS` (topics/threads.mdx:79, 166). |
+| Forum and media channels | With the whole server | Each post is a thread. meolli opens none itself, because messages cannot be posted directly (topics/threads.mdx:209-228). |
 | Chat of a voice or stage channel | With the whole server | Answered in place, because it has no threads. |
 | Voice and stage calls | No | Stage 6 of the [roadmap](../roadmap.md). |
 
@@ -83,7 +83,7 @@ Which conversation maps to which channel or thread, and how a new conversation g
 
 ## Interaction responses
 
-Every interaction is answered over HTTP with `POST /interactions/{id}/{token}/callback` within 3 seconds (interactions/receiving-and-responding.mdx:332, 351, 441-452). Interactions are deduplicated by `id`, because answering twice fails with 40060 (topics/opcodes-and-status-codes.mdx:253).
+Every interaction is answered over HTTP with `POST /interactions/{id}/{token}/callback` within 3 seconds (interactions/receiving-and-responding.mdx:333, 352, 442-453). Interactions are deduplicated by `id`, because answering twice fails with 40060 (topics/opcodes-and-status-codes.mdx:253).
 
 ### Recording before answering
 
@@ -109,7 +109,7 @@ The stage 3 [manual tier](live.md) exercises the private test channel's post, ed
 | `GET /applications/@me`, `GET /applications/{id}/emojis` | Find the sessions' avatars (resources/emoji.mdx:176-201). |
 | `PUT /channels/{id}/thread-members/{user}` | Make the owner follow a new room, so that Discord shows and announces it (resources/channel.mdx:751-754). |
 | `DELETE /channels/{id}/messages/{id}` | Remove the card of a room whose thread Discord refused. |
-| Interaction callbacks of types 4 and 7 | Carry `allowed_mentions` with empty `parse` in their message data; types 6 and 9 carry no message data and no mention settings (interactions/receiving-and-responding.mdx:286-322). |
+| Interaction callbacks of types 4 and 7 | Carry `allowed_mentions` with empty `parse` in their message data; types 6 and 9 carry no message data and no mention settings (interactions/receiving-and-responding.mdx:287-323). |
 | `PATCH /channels/{id}/messages/{id}` | Edit a surface message. Only the bot can edit its messages; `IS_COMPONENTS_V2` can be set but never removed, which matches meolli never turning a surface back into plain text (resources/message.mdx:163, 1217, 1241). Every edit carries `allowed_mentions` with empty `parse`, because an edit without it re-parses mentions with the defaults (resources/message.mdx:1219). |
 | `GET /channels/{id}` | Startup check of the home channel's `permission_overwrites`; the guild and parent of a place; the name of a channel for [routing](../pager/relay-peer.md#conversations-and-agent-routing). |
 | `GET` and `POST /guilds/{id}/channels` | Find a server's channels, and create one when a session's user asked for it (resources/guild.mdx:893-935). |
@@ -124,7 +124,7 @@ The stage 3 [manual tier](live.md) exercises the private test channel's post, ed
 | `GET /channels/{id}/messages/pins`, `PUT .../pins/{message_id}` | Setup only: keep one guide pinned, found among the pins or the latest 100 messages by its author and its first component's ID 2147483647 (resources/message.mdx:1277-1312). |
 | `POST /users/@me/channels` | Open the DM channel with an allowed person, to post there or to read what was written during a gap. |
 | `POST /interactions/{id}/{token}/callback` | Interaction responses. |
-| `POST /webhooks/{application_id}/{token}` | Ephemeral follow-up messages carrying the rest of a stale-form notice when the submitted values pass 4000 characters ([renderer.md](renderer.md#stale-interactions); interactions/receiving-and-responding.mdx:419-477). |
+| `POST /webhooks/{application_id}/{token}` | Ephemeral follow-up messages carrying the rest of a stale-form notice when the submitted values pass 4000 characters ([renderer.md](renderer.md#stale-interactions); interactions/receiving-and-responding.mdx:420-478). |
 
 Not used in the first version: other follow-up uses, edits of the original interaction response, slash commands, file uploads.
 
@@ -147,7 +147,7 @@ In a server served as a whole, `meolli discord api` sends a session's own reques
 - Requests that fail with 401, 403 or 429 count toward 10,000 per 10 minutes per IP before Cloudflare blocks it (topics/rate-limits.mdx:130-142). meolli stops retrying a request that keeps failing with 401 or 403 and reports it.
 - Edits to one surface are coalesced: while an edit for a surface is in flight or waiting on a limit, later states replace the pending one, so only the newest state is sent.
 - Messages older than an hour have a separate edit budget (error 30046, topics/opcodes-and-status-codes.mdx:228). On 30046 meolli keeps the newest state pending and retries with backoff.
-- Editing in an archived thread fails (topics/threads.mdx:59; error 50083). Posting a message unarchives an unlocked thread; meolli unarchives a served thread before editing a surface in it.
+- Editing in an archived thread fails (topics/threads.mdx:59; error 50083). Posting a message unarchives an unlocked thread; meolli unarchives a served thread before editing a surface in it, which takes `SEND_MESSAGES_IN_THREADS` (topics/threads.mdx:121).
 
 ## Who speaks
 
@@ -160,7 +160,7 @@ What a session writes appears under its pager alias with an avatar; what meolli 
 
 ## Idempotent sends
 
-A send can be interrupted after Discord created the message but before meolli recorded it. Every outbound message therefore carries a **send marker**: a nonzero 31-bit integer taken from a persisted counter that is never reused, stored with the send before the request, and placed as the `id` of the message's first component. A component `id` is any 32-bit integer unique within the message, and `0` is treated as empty and replaced (components/reference.mdx:65-75), hence nonzero. The marker stays the first component's `id` through every later edit and the retirement edit, so it always identifies the message. Text-only messages are sent as one Text Display for the same reason ([relay-peer.md](../pager/relay-peer.md#records-meolli-reads-pager-to-discord)).
+A send can be interrupted after Discord created the message but before meolli recorded it. Every outbound message therefore carries a **send marker**: a nonzero 31-bit integer taken from a persisted counter that is never reused, stored with the send before the request, and placed as the `id` of the message's first component. A component `id` is any 32-bit integer unique within the message, and `0` is treated as empty and replaced (components/reference.mdx:69-79), hence nonzero. The marker stays the first component's `id` through every later edit and the retirement edit, so it always identifies the message. Text-only messages are sent as one Text Display for the same reason ([relay-peer.md](../pager/relay-peer.md#records-meolli-reads-pager-to-discord)).
 
 The time of the first create request is stored before the request and cleared again when Discord turned it down, so meolli knows which sends may exist.
 
@@ -217,7 +217,7 @@ The pager side of each round trip (relay records, ack timing, resends) is in [re
 
 1. As in round trip 4; the `FileUpload` response carries attachment IDs in `values` and their details in `data.resolved.attachments`. IDs missing from `resolved.attachments` reject the submit.
 2. meolli writes `{id, filename, url, contentType, size}` for each attachment to the bound path (`contentType` null when absent), re-renders and answers with callback type 7.
-3. The catalog guarantees the files reach the agent: the bound path is read by `Modal.action` context or the surface sets `sendDataModel` ([catalog.md](catalog.md#slot-rules-and-discord-limits)). The action carries URLs, not bytes. Discord attachment CDN URLs are signed and expire (`developers/reference.mdx:413-433`); the agent fetches promptly, and if a URL has expired it asks the person to upload again.
+3. The catalog guarantees the files reach the agent: the bound path is read by `Modal.action` context or the surface sets `sendDataModel` ([catalog.md](catalog.md#slot-rules-and-discord-limits)). The action carries URLs, not bytes. Discord attachment CDN URLs are signed and expire (`developers/reference.mdx:414-434`); the agent fetches promptly, and if a URL has expired it asks the person to upload again.
 
 ## Hypotheses
 

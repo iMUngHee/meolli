@@ -33,7 +33,7 @@ fn the_catalog_loads_with_the_core_loader() {
     let catalog = catalog();
     assert_eq!(catalog.id(), CATALOG_ID);
     assert_eq!(CATALOG_ID, "urn:meolli:catalog:discord:v1");
-    assert_eq!(catalog.components().len(), 22);
+    assert_eq!(catalog.components().len(), 27);
     let file: Value = serde_json::from_str(include_str!("../catalog/discord.json")).unwrap();
     assert_eq!(catalog.to_json(), file);
 }
@@ -117,7 +117,7 @@ fn every_rendered_type_resolves() {
         .cloned()
         .collect();
     assert_eq!(seen, expected);
-    assert_eq!(seen.len(), 21);
+    assert_eq!(seen.len(), 26);
     assert!(tree.problems.is_empty(), "{:?}", tree.problems);
 }
 

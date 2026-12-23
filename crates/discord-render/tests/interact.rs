@@ -164,6 +164,13 @@ fn tokens(body: &Value) -> Vec<String> {
         if let Some(id) = component.get("custom_id").and_then(Value::as_str) {
             out.push(id.to_owned());
         }
+        for key in ["items", "groups"] {
+            for entry in component[key].as_array().into_iter().flatten() {
+                for inner in entry["components"].as_array().into_iter().flatten() {
+                    walk(inner, out);
+                }
+            }
+        }
         for key in ["components", "accessory", "component"] {
             match component.get(key) {
                 Some(Value::Array(items)) => items.iter().for_each(|c| walk(c, out)),
@@ -741,4 +748,58 @@ fn a_select_inside_a_modal_is_written_on_submit() {
         ),
     );
     assert_notice(&mismatched, "That input could not be applied.");
+}
+
+fn color_menu() -> Session {
+    Session::new(
+        &json!({"color": 255}),
+        &json!([
+            {"id": "root", "component": "Message", "children": ["row"]},
+            {"id": "row", "component": "ActionRow", "children": ["menu"]},
+            {"id": "menu", "component": "OverflowMenu", "children": ["ping", "form"]},
+            {"id": "ping", "component": "MenuActionItem", "label": "Ping", "action": {"event": {"name": "ping"}}},
+            {"id": "form", "component": "Modal", "title": "Color", "trigger": "pick", "content": ["label"],
+             "action": {"event": {"name": "color", "context": {"color": {"@path": "/color"}}}}},
+            {"id": "pick", "component": "MenuActionItem", "label": "Color"},
+            {"id": "label", "component": "Label", "label": "Badge", "child": "color"},
+            {"id": "color", "component": "ColorPicker", "required": false, "value": {"@path": "/color"}}
+        ]),
+    )
+}
+
+#[test]
+fn a_menu_item_sends_its_action() {
+    let mut s = color_menu();
+    let item = tokens(&s.body)[0].clone();
+    let response = s.click(&item, &json!({"component_type": 26}));
+    assert_eq!(response.callback, json!({"type": 6}));
+    assert_eq!(
+        response.outbound.unwrap().action["action"]["sourceComponentId"],
+        "ping"
+    );
+}
+
+#[test]
+fn a_menu_item_opens_a_modal_with_a_color() {
+    let mut s = color_menu();
+    let item = tokens(&s.body)[1].clone();
+    let opened = s.click(&item, &json!({"component_type": 26}));
+    assert_eq!(opened.callback["type"], 9);
+    assert_eq!(
+        opened.callback["data"]["components"][0]["component"]["default"],
+        255
+    );
+    let modal = opened.callback["data"]["custom_id"].clone();
+    let answer = |value: Value| {
+        json!({"custom_id": modal, "components": [
+            {"type": 18, "id": 1, "component": {"type": 28, "id": 2, "custom_id": "2", "value": value}}]})
+    };
+    for (value, shown) in [(json!(16_711_680), "#FF0000"), (Value::Null, "(none)")] {
+        let response = s.submit("u1", MESSAGE, &answer(value.clone()));
+        assert_eq!(response.writes, [("/color".to_owned(), value.clone())]);
+        let late = s.submit("u2", MESSAGE, &answer(value));
+        assert!(unescape(&notice_text(&late)).contains(&format!("Badge: {shown}")));
+    }
+    let wrong = s.submit("u1", MESSAGE, &answer(json!("red")));
+    assert_notice(&wrong, "That input could not be applied.");
 }

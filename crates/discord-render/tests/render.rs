@@ -27,7 +27,8 @@ use common::{example, processor, surface_id};
 const MARKER: u32 = 7;
 
 /// Every golden case, one file each.
-const CASES: [&str; 12] = [
+const CASES: [&str; 13] = [
+    "menus-and-folds",
     "every-component",
     "valid-modal",
     "message-fields",
@@ -199,6 +200,106 @@ fn message_fields_payload() -> Value {
 #[test]
 fn message_fields() {
     golden("message-fields", &render_created(&message_fields_payload()));
+}
+
+#[test]
+fn menus_and_folds() {
+    let payload = create(
+        "menus-1",
+        &json!({"open": true, "notes": [{"title": "First", "text": "One"}, {"title": "Second", "text": "Two"}]}),
+        &json!([
+            {"id": "root", "component": "Message", "children": ["fold", "sec", "row"]},
+            {"id": "fold", "component": "Collapsible", "children": {"componentId": "note", "path": "/notes"}},
+            {"id": "note", "component": "CollapsibleItem", "label": {"@path": "title"}, "description": "A note",
+             "expanded": {"@path": "/open"}, "children": ["noteText", "noteRow"]},
+            {"id": "noteText", "component": "TextDisplay", "content": {"@path": "text"}},
+            {"id": "noteRow", "component": "ActionRow", "children": ["done"]},
+            {"id": "done", "component": "Button", "label": "Done", "action": {"event": {"name": "done"}}},
+            {"id": "sec", "component": "Section", "children": ["secText"], "accessory": "secMenu"},
+            {"id": "secText", "component": "TextDisplay", "content": "More"},
+            {"id": "secMenu", "component": "OverflowMenu", "children": ["single"]},
+            {"id": "single", "component": "MenuActionItem", "label": "Single", "action": {"event": {"name": "single"}}},
+            {"id": "row", "component": "ActionRow", "children": ["go", "menu"]},
+            {"id": "go", "component": "Button", "label": "Go", "action": {"event": {"name": "go"}}},
+            {"id": "menu", "component": "OverflowMenu", "children": ["a", "b", "form", "d"]},
+            {"id": "a", "component": "MenuActionItem", "label": "A", "group": "Safe", "description": "First", "emoji": {"name": "🅰"},
+             "action": {"event": {"name": "a"}}},
+            {"id": "b", "component": "MenuActionItem", "label": "B", "group": "Safe", "disabled": true, "action": {"event": {"name": "b"}}},
+            {"id": "form", "component": "Modal", "title": "Form", "trigger": "c", "content": ["colorLabel"], "action": {"event": {"name": "form"}}},
+            {"id": "c", "component": "MenuActionItem", "label": "C", "group": "Careful", "style": "danger"},
+            {"id": "colorLabel", "component": "Label", "label": "Color", "child": "color"},
+            {"id": "color", "component": "ColorPicker", "value": {"@path": "/color"}},
+            {"id": "d", "component": "MenuActionItem", "label": "D", "style": "link", "url": "https://example.com/d"}
+        ]),
+    );
+    let rendered = render_created(&payload);
+    let retired = retire(&rendered[0]["message"]);
+    for component in retired["components"].as_array().unwrap() {
+        walk(component, &mut |c| {
+            assert_eq!(
+                c["disabled"] == true,
+                c.get("custom_id").is_some(),
+                "only what acts is disabled: {c}"
+            );
+        });
+    }
+    golden("menus-and-folds", &rendered);
+}
+
+#[test]
+fn a_thumbnail_takes_every_size() {
+    let sizes = [
+        "largeResponsive",
+        "large",
+        "mediumResponsive",
+        "medium",
+        "small",
+    ];
+    for (expected, size) in sizes.iter().enumerate() {
+        let rendered = render_created(&create(
+            "size",
+            &json!({}),
+            &json!([
+                {"id": "root", "component": "Message", "children": ["sec"]},
+                {"id": "sec", "component": "Section", "children": ["t"], "accessory": "thumb"},
+                {"id": "t", "component": "TextDisplay", "content": "x"},
+                {"id": "thumb", "component": "Thumbnail", "url": "https://example.com/a.png", "size": size}
+            ]),
+        ));
+        let accessory = &rendered[0]["message"]["components"][0]["accessory"];
+        assert_eq!(accessory["size"], expected, "{size}");
+    }
+}
+
+#[test]
+fn an_empty_optional_text_is_left_out() {
+    let rendered = render_created(&create(
+        "empty",
+        &json!({"none": ""}),
+        &json!([
+            {"id": "root", "component": "Message", "children": ["fold", "row"]},
+            {"id": "fold", "component": "Collapsible", "children": ["item"]},
+            {"id": "item", "component": "CollapsibleItem", "label": "Item", "description": {"@path": "/none"}, "children": ["t"]},
+            {"id": "t", "component": "TextDisplay", "content": "x"},
+            {"id": "row", "component": "ActionRow", "children": ["menu"]},
+            {"id": "menu", "component": "OverflowMenu", "children": ["a", "b"]},
+            {"id": "a", "component": "MenuActionItem", "label": "A", "group": {"@path": "/none"}, "description": {"@path": "/none"},
+             "action": {"event": {"name": "a"}}},
+            {"id": "b", "component": "MenuActionItem", "label": "B", "action": {"event": {"name": "b"}}}
+        ]),
+    ));
+    let components = &rendered[0]["message"]["components"];
+    assert!(
+        components[0]["items"][0].get("description").is_none(),
+        "{components}"
+    );
+    let groups = components[1]["components"][0]["groups"].as_array().unwrap();
+    assert_eq!(groups.len(), 1, "{components}");
+    assert!(groups[0].get("label").is_none(), "{components}");
+    assert!(
+        groups[0]["components"][0].get("description").is_none(),
+        "{components}"
+    );
 }
 
 #[test]
@@ -495,6 +596,14 @@ fn golden_bodies() -> Vec<(String, Value, bool)> {
 
 fn walk(component: &Value, f: &mut impl FnMut(&Value)) {
     f(component);
+    // Items of a collapsible and groups of a menu are no components of their own.
+    for key in ["items", "groups"] {
+        for entry in component[key].as_array().into_iter().flatten() {
+            for inner in entry["components"].as_array().into_iter().flatten() {
+                walk(inner, f);
+            }
+        }
+    }
     for key in ["components", "accessory", "component"] {
         match component.get(key) {
             Some(Value::Array(items)) => items.iter().for_each(|c| walk(c, f)),
@@ -517,7 +626,7 @@ fn goldens_cover_every_rendered_component() {
         }
     }
     let expected: BTreeSet<u64> = [
-        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 17, 18, 19, 21, 22, 23,
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 17, 18, 19, 21, 22, 23, 24, 25, 26, 28,
     ]
     .into();
     assert_eq!(types, expected);
@@ -600,7 +709,7 @@ fn a_new_revision_changes_only_the_tokens() {
         old[0],
         format!(
             "{MARKER}.1.{}",
-            first.body["components"][0]["components"][4]["components"][0]["id"]
+            first.body["components"][0]["components"][5]["components"][0]["id"]
         )
     );
     let paths = |r: &meolli_discord_render::Rendered| {

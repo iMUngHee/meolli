@@ -14,6 +14,10 @@ use crate::render::{Emitter, Place, is_resolved};
 pub(crate) const BUTTON: u64 = 2;
 /// Discord's button style for a link button.
 pub(crate) const LINK_STYLE: u64 = 5;
+/// Discord's `type` for an item of an overflow menu.
+pub(crate) const MENU_ITEM: u64 = 26;
+/// Discord's style for a link item of an overflow menu.
+pub(crate) const MENU_LINK_STYLE: u64 = 3;
 /// Discord's `type`s for the string, user, role, mentionable and channel selects.
 pub(crate) const SELECTS: [u64; 5] = [3, 5, 6, 7, 8];
 
@@ -50,12 +54,30 @@ impl Emitter {
                 out.insert("components".into(), components.into());
                 put(&mut out, "accessory", self.child(node, "accessory"));
             }
+            "Collapsible" => {
+                let items = self.items(node);
+                out.insert("items".into(), items.into());
+            }
+            "OverflowMenu" => {
+                let groups = self.groups(node);
+                out.insert("groups".into(), groups.into());
+            }
+            "MenuActionItem" => self.menu_item(&mut out, id, node, node),
             "TextDisplay" => put(&mut out, "content", string(node, "content")),
             "Thumbnail" => {
                 put(&mut out, "media", string(node, "url").as_deref().map(media));
                 let own = value(node, "description");
                 put(&mut out, "description", alt_text(own.as_ref(), node));
                 put(&mut out, "spoiler", boolean(node, "spoiler"));
+                let size = match string(node, "size").as_deref() {
+                    Some("largeResponsive") => Some(0),
+                    Some("large") => Some(1),
+                    Some("mediumResponsive") => Some(2),
+                    Some("medium") => Some(3),
+                    Some("small") => Some(4),
+                    _ => None,
+                };
+                put(&mut out, "size", size);
             }
             "MediaGallery" => put(&mut out, "items", gallery_items(node)),
             "Separator" => {
@@ -139,23 +161,103 @@ impl Emitter {
                     out.insert("default".into(), Value::Bool(true));
                 }
             }
+            "ColorPicker" => {
+                self.control(out, id, node);
+                put(out, "required", boolean(node, "required"));
+                put(out, "default", bound(node).filter(Value::is_u64));
+            }
             _ => {}
         }
     }
 
-    /// A `Modal` in a message: its trigger button, whose clicks open the modal.
+    /// The items of a `Collapsible`. They are entries of it, not components of their own.
+    fn items(&mut self, collapsible: &Node) -> Vec<Value> {
+        let Some(Prop::Children(items)) = collapsible.props.get("children") else {
+            return Vec::new();
+        };
+        items
+            .iter()
+            .filter(|item| is_resolved(item, "CollapsibleItem"))
+            .map(|item| {
+                let mut out = Map::new();
+                put(&mut out, "label", string(item, "label"));
+                put(&mut out, "description", filled(item, "description"));
+                put(&mut out, "expanded", boolean(item, "expanded"));
+                let components = self.children(item, "children");
+                out.insert("components".into(), components.into());
+                Value::Object(out)
+            })
+            .collect()
+    }
+
+    /// The groups of an `OverflowMenu`: neighbouring items with the same `group`.
+    fn groups(&mut self, menu: &Node) -> Vec<Value> {
+        let Some(Prop::Children(items)) = menu.props.get("children") else {
+            return Vec::new();
+        };
+        let mut groups: Vec<(Option<String>, Vec<Value>)> = Vec::new();
+        for item in items {
+            let labelled = match item.props.get("trigger") {
+                Some(Prop::Child(trigger)) => trigger,
+                _ => item,
+            };
+            let label = filled(labelled, "group");
+            let Some(component) = self.emit(item) else {
+                continue;
+            };
+            match groups.last_mut() {
+                Some((last, components)) if *last == label => components.push(component),
+                _ => groups.push((label, vec![component])),
+            }
+        }
+        groups
+            .into_iter()
+            .map(|(label, components)| {
+                let mut out = Map::new();
+                put(&mut out, "label", label);
+                out.insert("components".into(), components.into());
+                Value::Object(out)
+            })
+            .collect()
+    }
+
+    /// The fields of a menu item; a click on one that is no link acts on `target`.
+    fn menu_item(&mut self, out: &mut Map<String, Value>, id: u32, node: &Node, target: &Node) {
+        let style = match string(node, "style").as_deref() {
+            Some("danger") => 2,
+            Some("link") => MENU_LINK_STYLE,
+            _ => 1,
+        };
+        out.insert("style".into(), style.into());
+        put(out, "label", string(node, "label"));
+        put(out, "description", filled(node, "description"));
+        put(out, "emoji", value(node, "emoji").filter(Value::is_object));
+        if style == MENU_LINK_STYLE {
+            put(out, "url", string(node, "url"));
+        } else {
+            self.control(out, id, target);
+        }
+        self.disabled(out, node);
+    }
+
+    /// A `Modal` in a message: its trigger, whose clicks open the modal.
     fn trigger(&mut self, modal: &Node) -> Option<Value> {
         let Some(Prop::Child(trigger)) = modal.props.get("trigger") else {
             return None;
         };
-        if !is_resolved(trigger, "Button") {
+        let item = is_resolved(trigger, "MenuActionItem");
+        if !item && !is_resolved(trigger, "Button") {
             return None;
         }
         let id = self.start(trigger);
         let mut out = Map::new();
-        out.insert("type".into(), BUTTON.into());
+        out.insert("type".into(), if item { MENU_ITEM } else { BUTTON }.into());
         out.insert("id".into(), id.into());
-        self.button(&mut out, id, trigger, modal);
+        if item {
+            self.menu_item(&mut out, id, trigger, modal);
+        } else {
+            self.button(&mut out, id, trigger, modal);
+        }
         Some(Value::Object(out))
     }
 
@@ -202,7 +304,7 @@ impl Emitter {
         put(out, "min_values", number(node, "minValues"));
         put(out, "max_values", number(node, "maxValues"));
         // Discord ignores `required` in messages, but its `min_values` rule reads it there
-        // too (reference.mdx:308), so it is passed through everywhere.
+        // too (reference.mdx:313), so it is passed through everywhere.
         put(out, "required", boolean(node, "required"));
         self.disabled(out, node);
     }
@@ -231,7 +333,7 @@ impl Emitter {
                 matches!(kind, "user" | "role").then(|| json!({"id": id, "type": kind}))
             })
             .collect();
-        // Discord's count range applies to `default_values` (reference.mdx:613), so an
+        // Discord's count range applies to `default_values` (reference.mdx:618), so an
         // empty selection sends none rather than an empty array.
         if !defaults.is_empty() {
             out.insert("default_values".into(), defaults.into());
@@ -239,7 +341,7 @@ impl Emitter {
     }
 
     /// `disabled: true` for a disabled component in a message; Discord refuses `disabled`
-    /// in a modal (reference.mdx:312).
+    /// in a modal (reference.mdx:317).
     fn disabled(&self, out: &mut Map<String, Value>, node: &Node) {
         if matches!(self.place, Place::Message(_))
             && boolean(node, "disabled") == Some(Value::Bool(true))
@@ -271,6 +373,10 @@ fn discord_type(kind: &str) -> Option<u64> {
         "RadioGroup" => 21,
         "CheckboxGroup" => 22,
         "Checkbox" => 23,
+        "Collapsible" => 24,
+        "OverflowMenu" => 25,
+        "MenuActionItem" => MENU_ITEM,
+        "ColorPicker" => 28,
         _ => return None,
     })
 }
@@ -376,6 +482,11 @@ pub(crate) fn value(node: &Node, name: &str) -> Option<Value> {
 
 pub(crate) fn string(node: &Node, name: &str) -> Option<String> {
     value(node, name).and_then(|v| v.as_str().map(str::to_owned))
+}
+
+/// An optional text that Discord takes only with at least one character.
+fn filled(node: &Node, name: &str) -> Option<String> {
+    string(node, name).filter(|text| !text.is_empty())
 }
 
 fn boolean(node: &Node, name: &str) -> Option<Value> {

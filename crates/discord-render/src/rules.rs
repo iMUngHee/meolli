@@ -155,8 +155,37 @@ impl Walker {
             }
             "ActionRow" => self.action_row(node),
             "Section" => self.section(node),
+            "Collapsible" => self.count(
+                node,
+                "/children",
+                resolved(node, "children").len(),
+                1,
+                10,
+                "A collapsible holds 1-10 items",
+            ),
+            "CollapsibleItem" => {
+                if resolved(node, "children").is_empty() {
+                    self.find(
+                        node,
+                        "/children",
+                        "A collapsible item needs at least one component",
+                    );
+                }
+                self.text_limit(node, "label", true, 100);
+                self.text_limit(node, "description", false, 100);
+            }
+            "OverflowMenu" => self.menu(node),
+            "MenuActionItem" => {
+                self.action_or_link(node, scope);
+                self.text_limit(node, "label", true, 80);
+                self.text_limit(node, "group", false, 80);
+                self.text_limit(node, "description", false, 100);
+            }
             "Modal" => self.modal(node),
-            "Button" => self.button(node, scope),
+            "Button" => {
+                self.action_or_link(node, scope);
+                self.text_limit(node, "label", false, 80);
+            }
             "TextDisplay" => {
                 if let Some(content) = self.text(node, "content", true)
                     && !links_use_https(&content)
@@ -179,6 +208,15 @@ impl Walker {
                     self.find(node, "/value", "A checkbox's bound value is a boolean");
                 }
             }
+            "ColorPicker" => {
+                if bound(node).is_some_and(|v| v.as_u64().is_none_or(|color| color > 0xFF_FFFF)) {
+                    self.find(
+                        node,
+                        "/value",
+                        "A color picker's bound value is an integer from 0 to 16777215",
+                    );
+                }
+            }
             select if SELECTS.contains(&select) => self.select(node, scope),
             _ => {}
         }
@@ -189,13 +227,13 @@ impl Walker {
         let buttons = (1..=5).contains(&children.len())
             && children
                 .iter()
-                .all(|c| is_resolved(c, "Button") || is_resolved(c, "Modal"));
+                .all(|c| is_resolved(c, "OverflowMenu") || acts_as(c, "Button"));
         let select = children.len() == 1 && is_select(children[0]);
         if !buttons && !select {
             self.find(
                 node,
                 "/children",
-                "An action row holds 1-5 buttons or modals, or exactly one select",
+                "An action row holds 1-5 buttons, overflow menus or modals opened by a button, or exactly one select",
             );
         }
     }
@@ -209,14 +247,23 @@ impl Walker {
         }
         let accessory = child(node, "accessory");
         if !accessory.is_some_and(|a| {
-            ["Button", "Thumbnail", "Modal"]
-                .iter()
-                .any(|t| is_resolved(a, t))
+            is_resolved(a, "Thumbnail") || is_resolved(a, "OverflowMenu") || acts_as(a, "Button")
         }) {
             self.find(
                 node,
                 "/accessory",
-                "A section's accessory is a button, a thumbnail or a modal",
+                "A section's accessory is a button, a thumbnail, an overflow menu or a modal opened by a button",
+            );
+        }
+    }
+
+    fn menu(&mut self, node: &Node) {
+        let items = resolved(node, "children");
+        if !(1..=8).contains(&items.len()) || !items.iter().all(|c| acts_as(c, "MenuActionItem")) {
+            self.find(
+                node,
+                "/children",
+                "An overflow menu holds 1-8 items: menu action items, or modals opened by one",
             );
         }
     }
@@ -224,12 +271,14 @@ impl Walker {
     fn modal(&mut self, node: &Node) {
         let trigger = child(node, "trigger");
         if !trigger.is_some_and(|t| {
-            is_resolved(t, "Button") && !is_link(t) && !t.props.contains_key("action")
+            (is_resolved(t, "Button") || is_resolved(t, "MenuActionItem"))
+                && !is_link(t)
+                && !t.props.contains_key("action")
         }) {
             self.find(
                 node,
                 "/trigger",
-                "A modal's trigger is a non-link button without an action",
+                "A modal's trigger is a button or menu item that is no link and has no action",
             );
         }
         let content = resolved(node, "content");
@@ -247,11 +296,12 @@ impl Walker {
         self.text_limit(node, "title", true, 45);
     }
 
-    fn button(&mut self, node: &Node, scope: &Scope) {
+    /// The action or URL a button or menu item needs.
+    fn action_or_link(&mut self, node: &Node, scope: &Scope) {
         let has_action = node.props.contains_key("action");
         if is_link(node) {
             if has_action {
-                self.find(node, "/action", "A link button has no action");
+                self.find(node, "/action", "A link has no action");
             }
             if let Some(url) = self.text(node, "url", true) {
                 self.url(node, "/url", &url, 512);
@@ -261,14 +311,13 @@ impl Walker {
                 self.find(
                     node,
                     "/action",
-                    "A button needs an action unless it opens a modal",
+                    "A button or menu item needs an action unless it opens a modal",
                 );
             }
             if node.props.contains_key("url") {
-                self.find(node, "/url", "Only a link button has a url");
+                self.find(node, "/url", "Only a link has a url");
             }
         }
-        self.text_limit(node, "label", false, 80);
     }
 
     fn thumbnail(&mut self, node: &Node) {
@@ -625,6 +674,13 @@ impl Walker {
         most: usize,
     ) -> Option<String> {
         let text = self.text(node, name, required)?;
+        if required && text.is_empty() {
+            self.find(
+                node,
+                &format!("/{name}"),
+                format!("{name} must not be empty"),
+            );
+        }
         if text_length(&text) > most {
             self.find(
                 node,
@@ -698,6 +754,13 @@ fn child<'n>(node: &'n Node, name: &str) -> Option<&'n Node> {
 
 fn is_select(node: &Node) -> bool {
     SELECTS.iter().any(|t| is_resolved(node, t))
+}
+
+/// Whether `node` is a component of type `kind`, or a modal that one opens.
+fn acts_as(node: &Node, kind: &str) -> bool {
+    is_resolved(node, kind)
+        || is_resolved(node, "Modal")
+            && child(node, "trigger").is_none_or(|trigger| is_resolved(trigger, kind))
 }
 
 fn is_link(node: &Node) -> bool {

@@ -69,6 +69,11 @@ impl Table {
             let cell: String = characters.get(from..to).ok_or(())?.iter().collect();
             Ok(cell.trim_end().to_owned())
         };
+        let tool = cell(columns.tool, columns.root)?;
+        // A person's own inbox, which no agent reads.
+        if tool == "human" {
+            return Ok(());
+        }
         let host = match cell(columns.host, columns.last)?.as_str() {
             "live" => Presence::Live,
             "unknown" => Presence::Unknown,
@@ -76,7 +81,7 @@ impl Table {
             _ => return Err(()),
         };
         // Codex sessions can share a host, so only their loaded thread shows that one runs.
-        let presence = if cell(columns.tool, columns.root)? == "codex" {
+        let presence = if tool == "codex" {
             match cell(columns.thread, characters.len())?.as_str() {
                 "active" | "idle" => Presence::Live,
                 _ => Presence::Unknown,
@@ -122,6 +127,7 @@ haki  codex   /work/meolli     unknown  2h ago    idle
 fima  codex   /work/config     live     7h ago    unknown
 tehe  codex   /work/mu         gone     5h ago    notLoaded
 zone  claude  /work/tmp        gone     6h ago    unknown
+dang  human   /work/tmp        unknown  just now  unknown
 574 older session(s) have unknown presence; use pager who --all or an exact alias.
 peers: discord (last relay 24m ago, observed locally)
 ";

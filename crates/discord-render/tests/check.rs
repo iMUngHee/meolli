@@ -5,7 +5,9 @@
 
 use std::collections::BTreeSet;
 
-use meolli_discord_render::{CATALOG_ID, MAX_ACTION_BYTES, check_action, processor};
+use meolli_discord_render::{
+    CATALOG_ID, MAX_ACTION_BYTES, check_action, check_partial_components, processor,
+};
 use serde_json::{Value, json};
 
 /// Every individual rule and limit the check and the core enforce for the Discord catalog.
@@ -16,6 +18,12 @@ const RULES: &[&str] = &[
     "file",
     "message.empty",
     "row.children",
+    "collapsible.item",
+    "menu.trigger",
+    "menu.action",
+    "menu.link-action",
+    "menu.link-url",
+    "menu.url-non-link",
     "section.children",
     "section.accessory",
     "modal.trigger",
@@ -38,6 +46,7 @@ const RULES: &[&str] = &[
     "bound.radio",
     "bound.checkbox-group",
     "bound.checkbox",
+    "bound.color",
     "bound.file-upload",
     "dynamic.type",
     "dynamic.required",
@@ -63,7 +72,15 @@ const RULES: &[&str] = &[
     "count.checkbox-options",
     "count.gallery-items",
     "count.file-types",
+    "count.collapsible-items",
+    "count.menu-items",
+    "len.item-label",
+    "len.item-text",
+    "len.menu-label",
+    "len.menu-group",
+    "len.menu-text",
     "emitted.components",
+    "emitted.nested",
     "text.message",
     "text.modal",
     "url.thumbnail",
@@ -102,7 +119,15 @@ const LIMITS: &[&str] = &[
     "count.checkbox-options",
     "count.gallery-items",
     "count.file-types",
+    "count.collapsible-items",
+    "count.menu-items",
+    "len.item-label",
+    "len.item-text",
+    "len.menu-label",
+    "len.menu-group",
+    "len.menu-text",
     "emitted.components",
+    "emitted.nested",
     "text.message",
     "text.modal",
 ];
@@ -280,6 +305,93 @@ fn upload(extra: &Value) -> Value {
     labelled(input)
 }
 
+/// A message with one collapsible of `n` items, each holding `texts` text displays.
+fn collapsible(n: usize, texts: usize, extra: &Value) -> Value {
+    let ids: Vec<String> = (0..n).map(|i| format!("i{i}")).collect();
+    let mut rest = vec![json!({"id": "fold", "component": "Collapsible", "children": ids})];
+    for id in &ids {
+        let children: Vec<String> = (0..texts).map(|t| format!("{id}t{t}")).collect();
+        rest.extend(children.iter().map(|child| text(child, "x")));
+        let mut item = json!({"id": id, "component": "CollapsibleItem", "label": "Item", "children": children});
+        item.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        rest.push(item);
+    }
+    message(&["fold"], &rest)
+}
+
+/// A row with one overflow menu of `n` items, the first one changed by `extra`.
+fn menu(n: usize, extra: &Value) -> Value {
+    let ids: Vec<String> = (0..n).map(|i| format!("m{i}")).collect();
+    let mut rest = vec![
+        row("row", &["menu"]),
+        json!({"id": "menu", "component": "OverflowMenu", "children": ids}),
+    ];
+    for (i, id) in ids.iter().enumerate() {
+        let mut item = json!({"id": id, "component": "MenuActionItem", "label": "Item", "action": {"event": {"name": "go"}}});
+        if i == 0 {
+            item.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+        }
+        rest.push(item);
+    }
+    message(&["row"], &rest)
+}
+
+/// Rows that each hold a menu of 8 items, and one text after them when `more`.
+fn menus(rows: usize, more: bool) -> Value {
+    let mut top: Vec<String> = (0..rows).map(|i| format!("r{i}")).collect();
+    let mut rest = vec![text("last", "x")];
+    for i in 0..rows {
+        let items: Vec<String> = (0..8).map(|n| format!("i{i}_{n}")).collect();
+        rest.push(row(&format!("r{i}"), &[&format!("m{i}")]));
+        rest.push(json!({"id": format!("m{i}"), "component": "OverflowMenu", "children": items}));
+        for id in items {
+            rest.push(json!({"id": id, "component": "MenuActionItem", "label": "Item", "action": {"event": {"name": "go"}}}));
+        }
+    }
+    if more {
+        top.push("last".into());
+    }
+    message(&top.iter().map(String::as_str).collect::<Vec<_>>(), &rest)
+}
+
+fn menu_link(url: &Value) -> Value {
+    let mut payload = menu(1, &json!({"style": "link", "url": url}));
+    let item = &mut payload["createSurface"]["components"][3];
+    item.as_object_mut().unwrap().remove("action");
+    if url.is_null() {
+        item.as_object_mut().unwrap().remove("url");
+    }
+    payload
+}
+
+fn bound_color(color: &Value) -> Value {
+    let mut payload =
+        labelled(json!({"id": "c", "component": "ColorPicker", "value": {"@path": "/color"}}));
+    payload["createSurface"]["dataModel"] = json!({"color": color});
+    payload
+}
+
+/// A modal in a row or menu (`holder`) whose trigger is a component of type `trigger`.
+fn triggered(holder: &str, trigger: &str) -> Value {
+    let mut rest = vec![
+        json!({"id": "form", "component": "Modal", "title": "Form", "trigger": "open", "content": ["note"],
+               "action": {"event": {"name": "form"}}}),
+        json!({"id": "open", "component": trigger, "label": "Open"}),
+        text("note", "x"),
+    ];
+    if holder == "OverflowMenu" {
+        rest.push(row("row", &["menu"]));
+        rest.push(json!({"id": "menu", "component": "OverflowMenu", "children": ["form"]}));
+    } else {
+        rest.push(row("row", &["form"]));
+    }
+    message(&["row"], &rest)
+}
+
 fn string_select(extra: &Value) -> Value {
     let mut select = json!({"id": "c", "component": "StringSelect", "options": options(2), "value": {"@path": "/pick"}});
     select
@@ -295,6 +407,190 @@ fn string_select(extra: &Value) -> Value {
 )]
 fn cases() -> Vec<Case> {
     let mut cases = vec![
+        refuse(
+            "count.collapsible-items",
+            collapsible(11, 1, &json!({})),
+            "/components/1/children",
+            "1-10 items",
+        ),
+        accept("count.collapsible-items", collapsible(10, 1, &json!({}))),
+        refuse(
+            "collapsible.item",
+            collapsible(1, 0, &json!({})),
+            "/components/2/children",
+            "at least one component",
+        ),
+        refuse(
+            "len.item-label",
+            collapsible(1, 1, &json!({"label": s(101)})),
+            "/components/3/label",
+            "at most 100",
+        ),
+        accept(
+            "len.item-label",
+            collapsible(1, 1, &json!({"label": s(100)})),
+        ),
+        refuse(
+            "len.item-label",
+            collapsible(1, 1, &json!({"label": ""})),
+            "/components/3/label",
+            "must not be empty",
+        ),
+        refuse(
+            "len.item-text",
+            collapsible(1, 1, &json!({"description": s(101)})),
+            "/components/3/description",
+            "at most 100",
+        ),
+        accept(
+            "len.item-text",
+            collapsible(1, 1, &json!({"description": s(100)})),
+        ),
+        // The collapsible and what its items hold count, the items do not: 1 + 3 * 13.
+        accept("emitted.nested", collapsible(3, 13, &json!({}))),
+        refuse(
+            "emitted.nested",
+            collapsible(4, 10, &json!({})),
+            "/components/44",
+            "at most 40 components",
+        ),
+        refuse(
+            "count.menu-items",
+            menu(9, &json!({})),
+            "/components/2/children",
+            "1-8 items",
+        ),
+        accept("count.menu-items", menu(8, &json!({}))),
+        refuse(
+            "len.menu-label",
+            menu(1, &json!({"label": s(81)})),
+            "/components/3/label",
+            "at most 80",
+        ),
+        accept("len.menu-label", menu(1, &json!({"label": s(80)}))),
+        refuse(
+            "len.menu-label",
+            menu(1, &json!({"label": ""})),
+            "/components/3/label",
+            "must not be empty",
+        ),
+        refuse(
+            "len.menu-group",
+            menu(1, &json!({"group": s(81)})),
+            "/components/3/group",
+            "at most 80",
+        ),
+        accept("len.menu-group", menu(1, &json!({"group": s(80)}))),
+        refuse(
+            "len.menu-text",
+            menu(1, &json!({"description": s(101)})),
+            "/components/3/description",
+            "at most 100",
+        ),
+        accept("len.menu-text", menu(1, &json!({"description": s(100)}))),
+        refuse(
+            "menu.action",
+            message(
+                &["row"],
+                &[
+                    row("row", &["menu"]),
+                    json!({"id": "menu", "component": "OverflowMenu", "children": ["c"]}),
+                    json!({"id": "c", "component": "MenuActionItem", "label": "Item"}),
+                ],
+            ),
+            "/components/3/action",
+            "needs an action",
+        ),
+        refuse(
+            "menu.link-action",
+            menu(1, &json!({"style": "link", "url": "https://example.com"})),
+            "/components/3/action",
+            "no action",
+        ),
+        refuse(
+            "menu.link-url",
+            menu_link(&Value::Null),
+            "/components/3/url",
+            "must resolve to text",
+        ),
+        refuse(
+            "menu.link-url",
+            menu_link(&json!("http://example.com")),
+            "/components/3/url",
+            "https",
+        ),
+        accept("menu.link-url", menu_link(&json!(https_of_len(512)))),
+        refuse(
+            "menu.url-non-link",
+            menu(1, &json!({"url": "https://example.com"})),
+            "/components/3/url",
+            "Only a link",
+        ),
+        // 4 rows with a menu of 8 items each: 4 * (1 + 1 + 8).
+        accept("emitted.nested", menus(4, false)),
+        refuse(
+            "emitted.nested",
+            menus(4, true),
+            "/components/1",
+            "at most 40 components",
+        ),
+        refuse(
+            "row.children",
+            message(
+                &["row"],
+                &[
+                    row("row", &["menu", "pick"]),
+                    json!({"id": "menu", "component": "OverflowMenu", "children": ["item"]}),
+                    json!({"id": "item", "component": "MenuActionItem", "label": "Item", "action": {"event": {"name": "go"}}}),
+                    json!({"id": "pick", "component": "StringSelect", "options": options(2), "value": {"@path": "/pick"}}),
+                ],
+            ),
+            "/components/1/children",
+            "exactly one select",
+        ),
+        refuse(
+            "section.accessory",
+            message(
+                &["sec"],
+                &[
+                    json!({"id": "sec", "component": "Section", "children": ["t"], "accessory": "form"}),
+                    text("t", "x"),
+                    json!({"id": "form", "component": "Modal", "title": "Form", "trigger": "open", "content": ["note"],
+                           "action": {"event": {"name": "form"}}}),
+                    json!({"id": "open", "component": "MenuActionItem", "label": "Open"}),
+                    text("note", "x"),
+                ],
+            ),
+            "/components/1/accessory",
+            "a modal opened by a button",
+        ),
+        accept("menu.trigger", triggered("OverflowMenu", "MenuActionItem")),
+        refuse(
+            "menu.trigger",
+            triggered("OverflowMenu", "Button"),
+            "/components/5/children",
+            "1-8 items",
+        ),
+        refuse(
+            "menu.trigger",
+            triggered("ActionRow", "MenuActionItem"),
+            "/components/4/children",
+            "An action row holds",
+        ),
+        refuse(
+            "bound.color",
+            bound_color(&json!("#ff0000")),
+            "/components/5/value",
+            "0 to 16777215",
+        ),
+        refuse(
+            "bound.color",
+            bound_color(&json!(16_777_216)),
+            "/components/5/value",
+            "0 to 16777215",
+        ),
+        accept("bound.color", bound_color(&json!(16_777_215))),
+        accept("bound.color", bound_color(&Value::Null)),
         refuse(
             "budget.components",
             components_budget(201),
@@ -417,7 +713,7 @@ fn cases() -> Vec<Case> {
                 ],
             ),
             "/components/2/trigger",
-            "trigger is a non-link button",
+            "no link and has no action",
         ),
         refuse(
             "modal.content",
@@ -447,7 +743,7 @@ fn cases() -> Vec<Case> {
                 json!({"id": "c", "component": "Button", "label": "Docs", "style": "link", "url": "https://example.com", "action": {"event": {"name": "x"}}}),
             ),
             "/components/2/action",
-            "link button has no action",
+            "link has no action",
         ),
         refuse(
             "button.link-url",
@@ -461,7 +757,7 @@ fn cases() -> Vec<Case> {
                 json!({"id": "c", "component": "Button", "label": "Go", "url": "https://example.com", "action": {"event": {"name": "x"}}}),
             ),
             "/components/2/url",
-            "Only a link button",
+            "Only a link has a url",
         ),
         refuse(
             "context.disabled",
@@ -1268,6 +1564,29 @@ fn path_cases() -> Vec<Case> {
             )),
         },
     ]
+}
+
+/// The counts that need no surface are refused before the rest of the message is known.
+#[test]
+fn a_part_alone_is_refused_for_what_it_already_breaks() {
+    for (payload, ok) in [
+        (collapsible(11, 1, &json!({})), false),
+        (collapsible(1, 0, &json!({})), false),
+        (collapsible(10, 1, &json!({})), true),
+        (menu(9, &json!({})), false),
+        (menu(8, &json!({})), true),
+    ] {
+        let components: Vec<&Value> = payload["createSurface"]["components"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .collect();
+        assert_eq!(
+            check_partial_components(&components).is_ok(),
+            ok,
+            "{payload}"
+        );
+    }
 }
 
 fn run(case: &Case) {

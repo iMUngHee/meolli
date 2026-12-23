@@ -1,11 +1,11 @@
 # Discord catalog scope
 
-How meolli defines the Discord components reference as one A2UI v1.0 catalog, field by field, against the pinned Discord documentation source (see [the source baseline](../README.md#source-baseline)). Line numbers refer to `developers/components/reference.mdx` in https://github.com/discord/discord-api-docs at commit `bb64849` (published at https://docs.discord.com/developers/components/reference) unless another file is named; other Discord paths are relative to that repository's `developers/` directory.
+How meolli defines the Discord components reference as one A2UI v1.0 catalog, field by field, against the pinned Discord documentation source (see [the source baseline](../README.md#source-baseline)). Line numbers refer to `developers/components/reference.mdx` in https://github.com/discord/discord-api-docs at commit `5d4d536` (published at https://docs.discord.com/developers/components/reference) unless another file is named; other Discord paths are relative to that repository's `developers/` directory.
 
 ## Summary
 
-- **One catalog** with catalog ID `urn:meolli:catalog:discord:v1`. It defines all 20 Discord component types plus two components that are not Discord types: `Message`, the root of a surface, and `Modal`, a popup opened from a button.
-- **One surface is one Discord message.** The surface's `root` is a `Message`; its children are the message's top-level components. A `Modal` sits where its trigger button appears and is sent as an interaction response when the button is clicked.
+- **One catalog** with catalog ID `urn:meolli:catalog:discord:v1`. It defines all 24 Discord component types plus three components that are not Discord types: `Message`, the root of a surface, `Modal`, a popup opened from a button or a menu item, and `CollapsibleItem`, one item of a `Collapsible`.
+- **One surface is one Discord message.** The surface's `root` is a `Message`; its children are the message's top-level components. A `Modal` sits where its trigger, a button or menu item, appears and is sent as an interaction response when that is clicked.
 - **Agents never set Discord plumbing.** `type`, `id` and `custom_id` are assigned by the renderer. Selection and input state lives in the data model through bindings, not in per-option `default` flags.
 - **Two layers of validation.** The core checks the A2UI schema and the type-level nesting rules (`allowedParents`, `allowedChildren`). A Discord check run on the resolved candidate tree before commit enforces slot rules and Discord's counts and lengths. Both report A2UI `error` messages, so an agent fixes either kind the same way.
 - **Support scope.** Every type and field is decided below. Two parts are defined in the catalog but their rendering is decided elsewhere: `File` needs uploaded bytes ([renderer.md](renderer.md)), and the display names in select `resolved` data are left out of the first version.
@@ -14,9 +14,9 @@ How meolli defines the Discord components reference as one A2UI v1.0 catalog, fi
 
 | Catalog component | Discord type | Used in | Allowed parents | Allowed children | Rendering |
 |---|---|---|---|---|---|
-| `Message` | none (message body) | message | `Surface` | `ActionRow`, `Section`, `TextDisplay`, `MediaGallery`, `File`, `Separator`, `Container` | Include |
-| `Modal` | none (interaction callback type 9, `developers/interactions/receiving-and-responding.mdx:316-322`) | message (trigger) and modal (content) | `ActionRow`, `Section` | `Button`, `Label`, `TextDisplay` | Include |
-| `ActionRow` | 1 | message | `Message`, `Container` | `Button`, `Modal`, `StringSelect`, `UserSelect`, `RoleSelect`, `MentionableSelect`, `ChannelSelect` | Include |
+| `Message` | none (message body) | message | `Surface` | `ActionRow`, `Section`, `TextDisplay`, `MediaGallery`, `File`, `Separator`, `Container`, `Collapsible` | Include |
+| `Modal` | none (interaction callback type 9, `developers/interactions/receiving-and-responding.mdx:317-323`) | message (trigger) and modal (content) | `ActionRow`, `Section`, `OverflowMenu` | `Button`, `MenuActionItem`, `Label`, `TextDisplay` | Include |
+| `ActionRow` | 1 | message | `Message`, `Container`, `CollapsibleItem` | `Button`, `OverflowMenu`, `Modal`, `StringSelect`, `UserSelect`, `RoleSelect`, `MentionableSelect`, `ChannelSelect` | Include |
 | `Button` | 2 | message | `ActionRow`, `Section`, `Modal` | none | Include |
 | `StringSelect` | 3 | message, modal | `ActionRow`, `Label` | none | Include |
 | `TextInput` | 4 | modal | `Label` | none | Include |
@@ -24,20 +24,25 @@ How meolli defines the Discord components reference as one A2UI v1.0 catalog, fi
 | `RoleSelect` | 6 | message, modal | `ActionRow`, `Label` | none | Include |
 | `MentionableSelect` | 7 | message, modal | `ActionRow`, `Label` | none | Include |
 | `ChannelSelect` | 8 | message, modal | `ActionRow`, `Label` | none | Include |
-| `Section` | 9 | message | `Message`, `Container` | `TextDisplay`, `Button`, `Thumbnail`, `Modal` | Include |
-| `TextDisplay` | 10 | message, modal | `Message`, `Container`, `Section`, `Modal` | none | Include |
+| `Section` | 9 | message | `Message`, `Container`, `CollapsibleItem` | `TextDisplay`, `Button`, `Thumbnail`, `Modal`, `OverflowMenu` | Include |
+| `TextDisplay` | 10 | message, modal | `Message`, `Container`, `CollapsibleItem`, `Section`, `Modal` | none | Include |
 | `Thumbnail` | 11 | message | `Section` | none | Include |
-| `MediaGallery` | 12 | message | `Message`, `Container` | none | Include |
-| `File` | 13 | message | `Message`, `Container` | none | Defined; rendering decided in [renderer.md](renderer.md) |
-| `Separator` | 14 | message | `Message`, `Container` | none | Include |
-| `Container` | 17 | message | `Message` | `ActionRow`, `TextDisplay`, `Section`, `MediaGallery`, `Separator`, `File` | Include |
-| `Label` | 18 | modal | `Modal` | `TextInput`, `StringSelect`, `UserSelect`, `RoleSelect`, `MentionableSelect`, `ChannelSelect`, `FileUpload`, `RadioGroup`, `CheckboxGroup`, `Checkbox` | Include |
+| `MediaGallery` | 12 | message | `Message`, `Container`, `CollapsibleItem` | none | Include |
+| `File` | 13 | message | `Message`, `Container`, `CollapsibleItem` | none | Defined; rendering decided in [renderer.md](renderer.md) |
+| `Separator` | 14 | message | `Message`, `Container`, `CollapsibleItem` | none | Include |
+| `Container` | 17 | message | `Message` | `ActionRow`, `TextDisplay`, `Section`, `MediaGallery`, `Separator`, `File`, `Collapsible` | Include |
+| `Label` | 18 | modal | `Modal` | `TextInput`, `StringSelect`, `UserSelect`, `RoleSelect`, `MentionableSelect`, `ChannelSelect`, `FileUpload`, `RadioGroup`, `CheckboxGroup`, `Checkbox`, `ColorPicker` | Include |
 | `FileUpload` | 19 | modal | `Label` | none | Include |
 | `RadioGroup` | 21 | modal | `Label` | none | Include |
 | `CheckboxGroup` | 22 | modal | `Label` | none | Include |
 | `Checkbox` | 23 | modal | `Label` | none | Include |
+| `Collapsible` | 24 | message | `Message`, `Container` | `CollapsibleItem` | Include |
+| `CollapsibleItem` | none (an entry of `items`) | message | `Collapsible` | `ActionRow`, `Section`, `TextDisplay`, `MediaGallery`, `File`, `Separator` | Include |
+| `OverflowMenu` | 25 | message | `ActionRow`, `Section` | `MenuActionItem`, `Modal` | Include |
+| `MenuActionItem` | 26 | message | `OverflowMenu`, `Modal` | none | Include |
+| `ColorPicker` | 28 | modal | `Label` | none | Include |
 
-The allowed parent and child lists follow the reference's child-component tables: Action Row (line 111), Section (lines 1517-1530), Container (line 1933), Label (line 2025), and the usage column of the component type table (lines 41-63). Types 15, 16 and 20 do not appear in the pinned reference and are out of scope.
+The allowed parent and child lists follow the reference's child-component tables: Action Row (line 115), Section (lines 1522-1536), Container (line 1958), Label (line 2146), and the usage column of the component type table (lines 41-67). Types 15, 16, 20 and 27 do not appear in the pinned reference and are out of scope.
 
 ## Input values and actions
 
@@ -51,11 +56,12 @@ Every input binds its current value to the data model through a `value` property
 | `RadioGroup` | string or null | modal submit |
 | `CheckboxGroup` | string array | modal submit |
 | `Checkbox` | boolean | modal submit |
+| `ColorPicker` | integer from 0 to 16777215, or null | modal submit |
 | `FileUpload` | array of `{id, filename, url, contentType, size}` from the submission's `resolved.attachments`; `contentType` is null when Discord omits it, and IDs not present in `resolved.attachments` are rejected | modal submit |
 
 Actions use the A2UI `Action` type (`common_types.json#/$defs/Action`):
 
-- `Button.action`: dispatched on click. Required for every non-link button except a `Modal.trigger`, which opens its modal instead.
+- `Button.action` and `MenuActionItem.action`: dispatched on click. Required unless the button or item is a link or a `Modal.trigger`, which opens its modal instead.
 - Select `action` (optional): dispatched after the new selection is written. A select inside a modal has no action of its own: the submit is one interaction, and `Modal.action`, whose context can read every input, reports it.
 - `Modal.action` (required): dispatched after all submitted values are written, so its context can read them.
 
@@ -67,22 +73,24 @@ The Discord check runs on the resolved candidate tree, after template expansion,
 
 Slot rules:
 
-- `Section.children`: 1-3 `TextDisplay` (line 1517). `Section.accessory`: exactly one `Button`, `Thumbnail` or `Modal` (lines 1524-1530).
-- `ActionRow.children`: 1-5 `Button` or `Modal` (each `Modal` renders its trigger button), or exactly one select (line 108).
-- `Modal.trigger`: one non-link `Button` with no `action`. `Modal.content`: 1-5 `Label` or `TextDisplay` (`developers/interactions/receiving-and-responding.mdx:322`).
+- `Section.children`: 1-3 `TextDisplay` (line 1522). `Section.accessory`: exactly one `Button`, `Thumbnail`, `OverflowMenu` or `Modal` (lines 1529-1536).
+- `ActionRow.children`: 1-5 `Button`, `OverflowMenu` or `Modal` (each `Modal` renders its trigger button), or exactly one select (line 112).
+- `Collapsible.children`: 1-10 `CollapsibleItem`s, each with at least one child (lines 2052, 2062).
+- `OverflowMenu.children`: 1-8 `MenuActionItem`s, or `Modal`s whose trigger is one (line 2651).
+- `Modal.trigger`: one non-link `Button` with no `action`, or in an `OverflowMenu` one such `MenuActionItem`. `Modal.content`: 1-5 `Label` or `TextDisplay` (`developers/interactions/receiving-and-responding.mdx:323`).
 - `Label.child`: exactly one input.
 - `Message.children`: at least one emitted component. A Components V2 message may carry only `components` and needs at least one field (`resources/message.mdx:1135`, `1137`), and its first component carries the send marker ([connection.md](connection.md#idempotent-sends)).
 - Context rules: `disabled` and `action` are rejected on selects inside a modal; `required` is ignored on selects in a message.
-- Minimums: `minValues: 0` on a select, `FileUpload` or `CheckboxGroup` requires `required: false` (reference.mdx:308, 2118, 2329), and `minValues` may not exceed `maxValues`. For entity selects, a non-empty bound selection must have between `minValues` and `maxValues` entries, because Discord's range applies to the `default_values` array (reference.mdx:613); an empty selection sends no `default_values`.
+- Minimums: `minValues: 0` on a select, `FileUpload` or `CheckboxGroup` requires `required: false` (reference.mdx:313, 2241, 2457), and `minValues` may not exceed `maxValues`. For entity selects, a non-empty bound selection must have between `minValues` and `maxValues` entries, because Discord's range applies to the `default_values` array (reference.mdx:618); an empty selection sends no `default_values`.
 - Forwarding uploads: a `FileUpload`'s bound path must be read by its `Modal.action` context or the surface must set `sendDataModel`; otherwise the uploaded files could never reach the agent.
 - Bound values: a value bound to an input must have the type in [Input values and actions](#input-values-and-actions) (or be absent, meaning nothing selected); a default that names an option not in `options`, or a mistyped value, is a `VALIDATION_FAILED` at the property's binding.
 - Dynamic values: every dynamic value the renderer reads must resolve to its type. A `DynamicString` that resolves to something other than a string is refused; `TextDisplay.content`, `Thumbnail.url`, `Label.label`, `Modal.title` and a link button's `url` must resolve to a string; a bound `options` or `items` array must hold objects of the catalog's item shape, with the same fields and types as the literal form. Without this rule the renderer would leave a field out and Discord would refuse the message.
 
 Count and length limits (line numbers in the field table below):
 
-- At most 40 components per message (line 18). The reference says "40 total components" without saying how nesting is counted, so meolli takes the conservative reading and counts every Discord component it emits, rows and containers included. A `Modal` counts as its trigger button in the message; its content is counted against the modal.
-- Text Display content: at most 4000 characters in total per message and per modal (line 1593).
-- Field lengths and item counts as listed per field: button label 80, link URL 512, select placeholder 150, select options 1-25, option label, value and description 100, text input length 0-4000, text input placeholder 100, label 45, label description 100, gallery items 1-10, alt text 1024, radio options 2-10, checkbox options 1-10, file upload 0-10, file upload file type filters at most 10 (reference.mdx:2116), modal title 45.
+- At most 40 components per message (line 18). Nested components count: the reference counts what is inside a Collapsible and each Menu Action Item (lines 2039, 2638), so meolli counts every Discord component it emits, rows and containers included. `CollapsibleItem`s and the groups of a menu are not Discord components and do not count. A `Modal` counts as its trigger in the message; its content is counted against the modal.
+- Text Display content: at most 4000 characters in total per message and per modal (line 1599).
+- Field lengths and item counts as listed per field: button label 80, link URL 512, select placeholder 150, select options 1-25, option label, value and description 100, text input length 0-4000, text input placeholder 100, label 45, label description 100, gallery items 1-10, alt text 1024, radio options 2-10, checkbox options 1-10, collapsible items 1-10 with label and description 100, menu items 1-8 with label and group 80, description 100 and link URL 512, file upload 0-10, file upload file type filters at most 10 (reference.mdx:2239), modal title 45. A required label or title must not be empty.
 - `custom_id` (1-100 characters) is generated by the renderer, which keeps it within the limit; it is not an agent-facing rule.
 
 ## Error reporting
@@ -148,14 +156,14 @@ The catalog definition for the components the payload examples use. The full cat
     "Message": {
       "type": "object",
       "allowedParents": ["Surface"],
-      "allowedChildren": ["ActionRow", "Section", "TextDisplay", "MediaGallery", "File", "Separator", "Container"],
+      "allowedChildren": ["ActionRow", "Section", "TextDisplay", "MediaGallery", "File", "Separator", "Container", "Collapsible"],
       "properties": {"component": {"const": "Message"}, "children": {"$ref": "common_types.json#/$defs/ChildList"}},
       "required": ["component", "children"]
     },
     "Container": {
       "type": "object",
       "allowedParents": ["Message"],
-      "allowedChildren": ["ActionRow", "TextDisplay", "Section", "MediaGallery", "Separator", "File"],
+      "allowedChildren": ["ActionRow", "TextDisplay", "Section", "MediaGallery", "Separator", "File", "Collapsible"],
       "properties": {
         "component": {"const": "Container"},
         "children": {"$ref": "common_types.json#/$defs/ChildList"},
@@ -166,14 +174,14 @@ The catalog definition for the components the payload examples use. The full cat
     },
     "TextDisplay": {
       "type": "object",
-      "allowedParents": ["Message", "Container", "Section", "Modal"],
+      "allowedParents": ["Message", "Container", "CollapsibleItem", "Section", "Modal"],
       "properties": {"component": {"const": "TextDisplay"}, "content": {"$ref": "common_types.json#/$defs/DynamicString"}},
       "required": ["component", "content"]
     },
     "ActionRow": {
       "type": "object",
-      "allowedParents": ["Message", "Container"],
-      "allowedChildren": ["Button", "Modal", "StringSelect", "UserSelect", "RoleSelect", "MentionableSelect", "ChannelSelect"],
+      "allowedParents": ["Message", "Container", "CollapsibleItem"],
+      "allowedChildren": ["Button", "OverflowMenu", "Modal", "StringSelect", "UserSelect", "RoleSelect", "MentionableSelect", "ChannelSelect"],
       "properties": {"component": {"const": "ActionRow"}, "children": {"$ref": "common_types.json#/$defs/ChildList"}},
       "required": ["component", "children"]
     },
@@ -197,8 +205,8 @@ The catalog definition for the components the payload examples use. The full cat
     },
     "Modal": {
       "type": "object",
-      "allowedParents": ["ActionRow", "Section"],
-      "allowedChildren": ["Button", "Label", "TextDisplay"],
+      "allowedParents": ["ActionRow", "Section", "OverflowMenu"],
+      "allowedChildren": ["Button", "MenuActionItem", "Label", "TextDisplay"],
       "properties": {
         "component": {"const": "Modal"},
         "title": {"$ref": "common_types.json#/$defs/DynamicString"},
@@ -221,7 +229,8 @@ The catalog definition for the components the payload examples use. The full cat
         "FileUpload",
         "RadioGroup",
         "CheckboxGroup",
-        "Checkbox"
+        "Checkbox",
+        "ColorPicker"
       ],
       "properties": {
         "component": {"const": "Label"},
@@ -301,7 +310,7 @@ A text input placed directly in a message. It breaks both `TextInput.allowedPare
 
 ### Over the action row limit
 
-Six buttons in one action row. Expected: schema-valid and composition-valid, rejected by the Discord check with `VALIDATION_FAILED` at `/components/1/children` because an action row holds at most 5 buttons (line 108); the surface is not created.
+Six buttons in one action row. Expected: schema-valid and composition-valid, rejected by the Discord check with `VALIDATION_FAILED` at `/components/1/children` because an action row holds at most 5 buttons (line 112); the surface is not created.
 
 <!-- example: over-limit -->
 <!-- expect: over-limit VALIDATION_FAILED /components/1/children -->
@@ -327,7 +336,7 @@ Six buttons in one action row. Expected: schema-valid and composition-valid, rej
 
 ### Every rendered component
 
-A message that uses each of the 21 rendered component types once or more while keeping every slot rule: a container with a section and thumbnail, a gallery, a separator and a row holding a button and two modals, and one row per select. Expected: accepted by the core and the Discord check.
+A message that uses each rendered component type once or more while keeping every slot rule: a container with a section and thumbnail, a gallery, a separator, a collapsible and a row holding a button, two modals and an overflow menu, and one row per select. Expected: accepted by the core and the Discord check.
 
 <!-- example: every-component -->
 <!-- expect: every-component accepted -->
@@ -337,17 +346,23 @@ A message that uses each of the 21 rendered component types once or more while k
   "createSurface": {
     "surfaceId": "every-component-1",
     "catalogId": "urn:meolli:catalog:discord:v1",
-    "dataModel": {"name": "", "kind": null, "tags": [], "agree": false, "files": [], "pick": [], "users": [], "roles": [], "mentions": [], "channels": []},
+    "dataModel": {"name": "", "kind": null, "tags": [], "agree": false, "color": null, "files": [], "pick": [], "users": [], "roles": [], "mentions": [], "channels": []},
     "components": [
       {"id": "root", "component": "Message", "children": ["card", "pickRow", "userRow", "roleRow", "mentionRow", "channelRow"]},
-      {"id": "card", "component": "Container", "accentColor": 3447003, "children": ["intro", "about", "gallery", "rule", "actions"]},
+      {"id": "card", "component": "Container", "accentColor": 3447003, "children": ["intro", "about", "gallery", "rule", "notes", "actions"]},
       {"id": "intro", "component": "TextDisplay", "content": "## Release checklist"},
       {"id": "about", "component": "Section", "children": ["aboutText"], "accessory": "logo"},
       {"id": "aboutText", "component": "TextDisplay", "content": "Build 412 passed all checks."},
-      {"id": "logo", "component": "Thumbnail", "url": "https://example.com/logo.png", "description": "Project logo"},
+      {"id": "logo", "component": "Thumbnail", "url": "https://example.com/logo.png", "description": "Project logo", "size": "small"},
       {"id": "gallery", "component": "MediaGallery", "items": [{"url": "https://example.com/before.png", "description": "Before"}, {"url": "https://example.com/after.png", "description": "After", "spoiler": true}]},
       {"id": "rule", "component": "Separator", "spacing": "small"},
-      {"id": "actions", "component": "ActionRow", "children": ["ship", "detailsForm", "extrasForm"]},
+      {"id": "notes", "component": "Collapsible", "children": ["fixes"]},
+      {"id": "fixes", "component": "CollapsibleItem", "label": "Fixes", "description": "2 changes", "children": ["fixesText"]},
+      {"id": "fixesText", "component": "TextDisplay", "content": "- Faster start\n- Fewer retries"},
+      {"id": "actions", "component": "ActionRow", "children": ["ship", "detailsForm", "extrasForm", "more"]},
+      {"id": "more", "component": "OverflowMenu", "children": ["logs", "abort"]},
+      {"id": "logs", "component": "MenuActionItem", "label": "Open the logs", "style": "link", "url": "https://example.com/logs"},
+      {"id": "abort", "component": "MenuActionItem", "label": "Abort", "group": "Careful", "style": "danger", "action": {"event": {"name": "abort"}}},
       {"id": "ship", "component": "Button", "label": "Ship", "style": "primary", "action": {"event": {"name": "ship"}}},
       {"id": "detailsForm", "component": "Modal", "title": "Details", "trigger": "openDetails", "content": ["nameLabel", "kindLabel", "detailsNote"],
        "action": {"event": {"name": "details", "context": {"name": {"@path": "/name"}, "kind": {"@path": "/kind"}}}}},
@@ -357,8 +372,8 @@ A message that uses each of the 21 rendered component types once or more while k
       {"id": "kindLabel", "component": "Label", "label": "Kind", "child": "kindChoice"},
       {"id": "kindChoice", "component": "RadioGroup", "options": [{"value": "patch", "label": "Patch"}, {"value": "minor", "label": "Minor"}], "value": {"@path": "/kind"}},
       {"id": "detailsNote", "component": "TextDisplay", "content": "Both fields are optional."},
-      {"id": "extrasForm", "component": "Modal", "title": "Extras", "trigger": "openExtras", "content": ["tagsLabel", "agreeLabel", "filesLabel"],
-       "action": {"event": {"name": "extras", "context": {"tags": {"@path": "/tags"}, "agree": {"@path": "/agree"}, "files": {"@path": "/files"}}}}},
+      {"id": "extrasForm", "component": "Modal", "title": "Extras", "trigger": "openExtras", "content": ["tagsLabel", "agreeLabel", "filesLabel", "colorLabel"],
+       "action": {"event": {"name": "extras", "context": {"tags": {"@path": "/tags"}, "agree": {"@path": "/agree"}, "files": {"@path": "/files"}, "color": {"@path": "/color"}}}}},
       {"id": "openExtras", "component": "Button", "label": "Extras", "style": "secondary"},
       {"id": "tagsLabel", "component": "Label", "label": "Tags", "child": "tagChoice"},
       {"id": "tagChoice", "component": "CheckboxGroup", "options": [{"value": "docs", "label": "Docs"}, {"value": "ops", "label": "Ops"}], "value": {"@path": "/tags"}},
@@ -366,6 +381,8 @@ A message that uses each of the 21 rendered component types once or more while k
       {"id": "agreeBox", "component": "Checkbox", "value": {"@path": "/agree"}},
       {"id": "filesLabel", "component": "Label", "label": "Screenshots", "child": "fileInput"},
       {"id": "fileInput", "component": "FileUpload", "fileTypes": ["image"], "value": {"@path": "/files"}},
+      {"id": "colorLabel", "component": "Label", "label": "Badge color", "child": "colorInput"},
+      {"id": "colorInput", "component": "ColorPicker", "required": false, "value": {"@path": "/color"}},
       {"id": "pickRow", "component": "ActionRow", "children": ["envPick"]},
       {"id": "envPick", "component": "StringSelect", "options": [{"label": "Staging", "value": "staging"}, {"label": "Production", "value": "production"}], "value": {"@path": "/pick"}},
       {"id": "userRow", "component": "ActionRow", "children": ["userPick"]},
@@ -417,214 +434,245 @@ The `Source` column cites the field's row in `developers/components/reference.md
 
 | Field | Decision | Representation or reason | Source |
 |---|---|---|---|
-| Action Row.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:106 |
-| Action Row.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:107 |
-| Action Row.components | Represent | `children` (`ChildList`). Up to 5 buttons (or `Modal` triggers) or one select; counted after template expansion by the Discord check. | reference.mdx:108 |
-| Button.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:172 |
-| Button.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:173 |
-| Button.style | Represent | `style` enum `primary`, `secondary`, `success`, `danger`, `link` (Discord 1-5). Style 6 (premium) is excluded with `sku_id`. | reference.mdx:174 |
-| Button.label | Represent | `label` (`DynamicString`), max 80 characters, checked after resolution. | reference.mdx:175 |
-| Button.emoji | Represent | `emoji` object (`id`, `name`, `animated`), literal only. | reference.mdx:176 |
-| Button.custom_id | Renderer | The renderer generates `custom_id` (1-100 characters) to encode surface, node and template instance; agents never set it. | reference.mdx:177 |
-| Button.sku_id | Exclude | Premium buttons need app monetization; meolli has none. | reference.mdx:178 |
-| Button.url | Represent | `url` (`DynamicString`), max 512 characters, required for and only for `style: link`. A link button carries no `action`. | reference.mdx:179 |
-| Button.disabled | Represent | `disabled` (`DynamicBoolean`). Message only. | reference.mdx:180 |
-| String Select.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:298 |
-| String Select.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:299 |
-| String Select.custom_id | Renderer | The renderer generates `custom_id` (1-100 characters) to encode surface, node and template instance; agents never set it. | reference.mdx:300 |
-| String Select.options | Represent | `options`: a literal array or a data binding to an array of `{label, value, description?, emoji?}`, 1-25 items. Selected values are the `value` binding below, not per-option flags. | reference.mdx:301 |
-| String Select.placeholder | Represent | `placeholder` (`DynamicString`), max 150 characters. | reference.mdx:302 |
-| String Select.min_values | Represent | `minValues` (integer 0-25). `0` is only valid when `required` is false. | reference.mdx:303 |
-| String Select.max_values | Represent | `maxValues` (integer 1-25). | reference.mdx:304 |
-| String Select.required | Represent | `required` (boolean). Meaningful only inside a `Label` in a modal; ignored in messages. | reference.mdx:305 |
-| String Select.disabled | Represent | `disabled` (`DynamicBoolean`). Message only; Discord rejects it in modals. | reference.mdx:306 |
-| Select Option.label | Represent | Option `label`, max 100 characters. | reference.mdx:319 |
-| Select Option.value | Represent | Option `value`, max 100 characters. | reference.mdx:320 |
-| Select Option.description | Represent | Option `description`, max 100 characters. | reference.mdx:321 |
-| Select Option.emoji | Represent | Option `emoji`, same shape as `Button.emoji`. | reference.mdx:322 |
-| Select Option.default | Renderer | Set by the renderer for options whose `value` is in the bound selection. | reference.mdx:323 |
-| String Select Interaction Response.type | Inbound | Read by the renderer to identify the submitted component. | reference.mdx:330 |
-| String Select Interaction Response.component_type | Inbound | Read by the renderer to identify the clicked component. | reference.mdx:331 |
-| String Select Interaction Response.id | Inbound | Read by the renderer to find the node. | reference.mdx:332 |
-| String Select Interaction Response.custom_id | Inbound | Decoded by the renderer to find surface, node and instance. | reference.mdx:333 |
-| String Select Interaction Response.values | Inbound | Written to the bound `value` path (F-CORE-17), then the select `action` runs if declared. | reference.mdx:334 |
-| Text Input.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:499 |
-| Text Input.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:500 |
-| Text Input.custom_id | Renderer | The renderer generates `custom_id` (1-100 characters) to encode surface, node and template instance; agents never set it. | reference.mdx:501 |
-| Text Input.style | Represent | `style` enum `short`, `paragraph`. | reference.mdx:502 |
-| Text Input.min_length | Represent | `minLength` (0-4000). | reference.mdx:503 |
-| Text Input.max_length | Represent | `maxLength` (1-4000). | reference.mdx:504 |
-| Text Input.required | Represent | `required` (boolean). | reference.mdx:505 |
-| Text Input.value | Renderer | Prefilled from the bound `value`, which must be a data binding to a string; at most 4000 characters. | reference.mdx:506 |
-| Text Input.placeholder | Represent | `placeholder` (`DynamicString`), max 100 characters. | reference.mdx:507 |
-| Text Input Interaction Response.type | Inbound | Read by the renderer to identify the submitted component. | reference.mdx:526 |
-| Text Input Interaction Response.id | Inbound | Read by the renderer to find the node. | reference.mdx:527 |
-| Text Input Interaction Response.custom_id | Inbound | Decoded by the renderer to find surface, node and instance. | reference.mdx:528 |
-| Text Input Interaction Response.value | Inbound | Written to the bound `value` path on modal submit. | reference.mdx:529 |
-| User Select.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:609 |
-| User Select.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:610 |
-| User Select.custom_id | Renderer | The renderer generates `custom_id` (1-100 characters) to encode surface, node and template instance; agents never set it. | reference.mdx:611 |
-| User Select.placeholder | Represent | `placeholder` (`DynamicString`), max 150 characters. | reference.mdx:612 |
-| User Select.default_values | Renderer | Derived from the bound `value` (snowflake strings) when rendering. | reference.mdx:613 |
-| User Select.min_values | Represent | `minValues` (integer 0-25). `0` is only valid when `required` is false. | reference.mdx:614 |
-| User Select.max_values | Represent | `maxValues` (integer 1-25). | reference.mdx:615 |
-| User Select.required | Represent | `required` (boolean). Meaningful only inside a `Label` in a modal; ignored in messages. | reference.mdx:616 |
-| User Select.disabled | Represent | `disabled` (`DynamicBoolean`). Message only; Discord rejects it in modals. | reference.mdx:617 |
-| Select Default Value.id | Renderer | Snowflake taken from the bound selection. | reference.mdx:630 |
-| Select Default Value.type | Renderer | `user`, `role` or `channel`: fixed by the select kind for user, role and channel selects; taken from each bound entry for `MentionableSelect`. | reference.mdx:631 |
-| User Select Interaction Response.type | Inbound | Read by the renderer to identify the submitted component. | reference.mdx:638 |
-| User Select Interaction Response.component_type | Inbound | Read by the renderer to identify the clicked component. | reference.mdx:639 |
-| User Select Interaction Response.id | Inbound | Read by the renderer to find the node. | reference.mdx:640 |
-| User Select Interaction Response.custom_id | Inbound | Decoded by the renderer to find surface, node and instance. | reference.mdx:641 |
-| User Select Interaction Response.resolved | Inbound | Not written to the data model in the first version; ids only. Display names are a later option. | reference.mdx:642 |
-| User Select Interaction Response.values | Inbound | Written to the bound `value` path (F-CORE-17), then the select `action` runs if declared. | reference.mdx:643 |
-| Role Select.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:858 |
-| Role Select.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:859 |
-| Role Select.custom_id | Renderer | The renderer generates `custom_id` (1-100 characters) to encode surface, node and template instance; agents never set it. | reference.mdx:860 |
-| Role Select.placeholder | Represent | `placeholder` (`DynamicString`), max 150 characters. | reference.mdx:861 |
-| Role Select.default_values | Renderer | Derived from the bound `value` (snowflake strings) when rendering. | reference.mdx:862 |
-| Role Select.min_values | Represent | `minValues` (integer 0-25). `0` is only valid when `required` is false. | reference.mdx:863 |
-| Role Select.max_values | Represent | `maxValues` (integer 1-25). | reference.mdx:864 |
-| Role Select.required | Represent | `required` (boolean). Meaningful only inside a `Label` in a modal; ignored in messages. | reference.mdx:865 |
-| Role Select.disabled | Represent | `disabled` (`DynamicBoolean`). Message only; Discord rejects it in modals. | reference.mdx:866 |
-| Role Select Interaction Response.type | Inbound | Read by the renderer to identify the submitted component. | reference.mdx:879 |
-| Role Select Interaction Response.component_type | Inbound | Read by the renderer to identify the clicked component. | reference.mdx:880 |
-| Role Select Interaction Response.id | Inbound | Read by the renderer to find the node. | reference.mdx:881 |
-| Role Select Interaction Response.custom_id | Inbound | Decoded by the renderer to find surface, node and instance. | reference.mdx:882 |
-| Role Select Interaction Response.resolved | Inbound | Not written to the data model in the first version; ids only. Display names are a later option. | reference.mdx:883 |
-| Role Select Interaction Response.values | Inbound | Written to the bound `value` path (F-CORE-17), then the select `action` runs if declared. | reference.mdx:884 |
-| Mentionable Select.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:1078 |
-| Mentionable Select.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:1079 |
-| Mentionable Select.custom_id | Renderer | The renderer generates `custom_id` (1-100 characters) to encode surface, node and template instance; agents never set it. | reference.mdx:1080 |
-| Mentionable Select.placeholder | Represent | `placeholder` (`DynamicString`), max 150 characters. | reference.mdx:1081 |
-| Mentionable Select.default_values | Renderer | Derived from the bound `value`, an array of `{id, type}` objects with `type` `user` or `role`. | reference.mdx:1082 |
-| Mentionable Select.min_values | Represent | `minValues` (integer 0-25). `0` is only valid when `required` is false. | reference.mdx:1083 |
-| Mentionable Select.max_values | Represent | `maxValues` (integer 1-25). | reference.mdx:1084 |
-| Mentionable Select.required | Represent | `required` (boolean). Meaningful only inside a `Label` in a modal; ignored in messages. | reference.mdx:1085 |
-| Mentionable Select.disabled | Represent | `disabled` (`DynamicBoolean`). Message only; Discord rejects it in modals. | reference.mdx:1086 |
-| Mentionable Select Interaction Response.type | Inbound | Read by the renderer to identify the submitted component. | reference.mdx:1099 |
-| Mentionable Select Interaction Response.component_type | Inbound | Read by the renderer to identify the clicked component. | reference.mdx:1100 |
-| Mentionable Select Interaction Response.id | Inbound | Read by the renderer to find the node. | reference.mdx:1101 |
-| Mentionable Select Interaction Response.custom_id | Inbound | Decoded by the renderer to find surface, node and instance. | reference.mdx:1102 |
-| Mentionable Select Interaction Response.resolved | Inbound | Used to type each selected ID: IDs found in `resolved.users` are written as `{id, type: "user"}`, IDs in `resolved.roles` as `{id, type: "role"}`. | reference.mdx:1103 |
-| Mentionable Select Interaction Response.values | Inbound | Written to the bound `value` path (F-CORE-17), then the select `action` runs if declared. | reference.mdx:1104 |
-| Channel Select.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:1314 |
-| Channel Select.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:1315 |
-| Channel Select.custom_id | Renderer | The renderer generates `custom_id` (1-100 characters) to encode surface, node and template instance; agents never set it. | reference.mdx:1316 |
-| Channel Select.channel_types | Represent | `channelTypes`: literal array of Discord channel type integers, each one of the ids in `developers/resources/channel.mdx` ("Channel Types"). | reference.mdx:1317 |
-| Channel Select.placeholder | Represent | `placeholder` (`DynamicString`), max 150 characters. | reference.mdx:1318 |
-| Channel Select.default_values | Renderer | Derived from the bound `value` (snowflake strings) when rendering. | reference.mdx:1319 |
-| Channel Select.min_values | Represent | `minValues` (integer 0-25). `0` is only valid when `required` is false. | reference.mdx:1320 |
-| Channel Select.max_values | Represent | `maxValues` (integer 1-25). | reference.mdx:1321 |
-| Channel Select.required | Represent | `required` (boolean). Meaningful only inside a `Label` in a modal; ignored in messages. | reference.mdx:1322 |
-| Channel Select.disabled | Represent | `disabled` (`DynamicBoolean`). Message only; Discord rejects it in modals. | reference.mdx:1323 |
-| Channel Select Interaction Response.type | Inbound | Read by the renderer to identify the submitted component. | reference.mdx:1336 |
-| Channel Select Interaction Response.component_type | Inbound | Read by the renderer to identify the clicked component. | reference.mdx:1337 |
-| Channel Select Interaction Response.id | Inbound | Read by the renderer to find the node. | reference.mdx:1338 |
-| Channel Select Interaction Response.custom_id | Inbound | Decoded by the renderer to find surface, node and instance. | reference.mdx:1339 |
-| Channel Select Interaction Response.resolved | Inbound | Not written to the data model in the first version; ids only. Display names are a later option. | reference.mdx:1340 |
-| Channel Select Interaction Response.values | Inbound | Written to the bound `value` path (F-CORE-17), then the select `action` runs if declared. | reference.mdx:1341 |
-| Section.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:1507 |
-| Section.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:1508 |
-| Section.components | Represent | `children` (`ChildList`) of `TextDisplay`, 1-3 after expansion (Discord check). | reference.mdx:1509 |
-| Section.accessory | Represent | `accessory` (`Child`): `Button`, `Thumbnail` or `Modal` (rendered as its trigger button). Slot rule enforced by the Discord check. | reference.mdx:1510 |
-| Text Display.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:1591 |
-| Text Display.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:1592 |
-| Text Display.content | Represent | `content` (`DynamicString`), Discord markdown. Counts toward the 4000-character total per message or modal. | reference.mdx:1593 |
-| Text Display Interaction Response.type | Inbound | Read by the renderer to identify the submitted component. | reference.mdx:1600 |
-| Text Display Interaction Response.id | Inbound | Read by the renderer to find the node. | reference.mdx:1601 |
-| Thumbnail.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:1683 |
-| Thumbnail.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:1684 |
-| Thumbnail.media | Represent | `url` (`DynamicString`) becomes `media.url`; only `https:` URLs. | reference.mdx:1685 |
-| Thumbnail.description | Represent | `description` (`DynamicString`), alt text, max 1024 characters. | reference.mdx:1686 |
-| Thumbnail.spoiler | Represent | `spoiler` (boolean). | reference.mdx:1687 |
-| Media Gallery.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:1744 |
-| Media Gallery.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:1745 |
-| Media Gallery.items | Represent | `items`: a literal array or a data binding to an array of `{url, description?, spoiler?}`, 1-10 items. | reference.mdx:1746 |
-| Media Gallery Item.media | Represent | Item `url` becomes `media.url`; only `https:` URLs. | reference.mdx:1753 |
-| Media Gallery Item.description | Represent | Item `description`, alt text, max 1024 characters. | reference.mdx:1754 |
-| Media Gallery Item.spoiler | Represent | Item `spoiler` (boolean). | reference.mdx:1755 |
-| File.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:1815 |
-| File.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:1816 |
-| File.file | Represent | `url` (`DynamicString`). Discord accepts only `attachment://` here, so the renderer must upload the bytes; whether meolli fetches an agent-given `https:` URL and attaches it is decided in renderer.md. | reference.mdx:1817 |
-| File.spoiler | Represent | `spoiler` (boolean). | reference.mdx:1818 |
-| File.name | Exclude | Response-only; Discord ignores it in requests. | reference.mdx:1819 |
-| File.size | Exclude | Response-only; Discord ignores it in requests. | reference.mdx:1820 |
-| Separator.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:1877 |
-| Separator.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:1878 |
-| Separator.divider | Represent | `divider` (boolean, default true). | reference.mdx:1879 |
-| Separator.spacing | Represent | `spacing` enum `small`, `large` (Discord 1, 2). | reference.mdx:1880 |
-| Container.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:1926 |
-| Container.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:1927 |
-| Container.components | Represent | `children` (`ChildList`) of `ActionRow`, `TextDisplay`, `Section`, `MediaGallery`, `Separator`, `File`. | reference.mdx:1928 |
-| Container.accent_color | Represent | `accentColor` (integer `0x000000`-`0xFFFFFF`), literal only. | reference.mdx:1929 |
-| Container.spoiler | Represent | `spoiler` (boolean). | reference.mdx:1930 |
-| Label.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:2018 |
-| Label.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:2019 |
-| Label.label | Represent | `label` (`DynamicString`), max 45 characters. | reference.mdx:2020 |
-| Label.description | Represent | `description` (`DynamicString`), max 100 characters. | reference.mdx:2021 |
-| Label.component | Represent | `child` (`Child`): one modal input (`TextInput`, a select, `FileUpload`, `RadioGroup`, `CheckboxGroup`, `Checkbox`). | reference.mdx:2022 |
-| Label Interaction Response.type | Inbound | Read by the renderer to identify the submitted component. | reference.mdx:2045 |
-| Label Interaction Response.id | Inbound | Read by the renderer to find the node. | reference.mdx:2046 |
-| Label Interaction Response.component | Inbound | The renderer descends into the wrapped input response. | reference.mdx:2047 |
-| File Upload.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:2110 |
-| File Upload.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:2111 |
-| File Upload.custom_id | Renderer | The renderer generates `custom_id` (1-100 characters) to encode surface, node and template instance; agents never set it. | reference.mdx:2112 |
-| File Upload.min_values | Represent | `minValues` (0-10). | reference.mdx:2113 |
-| File Upload.max_values | Represent | `maxValues` (1-10). | reference.mdx:2114 |
-| File Upload.required | Represent | `required` (boolean). | reference.mdx:2115 |
-| File Upload.file_types | Represent | `fileTypes`: literal array of `image`, `video`, `audio` or dot-prefixed extensions in any letter case (`developers/reference.mdx`, "File Type Filtering"). | reference.mdx:2116 |
-| File Upload Interaction Response.type | Inbound | Read by the renderer to identify the submitted component. | reference.mdx:2127 |
-| File Upload Interaction Response.id | Inbound | Read by the renderer to find the node. | reference.mdx:2128 |
-| File Upload Interaction Response.custom_id | Inbound | Decoded by the renderer to find surface, node and instance. | reference.mdx:2129 |
-| File Upload Interaction Response.values | Inbound | Attachment ids; the renderer writes attachment metadata (id, filename, url, content type, size) from `resolved` to the bound `value` path. | reference.mdx:2130 |
-| Radio Group.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:2226 |
-| Radio Group.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:2227 |
-| Radio Group.custom_id | Renderer | The renderer generates `custom_id` (1-100 characters) to encode surface, node and template instance; agents never set it. | reference.mdx:2228 |
-| Radio Group.options | Represent | `options`: literal array or data binding, 2-10 items. | reference.mdx:2229 |
-| Radio Group.required | Represent | `required` (boolean). | reference.mdx:2230 |
-| Radio Group Option.value | Represent | Option `value`, max 100 characters. | reference.mdx:2236 |
-| Radio Group Option.label | Represent | Option `label`, max 100 characters. | reference.mdx:2237 |
-| Radio Group Option.description | Represent | Option `description`, max 100 characters. | reference.mdx:2238 |
-| Radio Group Option.default | Renderer | Set for the option whose `value` equals the bound `value` (a data binding to a string or null). | reference.mdx:2239 |
-| Radio Group Interaction Response.type | Inbound | Read by the renderer to identify the submitted component. | reference.mdx:2245 |
-| Radio Group Interaction Response.id | Inbound | Read by the renderer to find the node. | reference.mdx:2246 |
-| Radio Group Interaction Response.custom_id | Inbound | Decoded by the renderer to find surface, node and instance. | reference.mdx:2247 |
-| Radio Group Interaction Response.value | Inbound | Written to the bound `value` path (string or null). | reference.mdx:2248 |
-| Checkbox Group.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:2321 |
-| Checkbox Group.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:2322 |
-| Checkbox Group.custom_id | Renderer | The renderer generates `custom_id` (1-100 characters) to encode surface, node and template instance; agents never set it. | reference.mdx:2323 |
-| Checkbox Group.options | Represent | `options`: literal array or data binding, 1-10 items. | reference.mdx:2324 |
-| Checkbox Group.min_values | Represent | `minValues` (0-10). | reference.mdx:2325 |
-| Checkbox Group.max_values | Represent | `maxValues` (1-10). | reference.mdx:2326 |
-| Checkbox Group.required | Represent | `required` (boolean). | reference.mdx:2327 |
-| Checkbox Group Option.value | Represent | Option `value`, max 100 characters. | reference.mdx:2335 |
-| Checkbox Group Option.label | Represent | Option `label`, max 100 characters. | reference.mdx:2336 |
-| Checkbox Group Option.description | Represent | Option `description`, max 100 characters. | reference.mdx:2337 |
-| Checkbox Group Option.default | Renderer | Set for options whose `value` is in the bound `value` (a data binding to a string array). | reference.mdx:2338 |
-| Checkbox Group Interaction Response.type | Inbound | Read by the renderer to identify the submitted component. | reference.mdx:2344 |
-| Checkbox Group Interaction Response.id | Inbound | Read by the renderer to find the node. | reference.mdx:2345 |
-| Checkbox Group Interaction Response.custom_id | Inbound | Decoded by the renderer to find surface, node and instance. | reference.mdx:2346 |
-| Checkbox Group Interaction Response.values | Inbound | Written to the bound `value` path. | reference.mdx:2347 |
-| Checkbox.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:2424 |
-| Checkbox.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:2425 |
-| Checkbox.custom_id | Renderer | The renderer generates `custom_id` (1-100 characters) to encode surface, node and template instance; agents never set it. | reference.mdx:2426 |
-| Checkbox.default | Renderer | Set from the bound `value` (a data binding to a boolean). | reference.mdx:2427 |
-| Checkbox Interaction Response.type | Inbound | Read by the renderer to identify the submitted component. | reference.mdx:2437 |
-| Checkbox Interaction Response.id | Inbound | Read by the renderer to find the node. | reference.mdx:2438 |
-| Checkbox Interaction Response.custom_id | Inbound | Decoded by the renderer to find surface, node and instance. | reference.mdx:2439 |
-| Checkbox Interaction Response.value | Inbound | Written to the bound `value` path. | reference.mdx:2440 |
-| Unfurled Media Item.url | Represent | The `url` property of `Thumbnail`, gallery items and `File`; the only settable field. | reference.mdx:2515 |
-| Unfurled Media Item.proxy_url | Exclude | Response-only; Discord ignores it in requests (reference.mdx:2505, 2526). | reference.mdx:2516 |
-| Unfurled Media Item.height | Exclude | Response-only; Discord ignores it in requests (reference.mdx:2505, 2526). | reference.mdx:2517 |
-| Unfurled Media Item.width | Exclude | Response-only; Discord ignores it in requests (reference.mdx:2505, 2526). | reference.mdx:2518 |
-| Unfurled Media Item.placeholder | Exclude | Response-only; Discord ignores it in requests (reference.mdx:2505, 2526). | reference.mdx:2519 |
-| Unfurled Media Item.placeholder_version | Exclude | Response-only; Discord ignores it in requests (reference.mdx:2505, 2526). | reference.mdx:2520 |
-| Unfurled Media Item.content_type | Exclude | Response-only; Discord ignores it in requests (reference.mdx:2505, 2526). | reference.mdx:2521 |
-| Unfurled Media Item.flags | Exclude | Response-only; Discord ignores it in requests (reference.mdx:2505, 2526). | reference.mdx:2522 |
-| Unfurled Media Item.content_scan_metadata | Exclude | Response-only; Discord ignores it in requests (reference.mdx:2505, 2526). | reference.mdx:2523 |
-| Unfurled Media Item.attachment_id | Exclude | Response-only; Discord ignores it in requests (reference.mdx:2505, 2526). | reference.mdx:2524 |
-| Content Scan Metadata.flags | Exclude | Response-only. | reference.mdx:2542 |
+| Action Row.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:110 |
+| Action Row.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:111 |
+| Action Row.components | Represent | `children` (`ChildList`). Up to 5 buttons, overflow menus and `Modal` triggers, or one select; counted after template expansion by the Discord check. | reference.mdx:112 |
+| Button.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:177 |
+| Button.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:178 |
+| Button.style | Represent | `style` enum `primary`, `secondary`, `success`, `danger`, `link` (Discord 1-5). Style 6 (premium) is excluded with `sku_id`. | reference.mdx:179 |
+| Button.label | Represent | `label` (`DynamicString`), max 80 characters, checked after resolution. | reference.mdx:180 |
+| Button.emoji | Represent | `emoji` object (`id`, `name`, `animated`), literal only. | reference.mdx:181 |
+| Button.custom_id | Renderer | The renderer generates `custom_id` (1-100 characters) to encode surface, node and template instance; agents never set it. | reference.mdx:182 |
+| Button.sku_id | Exclude | Premium buttons need app monetization; meolli has none. | reference.mdx:183 |
+| Button.url | Represent | `url` (`DynamicString`), max 512 characters, required for and only for `style: link`. A link button carries no `action`. | reference.mdx:184 |
+| Button.disabled | Represent | `disabled` (`DynamicBoolean`). Message only. | reference.mdx:185 |
+| String Select.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:303 |
+| String Select.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:304 |
+| String Select.custom_id | Renderer | The renderer generates `custom_id` (1-100 characters) to encode surface, node and template instance; agents never set it. | reference.mdx:305 |
+| String Select.options | Represent | `options`: a literal array or a data binding to an array of `{label, value, description?, emoji?}`, 1-25 items. Selected values are the `value` binding below, not per-option flags. | reference.mdx:306 |
+| String Select.placeholder | Represent | `placeholder` (`DynamicString`), max 150 characters. | reference.mdx:307 |
+| String Select.min_values | Represent | `minValues` (integer 0-25). `0` is only valid when `required` is false. | reference.mdx:308 |
+| String Select.max_values | Represent | `maxValues` (integer 1-25). | reference.mdx:309 |
+| String Select.required | Represent | `required` (boolean). Meaningful only inside a `Label` in a modal; ignored in messages. | reference.mdx:310 |
+| String Select.disabled | Represent | `disabled` (`DynamicBoolean`). Message only; Discord rejects it in modals. | reference.mdx:311 |
+| Select Option.label | Represent | Option `label`, max 100 characters. | reference.mdx:324 |
+| Select Option.value | Represent | Option `value`, max 100 characters. | reference.mdx:325 |
+| Select Option.description | Represent | Option `description`, max 100 characters. | reference.mdx:326 |
+| Select Option.emoji | Represent | Option `emoji`, same shape as `Button.emoji`. | reference.mdx:327 |
+| Select Option.default | Renderer | Set by the renderer for options whose `value` is in the bound selection. | reference.mdx:328 |
+| String Select Interaction Response.type | Inbound | Read by the renderer to identify the submitted component. | reference.mdx:335 |
+| String Select Interaction Response.component_type | Inbound | Read by the renderer to identify the clicked component. | reference.mdx:336 |
+| String Select Interaction Response.id | Inbound | Read by the renderer to find the node. | reference.mdx:337 |
+| String Select Interaction Response.custom_id | Inbound | Decoded by the renderer to find surface, node and instance. | reference.mdx:338 |
+| String Select Interaction Response.values | Inbound | Written to the bound `value` path (F-CORE-17), then the select `action` runs if declared. | reference.mdx:339 |
+| Text Input.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:504 |
+| Text Input.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:505 |
+| Text Input.custom_id | Renderer | The renderer generates `custom_id` (1-100 characters) to encode surface, node and template instance; agents never set it. | reference.mdx:506 |
+| Text Input.style | Represent | `style` enum `short`, `paragraph`. | reference.mdx:507 |
+| Text Input.min_length | Represent | `minLength` (0-4000). | reference.mdx:508 |
+| Text Input.max_length | Represent | `maxLength` (1-4000). | reference.mdx:509 |
+| Text Input.required | Represent | `required` (boolean). | reference.mdx:510 |
+| Text Input.value | Renderer | Prefilled from the bound `value`, which must be a data binding to a string; at most 4000 characters. | reference.mdx:511 |
+| Text Input.placeholder | Represent | `placeholder` (`DynamicString`), max 100 characters. | reference.mdx:512 |
+| Text Input Interaction Response.type | Inbound | Read by the renderer to identify the submitted component. | reference.mdx:531 |
+| Text Input Interaction Response.id | Inbound | Read by the renderer to find the node. | reference.mdx:532 |
+| Text Input Interaction Response.custom_id | Inbound | Decoded by the renderer to find surface, node and instance. | reference.mdx:533 |
+| Text Input Interaction Response.value | Inbound | Written to the bound `value` path on modal submit. | reference.mdx:534 |
+| User Select.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:614 |
+| User Select.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:615 |
+| User Select.custom_id | Renderer | The renderer generates `custom_id` (1-100 characters) to encode surface, node and template instance; agents never set it. | reference.mdx:616 |
+| User Select.placeholder | Represent | `placeholder` (`DynamicString`), max 150 characters. | reference.mdx:617 |
+| User Select.default_values | Renderer | Derived from the bound `value` (snowflake strings) when rendering. | reference.mdx:618 |
+| User Select.min_values | Represent | `minValues` (integer 0-25). `0` is only valid when `required` is false. | reference.mdx:619 |
+| User Select.max_values | Represent | `maxValues` (integer 1-25). | reference.mdx:620 |
+| User Select.required | Represent | `required` (boolean). Meaningful only inside a `Label` in a modal; ignored in messages. | reference.mdx:621 |
+| User Select.disabled | Represent | `disabled` (`DynamicBoolean`). Message only; Discord rejects it in modals. | reference.mdx:622 |
+| Select Default Value.id | Renderer | Snowflake taken from the bound selection. | reference.mdx:635 |
+| Select Default Value.type | Renderer | `user`, `role` or `channel`: fixed by the select kind for user, role and channel selects; taken from each bound entry for `MentionableSelect`. | reference.mdx:636 |
+| User Select Interaction Response.type | Inbound | Read by the renderer to identify the submitted component. | reference.mdx:643 |
+| User Select Interaction Response.component_type | Inbound | Read by the renderer to identify the clicked component. | reference.mdx:644 |
+| User Select Interaction Response.id | Inbound | Read by the renderer to find the node. | reference.mdx:645 |
+| User Select Interaction Response.custom_id | Inbound | Decoded by the renderer to find surface, node and instance. | reference.mdx:646 |
+| User Select Interaction Response.resolved | Inbound | Not written to the data model in the first version; ids only. Display names are a later option. | reference.mdx:647 |
+| User Select Interaction Response.values | Inbound | Written to the bound `value` path (F-CORE-17), then the select `action` runs if declared. | reference.mdx:648 |
+| Role Select.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:863 |
+| Role Select.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:864 |
+| Role Select.custom_id | Renderer | The renderer generates `custom_id` (1-100 characters) to encode surface, node and template instance; agents never set it. | reference.mdx:865 |
+| Role Select.placeholder | Represent | `placeholder` (`DynamicString`), max 150 characters. | reference.mdx:866 |
+| Role Select.default_values | Renderer | Derived from the bound `value` (snowflake strings) when rendering. | reference.mdx:867 |
+| Role Select.min_values | Represent | `minValues` (integer 0-25). `0` is only valid when `required` is false. | reference.mdx:868 |
+| Role Select.max_values | Represent | `maxValues` (integer 1-25). | reference.mdx:869 |
+| Role Select.required | Represent | `required` (boolean). Meaningful only inside a `Label` in a modal; ignored in messages. | reference.mdx:870 |
+| Role Select.disabled | Represent | `disabled` (`DynamicBoolean`). Message only; Discord rejects it in modals. | reference.mdx:871 |
+| Role Select Interaction Response.type | Inbound | Read by the renderer to identify the submitted component. | reference.mdx:884 |
+| Role Select Interaction Response.component_type | Inbound | Read by the renderer to identify the clicked component. | reference.mdx:885 |
+| Role Select Interaction Response.id | Inbound | Read by the renderer to find the node. | reference.mdx:886 |
+| Role Select Interaction Response.custom_id | Inbound | Decoded by the renderer to find surface, node and instance. | reference.mdx:887 |
+| Role Select Interaction Response.resolved | Inbound | Not written to the data model in the first version; ids only. Display names are a later option. | reference.mdx:888 |
+| Role Select Interaction Response.values | Inbound | Written to the bound `value` path (F-CORE-17), then the select `action` runs if declared. | reference.mdx:889 |
+| Mentionable Select.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:1083 |
+| Mentionable Select.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:1084 |
+| Mentionable Select.custom_id | Renderer | The renderer generates `custom_id` (1-100 characters) to encode surface, node and template instance; agents never set it. | reference.mdx:1085 |
+| Mentionable Select.placeholder | Represent | `placeholder` (`DynamicString`), max 150 characters. | reference.mdx:1086 |
+| Mentionable Select.default_values | Renderer | Derived from the bound `value`, an array of `{id, type}` objects with `type` `user` or `role`. | reference.mdx:1087 |
+| Mentionable Select.min_values | Represent | `minValues` (integer 0-25). `0` is only valid when `required` is false. | reference.mdx:1088 |
+| Mentionable Select.max_values | Represent | `maxValues` (integer 1-25). | reference.mdx:1089 |
+| Mentionable Select.required | Represent | `required` (boolean). Meaningful only inside a `Label` in a modal; ignored in messages. | reference.mdx:1090 |
+| Mentionable Select.disabled | Represent | `disabled` (`DynamicBoolean`). Message only; Discord rejects it in modals. | reference.mdx:1091 |
+| Mentionable Select Interaction Response.type | Inbound | Read by the renderer to identify the submitted component. | reference.mdx:1104 |
+| Mentionable Select Interaction Response.component_type | Inbound | Read by the renderer to identify the clicked component. | reference.mdx:1105 |
+| Mentionable Select Interaction Response.id | Inbound | Read by the renderer to find the node. | reference.mdx:1106 |
+| Mentionable Select Interaction Response.custom_id | Inbound | Decoded by the renderer to find surface, node and instance. | reference.mdx:1107 |
+| Mentionable Select Interaction Response.resolved | Inbound | Used to type each selected ID: IDs found in `resolved.users` are written as `{id, type: "user"}`, IDs in `resolved.roles` as `{id, type: "role"}`. | reference.mdx:1108 |
+| Mentionable Select Interaction Response.values | Inbound | Written to the bound `value` path (F-CORE-17), then the select `action` runs if declared. | reference.mdx:1109 |
+| Channel Select.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:1319 |
+| Channel Select.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:1320 |
+| Channel Select.custom_id | Renderer | The renderer generates `custom_id` (1-100 characters) to encode surface, node and template instance; agents never set it. | reference.mdx:1321 |
+| Channel Select.channel_types | Represent | `channelTypes`: literal array of Discord channel type integers, each one of the ids in `developers/resources/channel.mdx` ("Channel Types"). | reference.mdx:1322 |
+| Channel Select.placeholder | Represent | `placeholder` (`DynamicString`), max 150 characters. | reference.mdx:1323 |
+| Channel Select.default_values | Renderer | Derived from the bound `value` (snowflake strings) when rendering. | reference.mdx:1324 |
+| Channel Select.min_values | Represent | `minValues` (integer 0-25). `0` is only valid when `required` is false. | reference.mdx:1325 |
+| Channel Select.max_values | Represent | `maxValues` (integer 1-25). | reference.mdx:1326 |
+| Channel Select.required | Represent | `required` (boolean). Meaningful only inside a `Label` in a modal; ignored in messages. | reference.mdx:1327 |
+| Channel Select.disabled | Represent | `disabled` (`DynamicBoolean`). Message only; Discord rejects it in modals. | reference.mdx:1328 |
+| Channel Select Interaction Response.type | Inbound | Read by the renderer to identify the submitted component. | reference.mdx:1341 |
+| Channel Select Interaction Response.component_type | Inbound | Read by the renderer to identify the clicked component. | reference.mdx:1342 |
+| Channel Select Interaction Response.id | Inbound | Read by the renderer to find the node. | reference.mdx:1343 |
+| Channel Select Interaction Response.custom_id | Inbound | Decoded by the renderer to find surface, node and instance. | reference.mdx:1344 |
+| Channel Select Interaction Response.resolved | Inbound | Not written to the data model in the first version; ids only. Display names are a later option. | reference.mdx:1345 |
+| Channel Select Interaction Response.values | Inbound | Written to the bound `value` path (F-CORE-17), then the select `action` runs if declared. | reference.mdx:1346 |
+| Section.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:1512 |
+| Section.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:1513 |
+| Section.components | Represent | `children` (`ChildList`) of `TextDisplay`, 1-3 after expansion (Discord check). | reference.mdx:1514 |
+| Section.accessory | Represent | `accessory` (`Child`): `Button`, `Thumbnail`, `OverflowMenu` or `Modal` (rendered as its trigger button). Slot rule enforced by the Discord check. | reference.mdx:1515 |
+| Text Display.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:1597 |
+| Text Display.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:1598 |
+| Text Display.content | Represent | `content` (`DynamicString`), Discord markdown. Counts toward the 4000-character total per message or modal. | reference.mdx:1599 |
+| Text Display Interaction Response.type | Inbound | Read by the renderer to identify the submitted component. | reference.mdx:1606 |
+| Text Display Interaction Response.id | Inbound | Read by the renderer to find the node. | reference.mdx:1607 |
+| Thumbnail.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:1689 |
+| Thumbnail.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:1690 |
+| Thumbnail.media | Represent | `url` (`DynamicString`) becomes `media.url`; only `https:` URLs. | reference.mdx:1691 |
+| Thumbnail.description | Represent | `description` (`DynamicString`), alt text, max 1024 characters. | reference.mdx:1692 |
+| Thumbnail.spoiler | Represent | `spoiler` (boolean). | reference.mdx:1693 |
+| Thumbnail.size | Represent | `size` enum `largeResponsive`, `large`, `mediumResponsive`, `medium`, `small` (Discord 0-4). | reference.mdx:1694 |
+| Media Gallery.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:1769 |
+| Media Gallery.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:1770 |
+| Media Gallery.items | Represent | `items`: a literal array or a data binding to an array of `{url, description?, spoiler?}`, 1-10 items. | reference.mdx:1771 |
+| Media Gallery Item.media | Represent | Item `url` becomes `media.url`; only `https:` URLs. | reference.mdx:1778 |
+| Media Gallery Item.description | Represent | Item `description`, alt text, max 1024 characters. | reference.mdx:1779 |
+| Media Gallery Item.spoiler | Represent | Item `spoiler` (boolean). | reference.mdx:1780 |
+| File.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:1840 |
+| File.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:1841 |
+| File.file | Represent | `url` (`DynamicString`). Discord accepts only `attachment://` here, so the renderer must upload the bytes; whether meolli fetches an agent-given `https:` URL and attaches it is decided in renderer.md. | reference.mdx:1842 |
+| File.spoiler | Represent | `spoiler` (boolean). | reference.mdx:1843 |
+| File.name | Exclude | Response-only; Discord ignores it in requests. | reference.mdx:1844 |
+| File.size | Exclude | Response-only; Discord ignores it in requests. | reference.mdx:1845 |
+| Separator.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:1902 |
+| Separator.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:1903 |
+| Separator.divider | Represent | `divider` (boolean, default true). | reference.mdx:1904 |
+| Separator.spacing | Represent | `spacing` enum `small`, `large` (Discord 1, 2). | reference.mdx:1905 |
+| Container.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:1951 |
+| Container.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:1952 |
+| Container.components | Represent | `children` (`ChildList`) of `ActionRow`, `TextDisplay`, `Section`, `MediaGallery`, `Separator`, `File`, `Collapsible`. | reference.mdx:1953 |
+| Container.accent_color | Represent | `accentColor` (integer `0x000000`-`0xFFFFFF`), literal only. | reference.mdx:1954 |
+| Container.spoiler | Represent | `spoiler` (boolean). | reference.mdx:1955 |
+| Collapsible.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:2050 |
+| Collapsible.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:2051 |
+| Collapsible.items | Represent | `children` (`ChildList`): 1-10 `CollapsibleItem`s, so items can come from a template. | reference.mdx:2052 |
+| Collapsible Item.label | Represent | `label` (`DynamicString`), 1-100 characters, plain text. | reference.mdx:2059 |
+| Collapsible Item.description | Represent | `description` (`DynamicString`), 1-100 characters, plain text; an empty one is left out. | reference.mdx:2060 |
+| Collapsible Item.expanded | Represent | `expanded` (`DynamicBoolean`). Only the first display follows it; what a person opens stays on their client. | reference.mdx:2061 |
+| Collapsible Item.components | Represent | `children` (`ChildList`) of `ActionRow`, `Section`, `TextDisplay`, `MediaGallery`, `File`, `Separator`; at least 1. | reference.mdx:2062 |
+| Label.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:2139 |
+| Label.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:2140 |
+| Label.label | Represent | `label` (`DynamicString`), max 45 characters. | reference.mdx:2141 |
+| Label.description | Represent | `description` (`DynamicString`), max 100 characters. | reference.mdx:2142 |
+| Label.component | Represent | `child` (`Child`): one modal input (`TextInput`, a select, `FileUpload`, `RadioGroup`, `CheckboxGroup`, `Checkbox`, `ColorPicker`). | reference.mdx:2143 |
+| Label Interaction Response.type | Inbound | Read by the renderer to identify the submitted component. | reference.mdx:2167 |
+| Label Interaction Response.id | Inbound | Read by the renderer to find the node. | reference.mdx:2168 |
+| Label Interaction Response.component | Inbound | The renderer descends into the wrapped input response. | reference.mdx:2169 |
+| File Upload.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:2233 |
+| File Upload.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:2234 |
+| File Upload.custom_id | Renderer | The renderer generates `custom_id` (1-100 characters) to encode surface, node and template instance; agents never set it. | reference.mdx:2235 |
+| File Upload.min_values | Represent | `minValues` (0-10). | reference.mdx:2236 |
+| File Upload.max_values | Represent | `maxValues` (1-10). | reference.mdx:2237 |
+| File Upload.required | Represent | `required` (boolean). | reference.mdx:2238 |
+| File Upload.file_types | Represent | `fileTypes`: literal array of `image`, `video`, `audio` or dot-prefixed extensions in any letter case (`developers/reference.mdx`, "File Type Filtering"). | reference.mdx:2239 |
+| File Upload Interaction Response.type | Inbound | Read by the renderer to identify the submitted component. | reference.mdx:2250 |
+| File Upload Interaction Response.id | Inbound | Read by the renderer to find the node. | reference.mdx:2251 |
+| File Upload Interaction Response.custom_id | Inbound | Decoded by the renderer to find surface, node and instance. | reference.mdx:2252 |
+| File Upload Interaction Response.values | Inbound | Attachment ids; the renderer writes attachment metadata (id, filename, url, content type, size) from `resolved` to the bound `value` path. | reference.mdx:2253 |
+| Radio Group.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:2350 |
+| Radio Group.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:2351 |
+| Radio Group.custom_id | Renderer | The renderer generates `custom_id` (1-100 characters) to encode surface, node and template instance; agents never set it. | reference.mdx:2352 |
+| Radio Group.options | Represent | `options`: literal array or data binding, 2-10 items. | reference.mdx:2353 |
+| Radio Group.required | Represent | `required` (boolean). | reference.mdx:2354 |
+| Radio Group Option.value | Represent | Option `value`, max 100 characters. | reference.mdx:2361 |
+| Radio Group Option.label | Represent | Option `label`, max 100 characters. | reference.mdx:2362 |
+| Radio Group Option.description | Represent | Option `description`, max 100 characters. | reference.mdx:2363 |
+| Radio Group Option.default | Renderer | Set for the option whose `value` equals the bound `value` (a data binding to a string or null). | reference.mdx:2364 |
+| Radio Group Interaction Response.type | Inbound | Read by the renderer to identify the submitted component. | reference.mdx:2371 |
+| Radio Group Interaction Response.id | Inbound | Read by the renderer to find the node. | reference.mdx:2372 |
+| Radio Group Interaction Response.custom_id | Inbound | Decoded by the renderer to find surface, node and instance. | reference.mdx:2373 |
+| Radio Group Interaction Response.value | Inbound | Written to the bound `value` path (string or null). | reference.mdx:2374 |
+| Checkbox Group.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:2449 |
+| Checkbox Group.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:2450 |
+| Checkbox Group.custom_id | Renderer | The renderer generates `custom_id` (1-100 characters) to encode surface, node and template instance; agents never set it. | reference.mdx:2451 |
+| Checkbox Group.options | Represent | `options`: literal array or data binding, 1-10 items. | reference.mdx:2452 |
+| Checkbox Group.min_values | Represent | `minValues` (0-10). | reference.mdx:2453 |
+| Checkbox Group.max_values | Represent | `maxValues` (1-10). | reference.mdx:2454 |
+| Checkbox Group.required | Represent | `required` (boolean). | reference.mdx:2455 |
+| Checkbox Group Option.value | Represent | Option `value`, max 100 characters. | reference.mdx:2464 |
+| Checkbox Group Option.label | Represent | Option `label`, max 100 characters. | reference.mdx:2465 |
+| Checkbox Group Option.description | Represent | Option `description`, max 100 characters. | reference.mdx:2466 |
+| Checkbox Group Option.default | Renderer | Set for options whose `value` is in the bound `value` (a data binding to a string array). | reference.mdx:2467 |
+| Checkbox Group Interaction Response.type | Inbound | Read by the renderer to identify the submitted component. | reference.mdx:2474 |
+| Checkbox Group Interaction Response.id | Inbound | Read by the renderer to find the node. | reference.mdx:2475 |
+| Checkbox Group Interaction Response.custom_id | Inbound | Decoded by the renderer to find surface, node and instance. | reference.mdx:2476 |
+| Checkbox Group Interaction Response.values | Inbound | Written to the bound `value` path. | reference.mdx:2477 |
+| Checkbox.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:2556 |
+| Checkbox.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:2557 |
+| Checkbox.custom_id | Renderer | The renderer generates `custom_id` (1-100 characters) to encode surface, node and template instance; agents never set it. | reference.mdx:2558 |
+| Checkbox.default | Renderer | Set from the bound `value` (a data binding to a boolean). | reference.mdx:2559 |
+| Checkbox Interaction Response.type | Inbound | Read by the renderer to identify the submitted component. | reference.mdx:2570 |
+| Checkbox Interaction Response.id | Inbound | Read by the renderer to find the node. | reference.mdx:2571 |
+| Checkbox Interaction Response.custom_id | Inbound | Decoded by the renderer to find surface, node and instance. | reference.mdx:2572 |
+| Checkbox Interaction Response.value | Inbound | Written to the bound `value` path. | reference.mdx:2573 |
+| Overflow Menu.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:2649 |
+| Overflow Menu.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:2650 |
+| Overflow Menu.groups | Represent | `children` (`ChildList`): 1-8 `MenuActionItem`s or `Modal`s with such a trigger. Neighbours with the same `group` form one Discord group, so an agent writes no group nodes. | reference.mdx:2651 |
+| Overflow Menu Group.label | Represent | `group` (`DynamicString`) of the items in it, 1-80 characters; an empty one is left out. | reference.mdx:2658 |
+| Overflow Menu Group.components | Renderer | The neighbouring items with the same `group`. | reference.mdx:2659 |
+| Menu Action Item.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:2741 |
+| Menu Action Item.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:2742 |
+| Menu Action Item.custom_id | Renderer | The renderer generates `custom_id` (1-100 characters) to encode surface, node and template instance; agents never set it. | reference.mdx:2743 |
+| Menu Action Item.label | Represent | `label` (`DynamicString`), 1-80 characters. | reference.mdx:2744 |
+| Menu Action Item.style | Represent | `style` enum `default`, `danger`, `link` (Discord 1-3). | reference.mdx:2745 |
+| Menu Action Item.description | Represent | `description` (`DynamicString`), 1-100 characters; an empty one is left out. | reference.mdx:2746 |
+| Menu Action Item.url | Represent | `url` (`DynamicString`), max 512 characters, required for and only for `style: link`. A link item carries no `action`. | reference.mdx:2747 |
+| Menu Action Item.emoji | Represent | `emoji`, same shape as `Button.emoji`. | reference.mdx:2748 |
+| Menu Action Item.disabled | Represent | `disabled` (`DynamicBoolean`). | reference.mdx:2749 |
+| Color Picker.type | Renderer | The catalog `component` discriminator selects the Discord `type`. | reference.mdx:2796 |
+| Color Picker.id | Renderer | The renderer assigns `id` and uses it to map interactions back to the resolved node. | reference.mdx:2797 |
+| Color Picker.custom_id | Renderer | The renderer generates `custom_id` (1-100 characters) to encode surface, node and template instance; agents never set it. | reference.mdx:2798 |
+| Color Picker.required | Represent | `required` (boolean). | reference.mdx:2799 |
+| Color Picker.default | Renderer | Set from the bound `value` (a data binding to an integer). | reference.mdx:2800 |
+| Color Picker Interaction Response.type | Inbound | Read by the renderer to identify the submitted component. | reference.mdx:2807 |
+| Color Picker Interaction Response.id | Inbound | Read by the renderer to find the node. | reference.mdx:2808 |
+| Color Picker Interaction Response.custom_id | Inbound | Decoded by the renderer to find surface, node and instance. | reference.mdx:2809 |
+| Color Picker Interaction Response.value | Inbound | Written to the bound `value` path (integer or null). | reference.mdx:2810 |
+| Unfurled Media Item.url | Represent | The `url` property of `Thumbnail`, gallery items and `File`; the only settable field. | reference.mdx:2913 |
+| Unfurled Media Item.proxy_url | Exclude | Response-only; Discord ignores it in requests (reference.mdx:2903, 2924). | reference.mdx:2914 |
+| Unfurled Media Item.height | Exclude | Response-only; Discord ignores it in requests (reference.mdx:2903, 2924). | reference.mdx:2915 |
+| Unfurled Media Item.width | Exclude | Response-only; Discord ignores it in requests (reference.mdx:2903, 2924). | reference.mdx:2916 |
+| Unfurled Media Item.placeholder | Exclude | Response-only; Discord ignores it in requests (reference.mdx:2903, 2924). | reference.mdx:2917 |
+| Unfurled Media Item.placeholder_version | Exclude | Response-only; Discord ignores it in requests (reference.mdx:2903, 2924). | reference.mdx:2918 |
+| Unfurled Media Item.content_type | Exclude | Response-only; Discord ignores it in requests (reference.mdx:2903, 2924). | reference.mdx:2919 |
+| Unfurled Media Item.flags | Exclude | Response-only; Discord ignores it in requests (reference.mdx:2903, 2924). | reference.mdx:2920 |
+| Unfurled Media Item.content_scan_metadata | Exclude | Response-only; Discord ignores it in requests (reference.mdx:2903, 2924). | reference.mdx:2921 |
+| Unfurled Media Item.attachment_id | Exclude | Response-only; Discord ignores it in requests (reference.mdx:2903, 2924). | reference.mdx:2922 |
+| Content Scan Metadata.flags | Exclude | Response-only. | reference.mdx:2940 |
 
 ## Hypotheses
 
@@ -638,9 +686,9 @@ Affected: the `Message` row in [Components](#components), F-CORE-11, F-CORE-12 i
 
 ### H2: a modal is a `Modal` component holding its trigger button and its content
 
-**Modified.** The pattern holds, but the v1 basic catalog's `Modal` uses `trigger` and `content` (`catalogs/basic/v1/catalog.json:354-366` in the A2UI checkout); `entryPointChild` is the v0.8 name. meolli's `Modal` uses the same names and adds `title` and a required `action`, because a Discord modal has a title (`developers/interactions/receiving-and-responding.mdx:321`) and its submission must reach the agent.
+**Modified.** The pattern holds, but the v1 basic catalog's `Modal` uses `trigger` and `content` (`catalogs/basic/v1/catalog.json:354-366` in the A2UI checkout); `entryPointChild` is the v0.8 name. meolli's `Modal` uses the same names and adds `title` and a required `action`, because a Discord modal has a title (`developers/interactions/receiving-and-responding.mdx:322`) and its submission must reach the agent.
 
-Counter-evidence considered: a Discord modal can only be opened as the first response to an interaction (callback type 9, `developers/interactions/receiving-and-responding.mdx:276-280`), so the content must already be on the surface when the button is clicked; a design where the agent sends the modal after the click cannot meet the deadline. A button property pointing at a separate modal component was also considered; it is not an A2UI pattern and would need a new reference kind.
+Counter-evidence considered: a Discord modal can only be opened as the first response to an interaction (callback type 9, `developers/interactions/receiving-and-responding.mdx:277-281`), so the content must already be on the surface when the button is clicked; a design where the agent sends the modal after the click cannot meet the deadline. A button property pointing at a separate modal component was also considered; it is not an A2UI pattern and would need a new reference kind.
 
 Affected: `Modal`, `Button`, `ActionRow`, `Section` rows; F-CORE-23 and F-CORE-32 in [core.md](../a2ui/core.md). Affected cases: no upstream case; covered by the valid example above and the stage 2 and stage 4 tests ([roadmap.md](../roadmap.md)).
 
@@ -675,12 +723,12 @@ python3 docs/checks/catalog.py /path/to/a2ui /path/to/discord-api-docs docs/disc
 Output at the pinned commits:
 
 ```text
-types=20 doc_types=20 missing_types=[] unknown_types=[] duplicate_types=[]
-fields=208 rows=208 missing=[] duplicate=[] unknown=[] incomplete=[]
+types=24 doc_types=24 missing_types=[] unknown_types=[] duplicate_types=[]
+fields=239 rows=239 missing=[] duplicate=[] unknown=[] incomplete=[]
 marker_problems=[]
 catalog: schema_errors=0 id_matches=True extra_root_keys=[] bad_discriminators=[] not_in_anyComponent=[]
-full catalog: components=22 schema_errors=0 id_matches=True protocol=1.0 extra_root_keys=[] bad_discriminators=[] component_not_required=[] any_component_exact=True
-full catalog vs scope: table=22 missing=[] unknown=[] parent_mismatch=[] child_mismatch=[] represent=79 missing_properties=[] unmapped=[] inputs=10 bad_value=[] excerpt_drift=[]
+full catalog: components=27 schema_errors=0 id_matches=True protocol=1.0 extra_root_keys=[] bad_discriminators=[] component_not_required=[] any_component_exact=True
+full catalog vs scope: table=27 missing=[] unknown=[] parent_mismatch=[] child_mismatch=[] represent=94 missing_properties=[] unmapped=[] inputs=11 bad_value=[] excerpt_drift=[]
 payload_examples=5 missing_expect=[] unknown_expect=[]
 every-component: schema_errors=0 result=accepted expected=accepted ok
 file-not-supported: schema_errors=0 result=VALIDATION_FAILED /components/2 expected=VALIDATION_FAILED /components/2 ok

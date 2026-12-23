@@ -11,7 +11,9 @@ use meolli_a2ui::{
 };
 use serde_json::Value;
 
-use crate::render::{RenderContext, SendMarker, emit_message, emit_modal, find, is_resolved};
+use crate::render::{
+    RenderContext, SendMarker, WRAPPERS, emit_message, emit_modal, find, is_resolved,
+};
 use crate::rules::{Finding, check_literal_node, check_tree, text_length};
 use crate::{MAX_NODES, VALIDATION, catalog};
 
@@ -95,6 +97,11 @@ pub fn check_partial_components(components: &[&Value]) -> Result<(), A2uiError> 
         let complete = match kind {
             "Message" => literal_children(component, "children", 1, usize::MAX, &local, &mut node)?,
             "ActionRow" => literal_children(component, "children", 1, 5, &local, &mut node)?,
+            "Collapsible" => literal_children(component, "children", 1, 10, &local, &mut node)?,
+            "CollapsibleItem" => {
+                literal_children(component, "children", 1, usize::MAX, &local, &mut node)?
+            }
+            "OverflowMenu" => literal_children(component, "children", 1, 8, &local, &mut node)?,
             "Section" => {
                 let children = literal_children(component, "children", 1, 3, &local, &mut node)?;
                 literal_child(component, "accessory", &local, &mut node) && children
@@ -359,6 +366,13 @@ fn text_total(
 fn preorder(body: &Value) -> Vec<&Value> {
     fn walk<'a>(component: &'a Value, out: &mut Vec<&'a Value>) {
         out.push(component);
+        for key in WRAPPERS {
+            let entries = component.get(key).and_then(Value::as_array);
+            for entry in entries.into_iter().flatten() {
+                let inner = entry.get("components").and_then(Value::as_array);
+                inner.into_iter().flatten().for_each(|c| walk(c, out));
+            }
+        }
         if let Some(children) = component.get("components").and_then(Value::as_array) {
             for c in children {
                 walk(c, out);

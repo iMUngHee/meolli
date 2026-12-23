@@ -73,6 +73,21 @@
         },
         {
           "$ref": "#/components/Checkbox"
+        },
+        {
+          "$ref": "#/components/Collapsible"
+        },
+        {
+          "$ref": "#/components/CollapsibleItem"
+        },
+        {
+          "$ref": "#/components/OverflowMenu"
+        },
+        {
+          "$ref": "#/components/MenuActionItem"
+        },
+        {
+          "$ref": "#/components/ColorPicker"
         }
       ]
     },
@@ -92,7 +107,8 @@
         "MediaGallery",
         "File",
         "Separator",
-        "Container"
+        "Container",
+        "Collapsible"
       ],
       "properties": {
         "component": {
@@ -120,7 +136,8 @@
         "Section",
         "MediaGallery",
         "Separator",
-        "File"
+        "File",
+        "Collapsible"
       ],
       "properties": {
         "component": {
@@ -152,6 +169,7 @@
       "allowedParents": [
         "Message",
         "Container",
+        "CollapsibleItem",
         "Section",
         "Modal"
       ],
@@ -171,13 +189,15 @@
     },
     "ActionRow": {
       "type": "object",
-      "description": "A row of up to 5 buttons (or modal triggers), or exactly one select.",
+      "description": "A row of up to 5 buttons, overflow menus and modal triggers, or exactly one select.",
       "allowedParents": [
         "Message",
-        "Container"
+        "Container",
+        "CollapsibleItem"
       ],
       "allowedChildren": [
         "Button",
+        "OverflowMenu",
         "Modal",
         "StringSelect",
         "UserSelect",
@@ -191,7 +211,7 @@
         },
         "children": {
           "$ref": "common_types.json#/$defs/ChildList",
-          "description": "The buttons, modals or the one select in the row."
+          "description": "The buttons, menus, modals or the one select in the row."
         }
       },
       "required": [
@@ -270,13 +290,15 @@
     },
     "Modal": {
       "type": "object",
-      "description": "A popup form opened by its trigger button; sent to the agent with the submitted values on submit.",
+      "description": "A popup form opened by its trigger; sent to the agent with the submitted values on submit.",
       "allowedParents": [
         "ActionRow",
-        "Section"
+        "Section",
+        "OverflowMenu"
       ],
       "allowedChildren": [
         "Button",
+        "MenuActionItem",
         "Label",
         "TextDisplay"
       ],
@@ -290,7 +312,7 @@
         },
         "trigger": {
           "$ref": "common_types.json#/$defs/Child",
-          "description": "The button that opens the modal; it must not have an action."
+          "description": "The Button that opens the modal, or a MenuActionItem when the modal is in an OverflowMenu; it must not have an action."
         },
         "content": {
           "$ref": "common_types.json#/$defs/ChildList",
@@ -334,7 +356,8 @@
         "FileUpload",
         "RadioGroup",
         "CheckboxGroup",
-        "Checkbox"
+        "Checkbox",
+        "ColorPicker"
       ],
       "properties": {
         "component": {
@@ -409,16 +432,18 @@
     },
     "Section": {
       "type": "object",
-      "description": "1-3 text displays with one accessory beside them: a button, a thumbnail or a modal's trigger.",
+      "description": "1-3 text displays with one accessory beside them: a button, a thumbnail, an overflow menu or a modal's trigger.",
       "allowedParents": [
         "Message",
-        "Container"
+        "Container",
+        "CollapsibleItem"
       ],
       "allowedChildren": [
         "TextDisplay",
         "Button",
         "Thumbnail",
-        "Modal"
+        "Modal",
+        "OverflowMenu"
       ],
       "properties": {
         "component": {
@@ -430,7 +455,7 @@
         },
         "accessory": {
           "$ref": "common_types.json#/$defs/Child",
-          "description": "One Button, Thumbnail or Modal shown beside the text."
+          "description": "One Button, Thumbnail, OverflowMenu or Modal shown beside the text."
         }
       },
       "required": [
@@ -460,6 +485,17 @@
         "spoiler": {
           "type": "boolean",
           "description": "Blur the image until clicked."
+        },
+        "size": {
+          "enum": [
+            "largeResponsive",
+            "large",
+            "mediumResponsive",
+            "medium",
+            "small"
+          ],
+          "default": "largeResponsive",
+          "description": "How large the image is shown; the responsive sizes shrink when there is less room."
         }
       },
       "required": [
@@ -472,7 +508,8 @@
       "description": "A grid of 1-10 images or videos.",
       "allowedParents": [
         "Message",
-        "Container"
+        "Container",
+        "CollapsibleItem"
       ],
       "properties": {
         "component": {
@@ -521,7 +558,8 @@
       "description": "An attached file. Not supported yet: a surface with a File is rejected.",
       "allowedParents": [
         "Message",
-        "Container"
+        "Container",
+        "CollapsibleItem"
       ],
       "properties": {
         "component": {
@@ -546,7 +584,8 @@
       "description": "Vertical space between components, with or without a line.",
       "allowedParents": [
         "Message",
-        "Container"
+        "Container",
+        "CollapsibleItem"
       ],
       "properties": {
         "component": {
@@ -1127,6 +1166,195 @@
         "value": {
           "$ref": "common_types.json#/$defs/DataBinding",
           "description": "Data binding to a boolean."
+        }
+      },
+      "required": [
+        "component",
+        "value"
+      ]
+    },
+    "Collapsible": {
+      "type": "object",
+      "description": "1-10 items a person expands and collapses on their own screen; the agent hears nothing of it.",
+      "allowedParents": [
+        "Message",
+        "Container"
+      ],
+      "allowedChildren": [
+        "CollapsibleItem"
+      ],
+      "properties": {
+        "component": {
+          "const": "Collapsible"
+        },
+        "children": {
+          "$ref": "common_types.json#/$defs/ChildList",
+          "description": "1-10 CollapsibleItems."
+        }
+      },
+      "required": [
+        "component",
+        "children"
+      ]
+    },
+    "CollapsibleItem": {
+      "type": "object",
+      "description": "One item of a collapsible: a label that is always shown and the components it opens.",
+      "allowedParents": [
+        "Collapsible"
+      ],
+      "allowedChildren": [
+        "ActionRow",
+        "Section",
+        "TextDisplay",
+        "MediaGallery",
+        "File",
+        "Separator"
+      ],
+      "properties": {
+        "component": {
+          "const": "CollapsibleItem"
+        },
+        "label": {
+          "$ref": "common_types.json#/$defs/DynamicString",
+          "description": "Plain text, at most 100 characters."
+        },
+        "description": {
+          "$ref": "common_types.json#/$defs/DynamicString",
+          "description": "Plain text below the label, at most 100 characters."
+        },
+        "expanded": {
+          "$ref": "common_types.json#/$defs/DynamicBoolean",
+          "description": "Show the item expanded at first."
+        },
+        "children": {
+          "$ref": "common_types.json#/$defs/ChildList",
+          "description": "The components shown when the item is expanded, at least 1."
+        }
+      },
+      "required": [
+        "component",
+        "label",
+        "children"
+      ]
+    },
+    "OverflowMenu": {
+      "type": "object",
+      "description": "A button that opens a menu of up to 8 actions.",
+      "allowedParents": [
+        "ActionRow",
+        "Section"
+      ],
+      "allowedChildren": [
+        "MenuActionItem",
+        "Modal"
+      ],
+      "properties": {
+        "component": {
+          "const": "OverflowMenu"
+        },
+        "children": {
+          "$ref": "common_types.json#/$defs/ChildList",
+          "description": "1-8 MenuActionItems, or Modals that a MenuActionItem opens."
+        }
+      },
+      "required": [
+        "component",
+        "children"
+      ]
+    },
+    "MenuActionItem": {
+      "type": "object",
+      "description": "One action of an overflow menu. It needs an action unless it is a link or a modal's trigger.",
+      "allowedParents": [
+        "OverflowMenu",
+        "Modal"
+      ],
+      "properties": {
+        "component": {
+          "const": "MenuActionItem"
+        },
+        "label": {
+          "$ref": "common_types.json#/$defs/DynamicString",
+          "description": "Item text, at most 80 characters."
+        },
+        "group": {
+          "$ref": "common_types.json#/$defs/DynamicString",
+          "description": "Heading above the item, at most 80 characters; neighbouring items with the same heading share it."
+        },
+        "style": {
+          "enum": [
+            "default",
+            "danger",
+            "link"
+          ],
+          "default": "default",
+          "description": "Visual style; link opens url."
+        },
+        "description": {
+          "$ref": "common_types.json#/$defs/DynamicString",
+          "description": "Text below the label, at most 100 characters."
+        },
+        "url": {
+          "$ref": "common_types.json#/$defs/DynamicString",
+          "description": "https: URL for a link item, at most 512 characters."
+        },
+        "disabled": {
+          "$ref": "common_types.json#/$defs/DynamicBoolean",
+          "description": "Show the item disabled."
+        },
+        "emoji": {
+          "type": "object",
+          "description": "An emoji: a custom emoji by id, or a Unicode emoji by name.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "animated": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "action": {
+          "allOf": [
+            {
+              "$ref": "common_types.json#/$defs/Action"
+            },
+            {
+              "required": [
+                "event"
+              ]
+            }
+          ],
+          "description": "Sent to the agent when the item is clicked."
+        }
+      },
+      "required": [
+        "component",
+        "label"
+      ]
+    },
+    "ColorPicker": {
+      "type": "object",
+      "description": "A color choice in a modal.",
+      "allowedParents": [
+        "Label"
+      ],
+      "properties": {
+        "component": {
+          "const": "ColorPicker"
+        },
+        "required": {
+          "type": "boolean",
+          "description": "Whether a color must be chosen; defaults to true."
+        },
+        "value": {
+          "$ref": "common_types.json#/$defs/DataBinding",
+          "description": "Data binding to the color as an integer from 0x000000 to 0xFFFFFF, or null."
         }
       },
       "required": [

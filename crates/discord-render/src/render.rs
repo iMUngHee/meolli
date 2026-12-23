@@ -10,11 +10,15 @@ use std::num::NonZeroU32;
 use meolli_a2ui::{InstanceId, Node, NodeState, Prop, Tree};
 use serde_json::{Map, Value, json};
 
-use crate::component::{BUTTON, LINK_STYLE, SELECTS};
+use crate::component::{BUTTON, LINK_STYLE, MENU_ITEM, MENU_LINK_STYLE, SELECTS};
 
 /// `IS_COMPONENTS_V2`, the flag of a message made only of components
 /// (`resources/message.mdx:161` in the Discord source).
 const IS_COMPONENTS_V2: u64 = 1 << 15;
+
+/// The fields whose entries hold components without being one: a collapsible's items and an
+/// overflow menu's groups.
+pub(crate) const WRAPPERS: [&str; 2] = ["items", "groups"];
 
 /// The largest send marker: markers are nonzero 31-bit integers.
 const MAX_MARKER: u32 = (1 << 31) - 1;
@@ -57,7 +61,7 @@ pub struct RenderContext {
 pub struct Control {
     /// The component's `custom_id`.
     pub custom_id: String,
-    /// The node's path in the tree it was rendered from. For a modal's trigger button it is
+    /// The node's path in the tree it was rendered from. For a modal's trigger it is
     /// the `Modal`'s path, because a click opens that modal.
     pub path: String,
     /// The node's instance ID.
@@ -90,7 +94,7 @@ pub struct RenderedModal {
 /// component carrying the marker.
 ///
 /// Components are numbered in preorder: the first gets the marker, the others 1, 2, …
-/// skipping the marker's value. A non-link button or a select gets the `custom_id`
+/// skipping the marker's value. A button or menu item that is no link, or a select, gets the `custom_id`
 /// `<marker>.<revision>.<id>`, unique across messages and revisions.
 #[must_use]
 pub fn render_message(tree: &Tree, context: &RenderContext) -> Option<Rendered> {
@@ -98,8 +102,8 @@ pub fn render_message(tree: &Tree, context: &RenderContext) -> Option<Rendered> 
 }
 
 /// [`render_message`] together with the tree path of the node behind each emitted
-/// component, in emission order (preorder over `components`, then `accessory` or
-/// `component`), so the Discord check can attribute message-wide limits.
+/// component, in emission order (preorder over items, groups and `components`, then
+/// `accessory` or `component`), so the Discord check can attribute message-wide limits.
 pub(crate) fn emit_message(
     tree: &Tree,
     context: &RenderContext,
@@ -158,7 +162,7 @@ pub(crate) fn emit_modal(
     Some((rendered, emitter.origins))
 }
 
-/// A message body with every button and select disabled except link buttons, which stay
+/// A message body with every button, menu item and select disabled except links, which stay
 /// usable; everything else is kept, so the conversation keeps its record.
 ///
 /// It works on the last sent body because `deleteSurface` removes the surface it was
@@ -177,9 +181,22 @@ fn disable(component: &mut Value) {
         return;
     };
     let kind = fields.get("type").and_then(Value::as_u64);
-    let link = fields.get("style").and_then(Value::as_u64) == Some(LINK_STYLE);
-    if kind.is_some_and(|k| SELECTS.contains(&k)) || (kind == Some(BUTTON) && !link) {
+    let style = fields.get("style").and_then(Value::as_u64);
+    let acts = match kind {
+        Some(BUTTON) => style != Some(LINK_STYLE),
+        Some(MENU_ITEM) => style != Some(MENU_LINK_STYLE),
+        Some(kind) => SELECTS.contains(&kind),
+        None => false,
+    };
+    if acts {
         fields.insert("disabled".into(), Value::Bool(true));
+    }
+    for key in WRAPPERS {
+        let entries = fields.get_mut(key).and_then(Value::as_array_mut);
+        for entry in entries.into_iter().flatten() {
+            let inner = entry.get_mut("components").and_then(Value::as_array_mut);
+            inner.into_iter().flatten().for_each(disable);
+        }
     }
     if let Some(children) = fields.get_mut("components").and_then(Value::as_array_mut) {
         children.iter_mut().for_each(disable);

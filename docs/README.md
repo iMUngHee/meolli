@@ -9,7 +9,7 @@ The documents in this directory record what meolli implements and why. They were
 | Component | Responsibility | Scope document |
 |---|---|---|
 | A2UI core | Parses and validates A2UI v1.0 messages, holds surfaces and data models, resolves a surface into a tree, builds action and error messages. No Discord or transport knowledge. | [a2ui/core.md](a2ui/core.md) |
-| Discord catalog | The catalog document defining the 20 Discord component types plus `Message` and `Modal`. | [discord/catalog.md](discord/catalog.md) |
+| Discord catalog | The catalog document defining the 24 Discord component types plus `Message`, `CollapsibleItem` and `Modal`. | [discord/catalog.md](discord/catalog.md) |
 | Discord renderer | Turns a resolved surface into one Components V2 message, runs the Discord check before commit, maps interactions back to nodes. | [discord/renderer.md](discord/renderer.md) |
 | Discord connection | Gateway, interactions and REST for one bot in one guild. | [discord/connection.md](discord/connection.md) |
 | Agent tooling | The skill document, `meolli check` and `meolli send`, and the text formats sessions receive. | [a2ui/agent.md](a2ui/agent.md) |
@@ -63,11 +63,11 @@ Every decision is made against the pinned sources below. The machine-readable co
 | Source | Location | Pinned at | License |
 |---|---|---|---|
 | A2UI official repository | https://github.com/a2ui-project/a2ui | commit `53a931343970b374ee4a213ef036282afd5f27b4` (2026-12-04) | Apache-2.0 |
-| Discord API documentation source | https://github.com/discord/discord-api-docs | commit `bb6484953b729f0ce67e80caa5509e9ec25796ae` (2026-12-04) | CC BY-SA 4.0 |
+| Discord API documentation source | https://github.com/discord/discord-api-docs | commit `5d4d5365b96f83c5b823072cf134e69d06429170` (2026-12-22) | CC BY-SA 4.0 |
 | Discord OpenAPI | https://github.com/discord/discord-api-spec | commit `654230017d4f5ee3e6a59a769ffc40cf61001e3f` (2026-11-24) | MIT |
-| pager (the owner's inter-session messaging tool) | https://github.com/iMUngHee/pager | commit `3babf92dc0bada9248584b51eee0d125ff6ea156` (2026-11-17) | MIT |
+| pager (the owner's inter-session messaging tool) | https://github.com/iMUngHee/pager | commit `eaf92625bc3f279463194338318d0d16d02b5a5a` (2026-12-22) | MIT |
 
-Read on 2026-12-05; the Discord documentation pin moved on 2026-12-06 (review record).
+Read on 2026-12-05; the Discord documentation pin moved on 2026-12-06 and 2026-12-24, the pager pin on 2026-12-24 (review record).
 
 Parts of A2UI in use:
 
@@ -162,6 +162,8 @@ Amended 2026-12-06, at stage 2b: the renderer exists (`crates/discord-render/src
 Amended 2026-12-06, at stage 2c: the Discord check exists (`crates/discord-render/src/check.rs`, `rules.rs`). In `discord/catalog.md`, the slot rules gain "Dynamic values" (every dynamic value the renderer reads must resolve to its type, so a committed surface never renders a message Discord refuses), and the error-reporting row says where a refusal points when the offending component is not in the refused message, sits below a data binding, or is a message-wide limit.
 
 Amended 2026-12-06, at stage 2d: interactions are handled (`crates/discord-render/src/interact.rs`, `inbound.rs`). In `discord/catalog.md`, a select inside a modal has no action of its own and the Discord check refuses one; in `discord/renderer.md`, the stale-form notice lists the values literally under the labels the form had when it opened, split over the callback and ephemeral follow-ups; `discord/connection.md` uses the follow-up webhook for those follow-ups.
+
+Amended 2026-12-24: the Discord documentation pin moved from `bb64849` to `5d4d536` (17 commits) and the pager pin from `3babf92` to `eaf9262` (release 0.9.0). Discord added the Collapsible, Overflow Menu, Menu Action Item and Color Picker components and the Thumbnail `size`; all are in the catalog, and the catalog cross-check reports 24 of 24 types and 239 of 239 fields. The new reference counts nested components toward the 40, which confirms the count meolli already used. Unarchiving a thread now takes `SEND_MESSAGES_IN_THREADS`, which the bot has. pager 0.9.0 leaves the relay protocol as it is; its new inboxes for people appear in `pager who` and are skipped.
 
 Cross-document points checked by reading: run-case counts per stage in [roadmap.md](roadmap.md) (303 core and 133 agent) add up to the 436 run cases; the `File` decision is the same in the catalog, renderer, agent and out-of-scope sections; catalog derivation is skipped in conformance and not implemented in the core; the reaction permission appears in both the connection and relay documents.
 

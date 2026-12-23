@@ -1,6 +1,6 @@
 # pager relay peer scope
 
-How meolli connects Discord to agent sessions through pager. meolli registers as a pager peer named `discord` and speaks pager's documented relay contract, so Discord looks to pager like another store. Facts are cited against the owner's pager source at commit `3babf92` (2026-11-17) in its repository (cited as PR for `docs/reference.md`, and by file path for code).
+How meolli connects Discord to agent sessions through pager. meolli registers as a pager peer named `discord` and speaks pager's documented relay contract, so Discord looks to pager like another store. Facts are cited against the owner's pager source at commit `eaf9262` (2026-12-22) in its repository (cited as PR for `docs/reference.md`, and by file path for code).
 
 ## Summary
 
@@ -23,7 +23,7 @@ pager may be reworked before stage 5. This document then serves as meolli's requ
 
 ## Discord-side names
 
-The name before `@discord` must be non-empty, contain no `@`, and be at most 128 bytes; pager checks nothing else on the sending side (`internal/deliver/address.go:63`, `internal/deliver/hop.go:114`).
+The name before `@discord` must be non-empty, contain no `@`, and be at most 128 bytes; pager checks nothing else on the sending side (`internal/deliver/address.go:63`, `internal/deliver/hop.go:125`).
 
 | Name | Meaning |
 |---|---|
@@ -39,7 +39,7 @@ Any other name is answered with a `rejected` result, which pager turns into a bo
 ## Conversations and agent routing
 
 - **A person's message in the home channel**, or in any other text or announcement channel of a [server served as a whole](../discord/connection.md#supported-places), starts a public thread from that message, named after its first line; the thread is the conversation from then on. A message already in a served thread, forum post or DM, or in the chat of a voice channel, stays where it is. Who can read along is decided in [connection.md](../discord/connection.md#access-control).
-- **The relay `from` is the place**, `c<thread or channel ID>`, so the receiving session sees `relayed from peer discord — reply to c123@discord` and its reply lands in the same thread (`internal/deliver/display.go:65-69`). The person's display name goes in `label`, which is display only.
+- **The relay `from` is the place**, `c<thread or channel ID>`, so the receiving session sees `relayed from peer discord — reply to c123@discord` and its reply lands in the same thread (`internal/deliver/display.go:72-76`). The person's display name goes in `label`, which is display only.
 - **Which session receives a person's message** (the relay `to`, a local pager alias) is chosen from the sessions `pager who` lists, in this order:
   1. a session named at the start of the message (`guni: ...`);
   2. the session bound to the thread, unless it has ended;
@@ -49,9 +49,10 @@ Any other name is answered with a `rejected` result, which pager turns into a bo
 
   In cases 3 to 5 meolli binds the thread to the session and names it and its project in the thread. When it takes over from an ended session, the notice adds that it has not seen the earlier messages. `pager who` shows only the newest alias of a session, so a renamed session leaves its threads too; the notice then says that pager no longer lists the old name. Afterwards the thread is bound to the alias that last sent text into it. This binding routes people's messages only; it never decides where a surface's actions go. There is no list of sessions to maintain: a session takes part as long as pager lists it under an alias.
 - **Whether a session runs** follows pager's own rule (`internal/presence/presence.go:32-47`): a Claude Code session by its host process, a Codex session by its loaded thread. pager cannot prove that a Codex session has ended, so a thread keeps such a session until pager stops listing it, 12 hours after its last activity.
+- **A person's own inbox** (`pager attach --tool human`, listed with the tool `human`) is no session: no agent reads it, so meolli never picks it.
 - **A word before a colon that names no listed session** (`https://...`, `TODO: ...`) is plain text.
 - **Nobody to receive it:** when the named session has ended, or no session runs, meolli sends nothing to pager and says so in the thread. pager would accept mail for the alias of an ended session, and nobody would read it.
-- **The list is a table for people** (`internal/deliver/list.go:347`); pager has no machine-readable form of it. If its format changes, meolli stops the relay and says so in the home channel instead of guessing a receiver.
+- **The list is a table for people** (`internal/deliver/list.go:424`); pager has no machine-readable form of it. If its format changes, meolli stops the relay and says so in the home channel instead of guessing a receiver.
 
 ## Rooms
 
@@ -91,9 +92,9 @@ Each person's message, action and error becomes one record:
 | `from` | the place name `c<id>` |
 | `label` | the person's display name and `(Discord)` |
 | `hop` | `0` |
-| `body` | the formats in [agent.md](../a2ui/agent.md#text-formats-sent-to-the-session); at most 64 KiB (`internal/deliver/hop.go:53`) |
+| `body` | the formats in [agent.md](../a2ui/agent.md#text-formats-sent-to-the-session); at most 64 KiB (`internal/deliver/hop.go:56`) |
 
-**Bodies are read in full with `msg_list`.** pager's hook injects at most 280 characters of each body into the session (`internal/deliver/lease.go:43`, `internal/deliver/deliver.go:115-120`) and marks it truncated; the full body stays in the session's inbox. Every body therefore starts with one self-contained summary line of at most 200 characters, and the skill document tells the session to read the full message with `msg_list` whenever it is marked truncated, before acting on an action or error ([agent.md](../a2ui/agent.md#text-formats-sent-to-the-session)).
+**Bodies are read in full with `msg_list`.** pager's hook injects at most 280 characters of each body into the session (`internal/deliver/lease.go:43`, `internal/deliver/deliver.go:116-121`) and marks it truncated; the full body stays in the session's inbox. Every body therefore starts with one self-contained summary line of at most 200 characters, and the skill document tells the session to read the full message with `msg_list` whenever it is marked truncated, before acting on an action or error ([agent.md](../a2ui/agent.md#text-formats-sent-to-the-session)).
 
 The record is stored before it is sent. meolli runs `relay in --peer discord`, feeds pending records in sequence order, and reads one result line per record. Each result line is checked before use: `kind` is `result`, `store` is pager's store ID, and `link` and `origin_id` match a pending record; any other line stops the round as a protocol problem.
 

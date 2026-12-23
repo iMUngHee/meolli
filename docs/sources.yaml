@@ -14,8 +14,8 @@ a2ui:
     catalogs/basic/v1/: [a2ui/conformance.md]
 discord:
   repository: https://github.com/discord/discord-api-docs
-  commit: bb6484953b729f0ce67e80caa5509e9ec25796ae
-  date: 2026-12-04
+  commit: 5d4d5365b96f83c5b823072cf134e69d06429170
+  date: 2026-12-22
   license: CC BY-SA 4.0
   policy: Bump to the newest commit after reading the change-log entries since the pinned date.
   watch:
@@ -28,8 +28,8 @@ discord:
     developers/reference.mdx: [discord/connection.md, discord/catalog.md]
 pager:
   repository: https://github.com/iMUngHee/pager
-  commit: 3babf92dc0bada9248584b51eee0d125ff6ea156
-  date: 2026-11-17
+  commit: eaf92625bc3f279463194338318d0d16d02b5a5a
+  date: 2026-12-22
   license: MIT
   policy: Bump to the newest release (a "## <version>" entry in CHANGELOG.md) after checking whether it changes the relay protocol.
   watch:

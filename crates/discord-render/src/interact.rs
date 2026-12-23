@@ -25,7 +25,7 @@ const EPHEMERAL: u64 = 1 << 6;
 /// Discord's `IS_COMPONENTS_V2` message flag.
 const COMPONENTS_V2: u64 = 1 << 15;
 /// How long a modal may stay open: its interaction token's lifetime
-/// (interactions/receiving-and-responding.mdx:351).
+/// (interactions/receiving-and-responding.mdx:352).
 const MODAL_LIFETIME_MS: u64 = 15 * 60 * 1000;
 /// The most characters one notice message holds.
 const NOTICE_TEXT: usize = 4000;
@@ -152,7 +152,7 @@ impl Response {
     }
 }
 
-/// Decides a click on a message control or a select change.
+/// Decides a click on a button or menu item, or a select change.
 ///
 /// `found` is the stored entry of the token [`token`](crate::token) read and the surface's
 /// current marker and revision, or `None` when the token is unknown or its surface is gone.
@@ -183,7 +183,7 @@ pub fn click(
     if is_resolved(node, "Modal") {
         return open(p, &tree, node, entry, origin);
     }
-    if kind == "Button" {
+    if matches!(kind, "Button" | "MenuActionItem") {
         let Some(view) = p.view(&entry.surface_id) else {
             return Response::notice(ENDED);
         };
@@ -451,6 +451,7 @@ fn writes_of(
                 ("RadioGroup", Answer::Choice(choice)) => json!(choice),
                 ("Checkbox", Answer::Checked(checked)) => json!(checked),
                 ("CheckboxGroup", Answer::Values(values)) => json!(values),
+                ("ColorPicker", Answer::Color(color)) => json!(color),
                 ("FileUpload", Answer::Values(ids)) => ids
                     .iter()
                     .map(|id| submitted.resolved.attachments.get(id).map(attachment))
@@ -519,6 +520,9 @@ fn values_text(submitted: &ModalData, labels: &BTreeMap<&str, &str>) -> String {
                     .collect::<Vec<_>>()
                     .join(", "),
                 Answer::Choice(choice) => choice.clone().unwrap_or_else(|| "(none)".to_owned()),
+                Answer::Color(color) => {
+                    color.map_or_else(|| "(none)".to_owned(), |color| format!("#{color:06X}"))
+                }
                 Answer::Checked(checked) => if *checked { "yes" } else { "no" }.to_owned(),
             };
             format!("{}: {}", literal(&label), literal(&value))

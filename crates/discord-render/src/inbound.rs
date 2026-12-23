@@ -56,9 +56,11 @@ pub(crate) enum Answer {
     Choice(Option<String>),
     /// A checkbox's state.
     Checked(bool),
+    /// A color picker's color.
+    Color(Option<u64>),
 }
 
-/// The `data` of a message component interaction (a button click or a select change).
+/// The `data` of a message component interaction (a click on a button or menu item, or a select change).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ComponentData {
     pub(crate) values: Vec<String>,
@@ -111,6 +113,10 @@ impl ModalData {
                     Some(value) => Answer::Choice(Some(value.as_str()?.to_owned())),
                 },
                 23 => Answer::Checked(input.get("value")?.as_bool()?),
+                28 => match input.get("value") {
+                    None | Some(Value::Null) => Answer::Color(None),
+                    Some(value) => Answer::Color(Some(value.as_u64()?)),
+                },
                 _ => Answer::Values(strings(input.get("values")?)?),
             };
             inputs.push(Submitted { custom_id, answer });

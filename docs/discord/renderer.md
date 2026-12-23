@@ -45,7 +45,7 @@ Decision values are the same as in [core.md](../a2ui/core.md#decisions): **Inclu
 | F-RND-16 | Include | Adapted: Text Display content is Discord markdown passed through unchanged. The safety concern behind the feature (untrusted markup) becomes mention and link control: every message create, edit and message-bearing callback (types 4 and 7) carries `allowed_mentions` with an empty `parse` list, because an edit without it re-parses mentions with the defaults (resources/message.mdx:1219 in the Discord source); modal and acknowledgment callbacks carry no message data. Link and media URLs follow the [content policy](#content-policy). | F-CORE-26 |
 | F-RND-17 | Include | Unresolved, unknown-type and cyclic nodes render nothing (AD:329-408; NR:79-80). With the renderer's validation settings (see [Validation settings](#validation-settings)) only missing-root and pending states can reach rendering, and a surface without a root posts no message. | F-CORE-45 |
 | F-RND-18 | Exclude | Multi-version basic catalogs. v1.0 only. | F-CORE-07 |
-| F-RND-19 | Include | The Discord catalog is a custom catalog registered with the renderer; its 22 components each have one builder (AD:183-202). | F-BP-03, F-BP-05 |
+| F-RND-19 | Include | The Discord catalog is a custom catalog registered with the renderer; its 27 components each have one builder (AD:183-202). | F-BP-03, F-BP-05 |
 | F-RND-20 | Exclude | Universal custom elements are a web interop layer (UCE). | F-BP-10 |
 | F-RND-21 | Exclude | View teardown hooks release live widgets and subscriptions (AD:460-493). meolli holds no live views; message retirement on delete is part of F-RND-01. | F-BP-08 |
 | F-BP-01 | Include | The renderer consumes the resolved tree and action builder from the core and does not reimplement parsing, catalog resolution, pointer evaluation, templates or composition checks (AD:71-84). | F-CORE-45 |
@@ -89,8 +89,8 @@ The field-level mapping is in [catalog.md](catalog.md#field-decisions). The rend
 - **`id`** the first component's `id` is the send marker ([connection.md](connection.md#idempotent-sends)), kept for the life of the message; the remaining components are numbered sequentially from 1 in render order, skipping the marker's value, so every render of the same tree produces the same numbers and no `id` repeats.
 - **`custom_id`** an opaque token of at most 100 characters, looked up in a persisted table that maps it to (surface key, component ID, template instance ID, render revision). The surface's render revision increments on every accepted change to the surface, components or data, whether or not the rendered message looks different, because a data change can change what an unchanged-looking control acts on (a reordered list keeps its labels but moves items between indexes). Tokens are issued per revision.
 - **Defaults** (`default`, `default_values`, prefilled `value`) from the bound data-model values.
-- **`Modal`**: in the message, only its trigger button is emitted. On a click of that button, the renderer resolves the modal's `title` and `content` and returns them as a modal whose `custom_id` records the surface key, the `Modal` node key, the render revision and the form at opening, the opener's user ID and the source message ID. It expires with the interaction token (15 minutes, interactions/receiving-and-responding.mdx:351 in the Discord source).
-- **Disabled state on retirement**: buttons and selects get `disabled: true`; link buttons stay usable.
+- **`Modal`**: in the message, only its trigger, a button or menu item, is emitted. On a click of it, the renderer resolves the modal's `title` and `content` and returns them as a modal whose `custom_id` records the surface key, the `Modal` node key, the render revision and the form at opening, the opener's user ID and the source message ID. It expires with the interaction token (15 minutes, interactions/receiving-and-responding.mdx:352 in the Discord source).
+- **Disabled state on retirement**: buttons, menu items and selects get `disabled: true`; links stay usable.
 
 ## Stale interactions
 
@@ -141,7 +141,7 @@ The Discord check needs the resolved candidate tree, after template expansion, b
 
 ## `File` rendering
 
-Discord's File component accepts only `attachment://` references (components/reference.mdx:1817 in the Discord source), so showing a file means uploading its bytes with the message. Agents send text through pager, not file bytes, so meolli would have to fetch an agent-supplied URL and re-upload it, which means downloading arbitrary content on the owner's machine.
+Discord's File component accepts only `attachment://` references (components/reference.mdx:1842 in the Discord source), so showing a file means uploading its bytes with the message. Agents send text through pager, not file bytes, so meolli would have to fetch an agent-supplied URL and re-upload it, which means downloading arbitrary content on the owner's machine.
 
 **Decision: Later.** In the first version, `File` stays in the catalog document, but the agent skill document omits it (catalog pruning, see [agent.md](../a2ui/agent.md)) and the Discord check rejects a `File` with `VALIDATION_FAILED` and a message that file attachments are not supported yet. Reconsidered with the attachment work listed as out of scope in [README.md](../README.md).
 
