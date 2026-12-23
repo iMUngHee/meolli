@@ -10,7 +10,7 @@ pub use relay::{
 use std::path::Path;
 use std::time::Duration;
 
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -50,6 +50,15 @@ pub struct Record {
     pub body: Value,
 }
 
+/// A text meolli itself has for the people in a place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notice {
+    /// Posting the same origin twice shows it once.
+    pub origin: String,
+    pub place: String,
+    pub text: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct SurfaceKey {
     pub owner: String,
@@ -60,6 +69,8 @@ pub struct SurfaceKey {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct DispatchCommit<'a> {
     pub checkpoint: Option<&'a Checkpoint>,
+    /// A message whose place has yet to be checked. Its cursor follows the check.
+    pub arrival: Option<&'a Record>,
     pub record: Option<&'a Record>,
     pub cursor: Option<(&'a str, &'a str)>,
 }
@@ -72,11 +83,14 @@ impl Store {
     pub fn open(path: &Path) -> Result<Self, Error> {
         let mut connection = Connection::open(path)?;
         connection.busy_timeout(Duration::from_secs(2))?;
+        // Taking the write lock first lets a second connection wait. A transaction that reads
+        // first fails at its first write when another connection wrote in between.
+        connection.set_transaction_behavior(TransactionBehavior::Immediate);
         connection.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;")?;
         let transaction = connection.transaction()?;
         let version: u32 =
             transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if version > 3 {
+        if version > 4 {
             return Err(Error::Schema(version));
         }
         if version == 0 {
@@ -87,7 +101,10 @@ impl Store {
         }
         if version < 3 {
             transaction.execute_batch(include_str!("reply-schema.sql"))?;
-            transaction.pragma_update(None, "user_version", 3)?;
+        }
+        if version < 4 {
+            transaction.execute_batch(include_str!("arrival-schema.sql"))?;
+            transaction.pragma_update(None, "user_version", 4)?;
         }
         transaction.commit()?;
         Ok(Self { connection })
@@ -132,29 +149,19 @@ impl Store {
             [session],
         )?;
         if changed != 0 {
-            let messages = {
-                let mut statement = transaction.prepare(
-                    "SELECT place, message, record FROM buffered_messages
-                     ORDER BY place, length(message), message",
-                )?;
-                statement
-                    .query_map([], |r| {
-                        Ok((
-                            r.get::<_, String>(0)?,
-                            r.get::<_, String>(1)?,
-                            r.get::<_, Option<String>>(2)?,
-                        ))
-                    })?
-                    .collect::<Result<Vec<_>, _>>()?
-            };
-            for (place, id, record) in messages {
-                if let Some(record) = record {
-                    put_record(&transaction, &serde_json::from_str(&record)?)?;
-                }
-                put_cursor(&transaction, &place, &id)?;
-            }
-            transaction.execute("DELETE FROM buffered_messages", [])?;
+            release_buffer(&transaction, None)?;
         }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Queues the live messages held back while a place's older history was read.
+    ///
+    /// # Errors
+    /// A SQLite or stored JSON decoding failure.
+    pub fn finish_place_history(&mut self, place: &str) -> Result<(), Error> {
+        let transaction = self.connection.transaction()?;
+        release_buffer(&transaction, Some(place))?;
         transaction.commit()?;
         Ok(())
     }
@@ -165,16 +172,14 @@ impl Store {
     /// A serialization or SQLite failure aborts the transaction.
     pub fn buffer_message(
         &mut self,
-        place: &str,
-        id: &str,
-        record: Option<&Record>,
+        record: &Record,
         checkpoint: &Checkpoint,
     ) -> Result<(), Error> {
         let transaction = self.connection.transaction()?;
         transaction.execute(
             "INSERT INTO buffered_messages (message, place, record) VALUES (?1, ?2, ?3)
              ON CONFLICT (message) DO NOTHING",
-            params![id, place, record.map(serde_json::to_string).transpose()?],
+            params![record.origin, record.place, serde_json::to_string(record)?],
         )?;
         put_checkpoint(&transaction, checkpoint)?;
         transaction.commit()?;
@@ -187,8 +192,11 @@ impl Store {
     /// A serialization or SQLite failure aborts the transaction.
     pub fn commit_dispatch(&mut self, commit: DispatchCommit<'_>) -> Result<(), Error> {
         let transaction = self.connection.transaction()?;
+        if let Some(record) = commit.arrival {
+            put_record(&transaction, record, false)?;
+        }
         if let Some(record) = commit.record {
-            put_record(&transaction, record)?;
+            put_record(&transaction, record, true)?;
         }
         if let Some((place, message)) = commit.cursor {
             put_cursor(&transaction, place, message)?;
@@ -228,15 +236,102 @@ impl Store {
             .collect::<Result<_, _>>()?)
     }
 
-    /// Reads undelivered records in their original insertion order.
+    /// Returns the message ID from which a home channel is served, set on the first call.
+    ///
+    /// # Errors
+    /// A SQLite read or write failure.
+    pub fn floor(&self, home: &str, first: &str) -> Result<String, Error> {
+        self.connection.execute(
+            "INSERT INTO floors (home, message) VALUES (?1, ?2) ON CONFLICT (home) DO NOTHING",
+            [home, first],
+        )?;
+        Ok(self.connection.query_row(
+            "SELECT message FROM floors WHERE home = ?1",
+            [home],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// Stops reading history for a place that no longer exists.
+    ///
+    /// # Errors
+    /// A SQLite write failure.
+    pub fn forget_place(&self, place: &str) -> Result<(), Error> {
+        self.connection
+            .execute("DELETE FROM cursors WHERE place = ?1", [place])?;
+        Ok(())
+    }
+
+    /// Reads messages waiting for their place to be checked, oldest first.
     ///
     /// # Errors
     /// A SQLite or JSON decoding failure.
-    pub fn records(&self, limit: u32) -> Result<Vec<Record>, Error> {
-        let mut statement = self.connection.prepare(
-            "SELECT origin, place, body FROM records WHERE delivered = 0 ORDER BY ordinal LIMIT ?1",
+    pub fn arrivals(&self, skip: &[String], limit: u32) -> Result<Vec<Record>, Error> {
+        self.select_records(
+            "SELECT origin, place, body FROM records
+             WHERE verified = 0 AND place NOT IN (SELECT value FROM json_each(?1))
+             ORDER BY ordinal LIMIT ?2",
+            skip,
+            limit,
+        )
+    }
+
+    /// Accepts a message from a checked place and moves the place's cursor past it.
+    ///
+    /// # Errors
+    /// A SQLite write failure.
+    pub fn accept_arrival(&mut self, record: &Record) -> Result<(), Error> {
+        let transaction = self.connection.transaction()?;
+        transaction.execute(
+            "UPDATE records SET verified = 1 WHERE origin = ?1",
+            [&record.origin],
         )?;
-        let rows = statement.query_map([limit], |row| {
+        put_cursor(&transaction, &record.place, &record.origin)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Removes a message, with its content, from a place that is not served.
+    ///
+    /// # Errors
+    /// A SQLite write failure.
+    pub fn refuse_arrival(&self, origin: &str) -> Result<(), Error> {
+        self.connection.execute(
+            "DELETE FROM records WHERE origin = ?1 AND verified = 0",
+            [origin],
+        )?;
+        Ok(())
+    }
+
+    /// Reads undelivered records without wire mail in their original insertion order.
+    ///
+    /// Records in the skipped places, and those behind an unchecked message of the same
+    /// place, wait without using up the limit.
+    ///
+    /// # Errors
+    /// A SQLite or JSON decoding failure.
+    pub fn records(&self, skip: &[String], limit: u32) -> Result<Vec<Record>, Error> {
+        self.select_records(
+            "SELECT origin, place, body FROM records r
+             WHERE delivered = 0 AND verified = 1
+               AND place NOT IN (SELECT value FROM json_each(?1))
+               AND NOT EXISTS (SELECT 1 FROM relay_outgoing o WHERE o.origin = r.origin)
+               AND NOT EXISTS (SELECT 1 FROM records u WHERE u.verified = 0
+                               AND u.place = r.place AND u.ordinal < r.ordinal)
+             ORDER BY ordinal LIMIT ?2",
+            skip,
+            limit,
+        )
+    }
+
+    fn select_records(
+        &self,
+        query: &str,
+        skip: &[String],
+        limit: u32,
+    ) -> Result<Vec<Record>, Error> {
+        let mut statement = self.connection.prepare(query)?;
+        let rows = statement.query_map(params![serde_json::to_string(skip)?, limit], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -252,6 +347,50 @@ impl Store {
             })
         })
         .collect()
+    }
+
+    /// Queues a text for the people in a place.
+    ///
+    /// # Errors
+    /// A SQLite write failure.
+    pub fn post_notice(&self, notice: &Notice) -> Result<(), Error> {
+        self.connection.execute(
+            "INSERT INTO notices (origin, place, text) VALUES (?1, ?2, ?3)
+             ON CONFLICT (origin) DO NOTHING",
+            [&notice.origin, &notice.place, &notice.text],
+        )?;
+        Ok(())
+    }
+
+    /// Reads the notices that have yet to be posted.
+    ///
+    /// # Errors
+    /// A SQLite read failure.
+    pub fn notices(&self, skip: &[String], limit: u32) -> Result<Vec<Notice>, Error> {
+        let mut statement = self.connection.prepare(
+            "SELECT origin, place, text FROM notices
+             WHERE posted = 0 AND place NOT IN (SELECT value FROM json_each(?1))
+             ORDER BY rowid LIMIT ?2",
+        )?;
+        Ok(statement
+            .query_map(params![serde_json::to_string(skip)?, limit], |row| {
+                Ok(Notice {
+                    origin: row.get(0)?,
+                    place: row.get(1)?,
+                    text: row.get(2)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// Closes a notice that was posted or cannot be.
+    ///
+    /// # Errors
+    /// A SQLite write failure.
+    pub fn finish_notice(&self, origin: &str) -> Result<(), Error> {
+        self.connection
+            .execute("UPDATE notices SET posted = 1 WHERE origin = ?1", [origin])?;
+        Ok(())
     }
 
     /// Acknowledges delivery while retaining the origin for replay deduplication.
@@ -323,14 +462,36 @@ fn put_checkpoint(transaction: &Transaction<'_>, checkpoint: &Checkpoint) -> Res
     Ok(())
 }
 
-fn put_record(transaction: &Transaction<'_>, record: &Record) -> Result<(), Error> {
+fn release_buffer(transaction: &Transaction<'_>, place: Option<&str>) -> Result<(), Error> {
+    let records = {
+        let mut statement = transaction.prepare(
+            "SELECT record FROM buffered_messages
+             WHERE record IS NOT NULL AND (?1 IS NULL OR place = ?1)
+             ORDER BY place, length(message), message",
+        )?;
+        statement
+            .query_map([place], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    for record in records {
+        put_record(transaction, &serde_json::from_str(&record)?, false)?;
+    }
     transaction.execute(
-        "INSERT INTO records (origin, place, body) VALUES (?1, ?2, ?3)
+        "DELETE FROM buffered_messages WHERE ?1 IS NULL OR place = ?1",
+        [place],
+    )?;
+    Ok(())
+}
+
+fn put_record(transaction: &Transaction<'_>, record: &Record, verified: bool) -> Result<(), Error> {
+    transaction.execute(
+        "INSERT INTO records (origin, place, body, verified) VALUES (?1, ?2, ?3, ?4)
          ON CONFLICT (origin) DO NOTHING",
         params![
             record.origin,
             record.place,
-            serde_json::to_string(&record.body)?
+            serde_json::to_string(&record.body)?,
+            verified
         ],
     )?;
     Ok(())

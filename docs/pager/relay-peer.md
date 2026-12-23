@@ -35,7 +35,7 @@ Any other name is answered with a `rejected` result, which pager turns into a bo
 
 ## Conversations and agent routing
 
-- **A person's message in the home channel** starts a public thread from that message; the thread is the conversation from then on. A message already in a served thread or DM stays where it is. Served channels are private ([connection.md](../discord/connection.md#access-control)).
+- **A person's message in the home channel** starts a public thread from that message, named after its first line; the thread is the conversation from then on. A message already in a served thread or DM stays where it is. Served channels are private ([connection.md](../discord/connection.md#access-control)).
 - **The relay `from` is the place**, `c<thread or channel ID>`, so the receiving session sees `relayed from peer discord — reply to c123@discord` and its reply lands in the same thread (`internal/deliver/display.go:65-69`). The person's display name goes in `label`, which is display only.
 - **Which session receives a person's message** (the relay `to`, a local pager alias) is chosen in this order:
   1. an alias named at the start of the message (`guni: ...`);
@@ -43,6 +43,7 @@ Any other name is answered with a `rejected` result, which pager turns into a bo
   3. the channel's configured default alias.
   
   The thread is bound to the alias that last sent text into it. This binding routes people's messages only; it never decides where a surface's actions go.
+- **A word before a colon that is no alias** (`https://...`, `TODO: ...`): pager rejects the alias, and meolli sends the same message once more, under a new sequence, to the alias it would have had without the prefix.
 - **No usable alias:** pager answers `rejected` with the live names (`internal/relay/relay.go:540-552`), and meolli posts them in the thread so the person can address one.
 
 ## Surface ownership
@@ -80,9 +81,9 @@ The record is stored before it is sent. meolli runs `relay in --peer discord`, f
 | Result | meolli does |
 |---|---|
 | `imported`, `duplicate` | Marks the record done. |
-| `rejected` | Marks it done and tells the person in Discord why (unknown alias with live names, oversized body); for an action to a missing owner, see [Surface ownership](#surface-ownership). |
+| `rejected` | Unless the alias came from a prefix ([Conversations](#conversations-and-agent-routing)), marks it done and tells the person in Discord why (unknown alias with live names, oversized body); for an action to a missing owner, see [Surface ownership](#surface-ownership). |
 | `deferred` | Keeps it and the records after it; retries after `retry_after_ms`, otherwise after a backoff of 1 s doubling to 60 s. |
-| `refused` | Stops sending and reports a configuration problem (wrong store, unknown link, unsupported version); a person must fix pairing. |
+| `refused` | Stops the relay and reports a configuration problem (wrong store, unknown link, unsupported version) in the log and once in the home channel; a person must fix pairing. |
 
 Exit codes follow PR "The transport contract": 1 and 3 retry later with the same backoff, 2 stops and reports.
 
@@ -102,10 +103,10 @@ Exit codes follow PR "The transport contract": 1 and 3 retry later with the same
 1. Split `body` into text and `<a2ui-json>` parts ([agent.md](../a2ui/agent.md#the-check-and-meolli-send)).
 2. Handle the parts in order. Each part's work is journaled under (`origin.store`, `origin.id`, part index), not under link and sequence, because `pager peer rebind` renumbers pending mail on a new link while keeping its origin (PR "Peer lifecycle"). For a part, the core's state change, the Discord sends and error records it produces, and the mark that the part is done are committed in one local transaction, so a replay finds the part done and does nothing again.
    - **Text part:** posted as one or more Components V2 messages with one Text Display each (split above 4000 characters, at most 5 messages, [renderer.md](../discord/renderer.md#size-budgets)), carrying the send marker ([connection.md](../discord/connection.md#idempotent-sends)).
-   - **A2UI block:** applied under [Surface ownership](#surface-ownership); the renderer posts or edits the surface message.
+   - **A2UI block:** applied under [Surface ownership](#surface-ownership); the renderer posts or edits the surface message. A new surface is posted before the parts after it, also when the mail is tried again. An edit has no place among the messages, so it runs apart from the mail.
    - **Malformed part** (unclosed tag, unreadable JSON, a text part that needs more than 5 messages): not applied; produces a meolli error record to the sender naming the sender's pager message (`origin.id`) and the part, in the plain error format of [agent.md](../a2ui/agent.md#text-formats-sent-to-the-session) (it has no surface to report against).
    - **Rejected block** (core or Discord check): produces an A2UI `error` record to the sender.
-3. When every part is done (applied, posted, or failed with its error record stored) and every Discord send is confirmed or marked uncertain, answer `imported`.
+3. When every part is done (applied, posted, or failed with its error record stored) and every message this mail posts, texts and new surfaces alike, is confirmed, refused or marked uncertain, answer `imported`. An edit never decides the answer: its new state is stored with the part, and meolli retries it until Discord shows or refuses it. Mail is handled in one order for all sessions, so waiting for an edit would hold back everyone's mail.
 
 A record is answered `rejected` only when its address cannot be used: an unknown Discord-side name, a place meolli does not serve, or a Discord refusal that retrying cannot fix (missing permission, locked thread). A temporary Discord failure (rate limit, outage, an archived thread being unarchived) leaves the record unanswered, so `relay out` offers it again (PR "The transport contract").
 

@@ -79,6 +79,8 @@ Decision values are the same as in [core.md](../a2ui/core.md#decisions): **Inclu
 
 If an edit fails because the message no longer exists (a person deleted it), the surface is treated as deleted and the agent receives an `error` with code `VALIDATION_FAILED` and a message saying the Discord message is gone. How the connection detects this is in [connection.md](connection.md).
 
+If Discord refuses an edit for another reason (400 or 403), that version is not sent again: the agent receives one `VALIDATION_FAILED` error, the message keeps its last accepted content, and the next change is tried normally. A click that would have been answered with the refused version gets an ephemeral notice instead. If Discord refuses the first post, or it stays unknown whether the post succeeded ([connection.md](connection.md#idempotent-sends)), the surface ends and the agent receives the same kind of error. A failure of one surface never delays another place or another session's surface.
+
 ## Conversion rules
 
 The field-level mapping is in [catalog.md](catalog.md#field-decisions). The renderer adds:

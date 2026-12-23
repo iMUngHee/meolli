@@ -4,11 +4,14 @@ use meolli_a2ui::A2uiError;
 use meolli_agent::{RawPart, error_notice, local_error, unwrap};
 use meolli_discord::{DiscordClient, Error as DiscordError, Snowflake};
 use meolli_discord_render::{SendMarker, render_plain_text, split_plain_text};
-use meolli_store::{DispatchCommit, IncomingPosition, Record, ReplyState, Store};
+use meolli_store::{DispatchCommit, IncomingPosition, Notice, Record, ReplyState, Store};
 use serde_json::json;
 
 use super::surface::{Surfaces, confirm};
-use super::{Result, now_ms};
+use super::{Result, now_ms, refused};
+
+/// How many reply states one round shows.
+const BATCH: u32 = 8;
 
 pub(super) struct Delivery<'a> {
     pub position: &'a IncomingPosition,
@@ -30,10 +33,12 @@ pub(super) fn resolve_place(discord: &DiscordClient, address: &str) -> Result<Sn
     Ok(place)
 }
 
+/// Handles the parts of one mail in order. An error means that Discord could not take one of
+/// them, and the parts already done are not repeated.
 pub(super) fn deliver(
     discord: &DiscordClient,
     store: &mut Store,
-    surfaces: &mut Surfaces,
+    surfaces: &Surfaces,
     delivery: &Delivery<'_>,
     default_agent: &str,
 ) -> Result<()> {
@@ -51,6 +56,8 @@ pub(super) fn deliver(
         if store.relay_part_done(delivery.position, index)? {
             continue;
         }
+        // The surfaces of earlier parts come first, also when this mail is tried again.
+        post_surfaces(discord, store, surfaces, delivery)?;
         match part {
             RawPart::Text(text) => deliver_text(discord, store, delivery, text, index)?,
             RawPart::Block {
@@ -62,42 +69,76 @@ pub(super) fn deliver(
                 content,
                 is_final: true,
             } => {
-                let Some(owner) = delivery
+                let owner = delivery
                     .from
-                    .filter(|owner| *owner == default_agent || discord.agent_allowed(owner))
-                else {
-                    notice(
-                        store,
-                        delivery,
-                        index,
-                        "This sender cannot own a Discord surface.",
-                    )?;
-                    store.finish_relay_part(delivery.position, index)?;
-                    continue;
-                };
-                let body = format!("<a2ui-json>\n{content}\n</a2ui-json>");
-                match surfaces.stage(
-                    store,
-                    owner,
-                    delivery.place,
-                    &body,
-                    Some((delivery.position, index)),
-                ) {
-                    Ok(()) => {}
-                    Err(error) if error.downcast_ref::<A2uiError>().is_some() => {
-                        let detail = error
-                            .downcast_ref::<A2uiError>()
-                            .expect("checked error type");
-                        store_notice(store, delivery, index, &error_notice(detail))?;
-                    }
-                    Err(error) => return Err(error),
+                    .filter(|owner| *owner == default_agent || discord.agent_allowed(owner));
+                if let Some(owner) = owner {
+                    stage_block(store, surfaces, delivery, owner, content, index)?;
+                } else {
+                    refuse_block(store, delivery, index)?;
                 }
             }
         }
         store.finish_relay_part(delivery.position, index)?;
     }
-    surfaces.recover_sends(store, discord)?;
-    surfaces.flush(store, discord)
+    post_surfaces(discord, store, surfaces, delivery)
+}
+
+/// Posts the surfaces this mail has created so far. Edits follow by themselves, because they
+/// have no place among the messages.
+fn post_surfaces(
+    discord: &DiscordClient,
+    store: &mut Store,
+    surfaces: &Surfaces,
+    delivery: &Delivery<'_>,
+) -> Result<()> {
+    delivery.from.map_or(Ok(()), |sender| {
+        surfaces.post_new(store, discord, sender, delivery.place)
+    })
+}
+
+fn stage_block(
+    store: &mut Store,
+    surfaces: &Surfaces,
+    delivery: &Delivery<'_>,
+    owner: &str,
+    content: &str,
+    part: u32,
+) -> Result<()> {
+    let body = format!("<a2ui-json>\n{content}\n</a2ui-json>");
+    let position = Some((delivery.position, part));
+    let Err(error) = surfaces.stage(store, owner, delivery.place, &body, position) else {
+        return Ok(());
+    };
+    match error.downcast_ref::<A2uiError>() {
+        Some(detail) => store_notice(store, delivery, part, &error_notice(detail)),
+        None => Err(error),
+    }
+}
+
+/// Reports a surface from a sender whose clicks would have nowhere to go.
+fn refuse_block(store: &mut Store, delivery: &Delivery<'_>, part: u32) -> Result<()> {
+    if delivery.from.is_some() {
+        notice(
+            store,
+            delivery,
+            part,
+            "This sender cannot own a Discord surface.",
+        )?;
+    }
+    let sender = delivery.from.unwrap_or("A session without an address");
+    let position = delivery.position;
+    store.post_notice(&Notice {
+        origin: format!(
+            "relay-owner:{}:{}:{part}",
+            position.source_store, position.origin
+        ),
+        place: delivery.place.to_string(),
+        text: format!(
+            "{sender} sent a screen that meolli cannot show, because replies could not reach that session."
+        ),
+    })?;
+    Ok(())
 }
 
 fn deliver_text(
@@ -116,13 +157,19 @@ fn deliver_text(
             "relay-text:{}:{}:{part}:{index}",
             delivery.position.source_store, delivery.position.origin
         );
-        if !send_text(discord, store, delivery.place, &origin, chunk)? {
-            notice(
+        match send_text(discord, store, delivery.place, &origin, chunk) {
+            Ok(true) => {}
+            Ok(false) => notice(
                 store,
                 delivery,
                 part,
                 "Discord may have posted a text message. Check the conversation.",
-            )?;
+            )?,
+            // Only this content is at fault, so the rest of the mail still goes out.
+            Err(error) if status(error.as_ref()) == Some(400) => {
+                notice(store, delivery, part, &error.to_string())?;
+            }
+            Err(error) => return Err(error),
         }
     }
     if let Some(from) = delivery.from
@@ -133,7 +180,8 @@ fn deliver_text(
     Ok(())
 }
 
-fn send_text(
+/// Posts a text once per origin. Returns false when Discord may or may not have posted it.
+pub(super) fn send_text(
     discord: &DiscordClient,
     store: &mut Store,
     place: Snowflake,
@@ -156,7 +204,7 @@ fn send_text(
     let send = store
         .send(send.marker)?
         .ok_or("the relay send reservation disappeared")?;
-    if let Some(id) = confirm(discord, &send)? {
+    if let Some(id) = confirm(store, discord, &send)? {
         store.finish_send(send.marker, &id.to_string(), None)?;
         Ok(true)
     } else {
@@ -165,16 +213,39 @@ fn send_text(
     }
 }
 
-pub(super) fn show_reply(
-    discord: &DiscordClient,
-    store: &mut Store,
-    state: &ReplyState,
-) -> Result<()> {
+/// Shows people what became of their messages.
+pub(super) fn show_replies(store: &mut Store, discord: &DiscordClient) -> Result<()> {
+    let now = now_ms()?;
+    for reply in store.pending_replies(now, BATCH)? {
+        match show_reply(discord, store, &reply) {
+            Ok(()) => store.save_reply(&reply.origin, Some(&reply.desired), 0)?,
+            Err(error) if refused(error.as_ref()) => {
+                store.save_reply(&reply.origin, Some(&reply.desired), 0)?;
+            }
+            Err(error) => {
+                tracing::debug!(reason = %error, "Discord reply reaction deferred");
+                store.save_reply(&reply.origin, reply.shown.as_deref(), now + 60_000)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn show_reply(discord: &DiscordClient, store: &mut Store, state: &ReplyState) -> Result<()> {
     let message = state.origin.parse()?;
     let place = state.place.parse()?;
-    discord.reply_reaction(place, message, reply_emoji(&state.desired)?, true)?;
-    if let Some(previous) = &state.shown {
-        discord.reply_reaction(place, message, reply_emoji(previous)?, false)?;
+    let reacted = discord.reply_reaction(place, message, reply_emoji(&state.desired)?, true);
+    match reacted {
+        // The explanation of a rejection has to reach the person without the reaction too.
+        Err(error) if error.is_refusal() && state.desired == "rejected" => {
+            tracing::warn!(reason = %error, "Discord refused a reply reaction");
+        }
+        reacted => {
+            reacted?;
+            if let Some(previous) = &state.shown {
+                discord.reply_reaction(place, message, reply_emoji(previous)?, false)?;
+            }
+        }
     }
     if state.desired == "rejected" {
         let destination = resolve_place(discord, &state.address)?;
@@ -216,14 +287,22 @@ fn store_notice(
     part: u32,
     summary: &str,
 ) -> Result<()> {
-    let Some(to) = delivery.from else {
-        return Ok(());
-    };
     let source = &delivery.position.source_store;
     let id = delivery.position.origin;
+    let origin = format!("relay-error:{source}:{id}:{part}");
+    let place = delivery.place.to_string();
+    let Some(to) = delivery.from else {
+        // Nobody can receive the error, so the people in the place see it.
+        store.post_notice(&Notice {
+            origin,
+            place,
+            text: summary.to_owned(),
+        })?;
+        return Ok(());
+    };
     let record = Record {
-        origin: format!("relay-error:{source}:{id}:{part}"),
-        place: delivery.place.to_string(),
+        origin,
+        place,
         body: json!({"to":to,"body":format!("{summary}\nPager origin {id}.")}),
     };
     store.commit_dispatch(DispatchCommit {
@@ -233,17 +312,9 @@ fn store_notice(
     Ok(())
 }
 
-pub(super) fn permanent(error: &(dyn std::error::Error + 'static)) -> bool {
-    matches!(
-        error.downcast_ref::<DiscordError>(),
-        Some(
-            DiscordError::Privacy(_)
-                | DiscordError::InvalidId
-                | DiscordError::NotOwned
-                | DiscordError::Http {
-                    status: 401 | 403 | 404,
-                    ..
-                }
-        )
-    )
+fn status(error: &(dyn std::error::Error + 'static)) -> Option<u16> {
+    match error.downcast_ref()? {
+        DiscordError::Http { status, .. } => Some(*status),
+        _ => None,
+    }
 }

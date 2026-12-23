@@ -3,7 +3,7 @@
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
 
-use crate::{Error, Store, SurfaceChange, put_surface};
+use crate::{Error, Record, Store, SurfaceChange, put_surface};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RelayIdentity {
@@ -41,6 +41,8 @@ pub struct RelayMail<'a> {
     pub to: &'a str,
     pub label: &'a str,
     pub body: &'a str,
+    /// Who gets the mail instead when pager does not know `to`.
+    pub fallback: Option<&'a str>,
 }
 
 #[derive(Debug)]
@@ -108,12 +110,7 @@ impl Store {
         if exists {
             return Ok(false);
         }
-        let sequence: i64 = transaction.query_row(
-            "UPDATE relay_peer SET last_sequence = last_sequence + 1 WHERE singleton = 1
-             RETURNING last_sequence",
-            [],
-            |row| row.get(0),
-        )?;
+        let sequence = next_sequence(&transaction)?;
         let packet = json!({
             "v":1, "kind":"msg",
             "link":{"store":identity.local_store,"id":identity.link,"seq":sequence},
@@ -122,23 +119,80 @@ impl Store {
             "label":mail.label,"body":mail.body,"hop":0,
         });
         transaction.execute(
-            "INSERT INTO relay_outgoing (origin, sequence, packet) VALUES (?1, ?2, ?3)",
-            params![mail.origin, sequence, serde_json::to_string(&packet)?],
+            "INSERT INTO relay_outgoing (origin, sequence, packet, fallback) VALUES (?1, ?2, ?3, ?4)",
+            params![
+                mail.origin,
+                sequence,
+                serde_json::to_string(&packet)?,
+                mail.fallback
+            ],
         )?;
         transaction.commit()?;
         Ok(true)
     }
 
-    /// Checks for the allocated wire mail before performing a routing side effect.
+    /// Sends refused mail once more, to its fallback under a new sequence.
+    ///
+    /// Returns false when the mail has no fallback left.
     ///
     /// # Errors
-    /// A SQLite read failure.
-    pub fn relay_mail_staged(&self, origin: &str) -> Result<bool, Error> {
-        Ok(self.connection.query_row(
-            "SELECT EXISTS (SELECT 1 FROM relay_outgoing WHERE origin = ?1)",
-            [origin],
-            |row| row.get(0),
-        )?)
+    /// A SQLite or stored JSON decoding failure.
+    pub fn readdress_relay_mail(&mut self, sequence: i64) -> Result<bool, Error> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let found = transaction
+            .query_row(
+                "SELECT packet, fallback FROM relay_outgoing
+                 WHERE sequence = ?1 AND terminal IS NULL AND fallback IS NOT NULL",
+                [sequence],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .optional()?;
+        let Some((packet, fallback)) = found else {
+            return Ok(false);
+        };
+        let next = next_sequence(&transaction)?;
+        let mut packet: Value = serde_json::from_str(&packet)?;
+        packet["to"] = json!(fallback);
+        packet["link"]["seq"] = json!(next);
+        packet["origin"]["id"] = json!(next);
+        transaction.execute(
+            "UPDATE relay_outgoing SET sequence = ?1, packet = ?2, fallback = NULL
+             WHERE sequence = ?3",
+            params![next, serde_json::to_string(&packet)?, sequence],
+        )?;
+        transaction.commit()?;
+        Ok(true)
+    }
+
+    /// Finds the record an outgoing sequence was made from.
+    ///
+    /// # Errors
+    /// A SQLite read or JSON decoding failure.
+    pub fn relay_source(&self, sequence: i64) -> Result<Option<Record>, Error> {
+        self.connection
+            .query_row(
+                "SELECT r.origin, r.place, r.body FROM relay_outgoing o
+                 JOIN records r ON r.origin = o.origin WHERE o.sequence = ?1",
+                [sequence],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                },
+            )
+            .optional()?
+            .map(|(origin, place, body)| {
+                Ok(Record {
+                    origin,
+                    place,
+                    body: serde_json::from_str(&body)?,
+                })
+            })
+            .transpose()
     }
 
     /// Returns the unacknowledged outgoing prefix in sequence order.
@@ -384,6 +438,15 @@ impl Store {
         )?;
         Ok(())
     }
+}
+
+fn next_sequence(connection: &rusqlite::Connection) -> Result<i64, Error> {
+    Ok(connection.query_row(
+        "UPDATE relay_peer SET last_sequence = last_sequence + 1 WHERE singleton = 1
+         RETURNING last_sequence",
+        [],
+        |row| row.get(0),
+    )?)
 }
 
 fn put_relay_part(

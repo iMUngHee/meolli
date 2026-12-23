@@ -19,6 +19,7 @@ fn outgoing_retry_uses_exactly_the_same_sequence_and_packet() {
         to: "agent",
         label: "Owner (Discord)",
         body: "request",
+        fallback: None,
     };
     assert!(store.stage_relay_mail(&identity, &mail()).unwrap());
     let packets = store.relay_mail(10).unwrap();
@@ -116,7 +117,12 @@ fn saved_projection_and_part_survive_restart_together() {
         vec![(surface, json!({"revision": 1}))]
     );
     assert_eq!(
-        store.pending_sends().unwrap()[0].body.as_deref(),
+        store
+            .send(reserved.marker)
+            .unwrap()
+            .unwrap()
+            .body
+            .as_deref(),
         Some(r#"{"flags":32768}"#)
     );
 }
@@ -151,6 +157,7 @@ fn reply_status_tracks_only_the_intended_receivers_activity() {
                 to: "owner",
                 label: "member",
                 body: "hello",
+                fallback: None,
             },
         )
         .unwrap();
@@ -172,4 +179,40 @@ fn reply_status_tracks_only_the_intended_receivers_activity() {
         store.pending_replies(600_100, 1).unwrap()[0].desired,
         "active"
     );
+}
+
+#[test]
+fn refused_mail_goes_once_to_its_fallback_under_a_new_sequence() {
+    let mut store = Store::open(std::path::Path::new(":memory:")).unwrap();
+    let identity = RelayIdentity {
+        local_store: "local".into(),
+        pager_store: "remote".into(),
+        link: "link".into(),
+    };
+    store.install_relay(&identity).unwrap();
+    let mail = |origin, fallback| RelayMail {
+        origin,
+        from: "c123",
+        to: "https",
+        label: "Owner (Discord)",
+        body: "https://example.com",
+        fallback,
+    };
+    store
+        .stage_relay_mail(&identity, &mail("101", Some("agent")))
+        .unwrap();
+    store
+        .stage_relay_mail(&identity, &mail("102", None))
+        .unwrap();
+
+    assert!(store.readdress_relay_mail(1).unwrap());
+    assert!(!store.readdress_relay_mail(2).unwrap());
+    store.finish_relay_mail(2, "rejected", 0, None).unwrap();
+    let waiting = store.relay_mail(10).unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0]["to"], "agent");
+    assert_eq!(waiting[0]["body"], "https://example.com");
+    assert_eq!(waiting[0]["link"]["seq"], 3);
+    assert_eq!(waiting[0]["origin"]["id"], 3);
+    assert!(!store.readdress_relay_mail(3).unwrap());
 }

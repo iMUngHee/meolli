@@ -1,1 +1,2 @@
 crates/relay/tests/fixtures/pager.rs	Compiled as a standalone fake pager executable by the subprocess tests.
+crates/meolli/tests/fixtures/pager.rs	Compiled as a standalone fake pager executable by the runtime tests.

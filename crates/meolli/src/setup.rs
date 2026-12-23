@@ -11,7 +11,7 @@ use meolli_store::Store;
 use serde_json::Value;
 
 use crate::live::{configuration_paths, read_token};
-use crate::runtime::relay::{Bridge, valid_alias};
+use crate::runtime::relay::{Bridge, installed, valid_alias};
 use crate::runtime::{lock_state, state_path};
 
 #[derive(Debug, Args)]
@@ -107,7 +107,7 @@ pub(crate) fn run(args: Arguments) -> Result<(), Box<dyn Error>> {
     }
     let store = Store::open(&state)?;
     let alias = target.default_agent().ok_or("missing pager alias")?;
-    Bridge::open(&store, alias)?;
+    Bridge::open(&store, installed(), alias)?;
     let skill = crate::install::install()?;
     println!("Discord channel {} is ready.", target.channel_id());
     println!(

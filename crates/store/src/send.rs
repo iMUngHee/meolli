@@ -10,6 +10,8 @@ pub struct PendingSend {
     pub place: String,
     pub nonce: String,
     pub created_ms: i64,
+    /// When Discord may first have received it. None while no request can have reached Discord.
+    pub attempted_ms: Option<i64>,
     pub body: Option<String>,
     pub message: Option<String>,
     pub uncertain: bool,
@@ -24,7 +26,7 @@ impl Store {
         Ok(self
             .connection
             .query_row(
-                "SELECT marker, origin, place, nonce, created_ms, body, message, uncertain
+                "SELECT marker, origin, place, nonce, created_ms, attempted_ms, body, message, uncertain
              FROM sends WHERE marker = ?1",
                 [marker],
                 read_send,
@@ -48,7 +50,7 @@ impl Store {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let existing = transaction
             .query_row(
-                "SELECT marker, origin, place, nonce, created_ms, body, message, uncertain
+                "SELECT marker, origin, place, nonce, created_ms, attempted_ms, body, message, uncertain
              FROM sends WHERE origin = ?1",
                 [origin],
                 read_send,
@@ -59,7 +61,7 @@ impl Store {
         } else {
             transaction.query_row(
                 "INSERT INTO sends (origin, place, nonce, created_ms) VALUES (?1, ?2, ?3, ?4)
-                 RETURNING marker, origin, place, nonce, created_ms, body, message, uncertain",
+                 RETURNING marker, origin, place, nonce, created_ms, attempted_ms, body, message, uncertain",
                 params![origin, place, nonce, created_ms],
                 read_send,
             )?
@@ -92,18 +94,16 @@ impl Store {
         Ok(())
     }
 
-    /// Reads unresolved sends whose request body has been recorded.
+    /// Records the first create request before it is made, or None once Discord turned it down.
     ///
     /// # Errors
-    /// A SQLite read failure.
-    pub fn pending_sends(&self) -> Result<Vec<PendingSend>, Error> {
-        let mut statement = self.connection.prepare(
-            "SELECT marker, origin, place, nonce, created_ms, body, message, uncertain
-             FROM sends WHERE body IS NOT NULL AND message IS NULL AND uncertain = 0 ORDER BY marker",
+    /// A SQLite write failure.
+    pub fn set_send_attempt(&self, marker: u32, attempted_ms: Option<i64>) -> Result<(), Error> {
+        self.connection.execute(
+            "UPDATE sends SET attempted_ms = ?1 WHERE marker = ?2 AND message IS NULL",
+            params![attempted_ms, marker],
         )?;
-        Ok(statement
-            .query_map([], read_send)?
-            .collect::<Result<_, _>>()?)
+        Ok(())
     }
 
     /// Stores the Discord receipt and any surface update together.
@@ -151,8 +151,9 @@ fn read_send(row: &Row<'_>) -> rusqlite::Result<PendingSend> {
         place: row.get(2)?,
         nonce: row.get(3)?,
         created_ms: row.get(4)?,
-        body: row.get(5)?,
-        message: row.get(6)?,
-        uncertain: row.get(7)?,
+        attempted_ms: row.get(5)?,
+        body: row.get(6)?,
+        message: row.get(7)?,
+        uncertain: row.get(8)?,
     })
 }

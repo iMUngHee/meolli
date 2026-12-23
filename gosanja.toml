@@ -73,6 +73,7 @@ allowed = [
   { from = "meolli", to = "meolli-a2ui" },
   { from = "meolli", to = "meolli-agent" },
   { from = "meolli", to = "meolli-discord" },
+  { from = "meolli", to = "meolli-discord-fake", scope = "test" },
   { from = "meolli", to = "meolli-relay" },
   { from = "meolli", to = "meolli-store" },
   { from = "meolli-discord", to = "meolli-discord-fake", scope = "test" },

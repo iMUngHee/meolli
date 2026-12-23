@@ -1,3 +1,4 @@
+use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
 use meolli_a2ui::{MessageProcessor, Timestamp};
@@ -9,25 +10,40 @@ use meolli_discord_render::{
 use meolli_store::{CallbackEffect, Checkpoint, DispatchCommit, Record, Store, SurfaceKey};
 use serde_json::{Value, json};
 
-use super::{Saved, Surfaces, render, restore, snapshot};
+use super::{Board, Live, Saved, Surfaces, render, restore, snapshot};
+use crate::runtime::access::Access;
 use crate::runtime::{Result, now_ms};
 
 const MODAL_MS: u64 = 15 * 60 * 1000;
 
+/// What must remain of the response deadline when an answer goes out.
+const ANSWER_TIME: Duration = Duration::from_millis(1_200);
+
 struct Interaction<'a> {
     event: &'a InteractionCreate,
     user: Snowflake,
+    name: String,
     place: Snowflake,
     data: &'a Value,
     deadline_ms: i64,
     now_ms: i64,
 }
 
+impl Interaction<'_> {
+    /// How long something else may still take before the answer has to go out.
+    fn slack(&self) -> Result<Duration> {
+        let left = u64::try_from(self.deadline_ms.saturating_sub(now_ms()?).max(0))?;
+        Ok(Duration::from_millis(left).saturating_sub(ANSWER_TIME))
+    }
+}
+
 impl Surfaces {
+    /// Decides, records and answers one interaction.
     pub(in crate::runtime) fn interact(
-        &mut self,
+        &self,
         store: &mut Store,
-        discord: &DiscordClient,
+        discord: &Arc<DiscordClient>,
+        access: &Access,
         event: &InteractionCreate,
         checkpoint: &Checkpoint,
     ) -> Result<()> {
@@ -50,41 +66,45 @@ impl Surfaces {
         let interaction = Interaction {
             event,
             user: user.id,
+            name: user.display_name(),
             place,
             data,
             deadline_ms,
             now_ms: now,
         };
-        if !discord.user_allowed(user.id) || discord.verify_place(place).is_err() {
-            let reply = json!({"type":4,"data":{"flags":64,"content":"This meolli conversation is unavailable."}});
-            send_callback(
-                store,
-                discord,
-                &interaction,
-                &reply,
-                &empty_effect(),
-                checkpoint,
-            )?;
+        if !discord.user_allowed(user.id)
+            || (event.guild_id.is_some() && !access.private_within(interaction.slack()?))
+        {
+            let reply = ephemeral("This meolli conversation is unavailable.");
+            let nothing = CallbackEffect {
+                surface: None,
+                record: None,
+            };
+            send_callback(store, discord, &interaction, &reply, &nothing, checkpoint)?;
             return Ok(());
         }
-        let found = self.find(&interaction);
-        let response = decide(&interaction, found)?;
-        let mut surface = found
-            .and_then(|(scope, saved)| {
-                update_surface(scope, saved, &response, &interaction).transpose()
+        let (mut board, scope, response) = self.answer(&interaction)?;
+        let found = scope
+            .as_ref()
+            .and_then(|scope| Some((scope, board.get(scope)?)));
+        let updated = found
+            .and_then(|(scope, live)| {
+                update_surface(scope, &live.saved, &response, &interaction).transpose()
             })
             .transpose()?;
-        let record = found
+        let record = scope
+            .as_ref()
             .zip(response.outbound.as_ref())
-            .map(|((scope, _), outbound)| Record {
+            .map(|(scope, outbound)| Record {
                 origin: event.id.to_string(),
                 place: place.to_string(),
-                body: json!({"to":scope.owner,"body":meolli_agent::action_notice(
-                &outbound.action, outbound.data_model.as_ref(), &user.id.to_string())}),
+                body: json!({"to":scope.owner,"surface":scope.name,"body":meolli_agent::action_notice(
+                    &outbound.action, outbound.data_model.as_ref(), &interaction.name)}),
             });
         let effect = CallbackEffect {
-            surface: surface
+            surface: scope
                 .as_ref()
+                .zip(updated.as_ref())
                 .map(|(scope, saved)| saved.change(scope))
                 .transpose()?,
             record,
@@ -100,42 +120,103 @@ impl Surfaces {
         if matches!(
             outcome,
             CallbackOutcome::Accepted | CallbackOutcome::Uncertain
-        ) && let Some((scope, mut saved)) = surface.take()
+        ) && let (Some(scope), Some(mut saved)) = (&scope, updated)
+            && let Some(live) = board.get_mut(scope)
         {
             if outcome == CallbackOutcome::Accepted && response.callback["type"] == 7 {
                 saved.delivered_revision = Some(saved.revision);
-                store.save_surface(&saved.change(&scope)?)?;
+                store.save_surface(&saved.change(scope)?)?;
             }
-            self.0.insert(scope, saved);
+            live.saved = saved;
         }
-        if outcome == CallbackOutcome::Accepted {
-            for body in response.followups {
-                if let Err(error) = discord.followup(event.application_id, &event.token, &body) {
-                    tracing::warn!(reason = %error, "Discord interaction follow-up failed");
-                }
-            }
+        drop(board);
+        if outcome == CallbackOutcome::Accepted && !response.followups.is_empty() {
+            follow_up(discord, event, response.followups)?;
         }
         Ok(())
     }
 
-    fn find(&self, interaction: &Interaction<'_>) -> Option<(&SurfaceKey, &Saved)> {
-        let place = interaction.place.to_string();
-        let custom = token(interaction.data)?;
-        let message = interaction
-            .event
-            .message
-            .as_ref()
-            .map(|message| message.id.to_string());
-        self.0.iter().find(|(scope, saved)| {
-            scope.place == place
-                && saved.snapshot.is_some()
-                && match interaction.event.kind {
-                    3 => saved.message.is_some() && saved.message == message,
-                    5 => saved.modals.contains_key(custom),
-                    _ => false,
+    /// Decides the answer. One that would set the message waits for a running edit, and
+    /// leaves the change to a later edit when the deadline does not allow the wait.
+    fn answer(
+        &self,
+        interaction: &Interaction<'_>,
+    ) -> Result<(Board<'_>, Option<SurfaceKey>, Response)> {
+        let mut board = self.board();
+        loop {
+            let found = find(&board, interaction);
+            let mut response =
+                decide(interaction, found.map(|(scope, live)| (scope, &live.saved)))?;
+            let editing = found.is_some_and(|(_, live)| live.editing);
+            let refused = found
+                .is_some_and(|(_, live)| live.saved.refused_revision == Some(live.saved.revision));
+            let scope = found.map(|(scope, _)| scope.clone());
+            if response.callback["type"] == 7 {
+                if refused && response.writes.is_empty() {
+                    response.callback =
+                        ephemeral("Discord could not show the current version of this screen.");
+                } else if editing {
+                    let slack = interaction.slack()?;
+                    if !slack.is_zero() {
+                        (board, _) = self
+                            .edited
+                            .wait_timeout(board, slack)
+                            .unwrap_or_else(PoisonError::into_inner);
+                        continue;
+                    }
+                    response.callback = json!({"type":6});
                 }
-        })
+            }
+            return Ok((board, scope, response));
+        }
     }
+}
+
+fn find<'a>(
+    board: &'a Board<'_>,
+    interaction: &Interaction<'_>,
+) -> Option<(&'a SurfaceKey, &'a Live)> {
+    let place = interaction.place.to_string();
+    let custom = token(interaction.data)?;
+    let message = interaction
+        .event
+        .message
+        .as_ref()
+        .map(|message| message.id.to_string());
+    board.iter().find(|(scope, Live { saved, .. })| {
+        scope.place == place
+            && saved.snapshot.is_some()
+            && match interaction.event.kind {
+                3 => saved.message.is_some() && saved.message == message,
+                5 => saved.modals.contains_key(custom),
+                _ => false,
+            }
+    })
+}
+
+fn ephemeral(text: &str) -> Value {
+    json!({"type":4,"data":{"flags":64,"content":text}})
+}
+
+/// Sends the rest of a long notice without holding up the next interaction.
+fn follow_up(
+    discord: &Arc<DiscordClient>,
+    event: &InteractionCreate,
+    bodies: Vec<Value>,
+) -> Result<()> {
+    let discord = Arc::clone(discord);
+    let application = event.application_id;
+    let secret = event.token.clone();
+    std::thread::Builder::new()
+        .name("meolli-follow-up".into())
+        .spawn(move || {
+            for body in bodies {
+                if let Err(error) = discord.followup(application, &secret, &body) {
+                    tracing::warn!(reason = %error, "Discord interaction follow-up failed");
+                }
+            }
+        })?;
+    Ok(())
 }
 
 fn decide(interaction: &Interaction<'_>, found: Option<(&SurfaceKey, &Saved)>) -> Result<Response> {
@@ -230,7 +311,7 @@ fn update_surface(
     saved: &Saved,
     response: &Response,
     interaction: &Interaction<'_>,
-) -> Result<Option<(SurfaceKey, Saved)>> {
+) -> Result<Option<Saved>> {
     if response.writes.is_empty() && response.opened.is_none() {
         return Ok(None);
     }
@@ -261,7 +342,7 @@ fn update_surface(
             .retain(|_, modal| now.saturating_sub(modal.opened_ms) <= MODAL_MS);
         saved.modals.insert(custom.to_owned(), opened.clone());
     }
-    Ok(Some((scope.clone(), saved)))
+    Ok(Some(saved))
 }
 
 fn send_callback(
@@ -299,13 +380,6 @@ fn send_callback(
             tracing::warn!(reason = %error, "Discord interaction refused");
             Ok(CallbackOutcome::Unsent)
         }
-    }
-}
-
-fn empty_effect() -> CallbackEffect {
-    CallbackEffect {
-        surface: None,
-        record: None,
     }
 }
 

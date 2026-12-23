@@ -42,9 +42,8 @@ fn private_channel() -> Value {
     })
 }
 
-fn verified_channel(permissions: u64) -> [Reply; 4] {
+fn verified_channel(permissions: u64) -> [Reply; 3] {
     [
-        get("/users/@me", json!({"id":"13"})),
         get("/guilds/10", guild()),
         get("/channels/14", private_channel()),
         get(

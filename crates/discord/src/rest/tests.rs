@@ -67,24 +67,17 @@ async fn post_and_edit(patched_reply_id: &str) -> (Receipt, Result<Receipt, Erro
         StatusCode::OK,
         json!({"id":"20","channel_id":"19"}),
     ));
-    replies.extend(private_thread());
-    replies.extend([
-        reply(
-            Method::GET,
-            "/users/@me",
-            StatusCode::OK,
-            json!({"id":"13"}),
-        ),
-        reply(
-            Method::GET,
-            "/channels/19/messages/20",
-            StatusCode::OK,
-            json!({"id":"20","channel_id":"19","author":{"id":"13"},"components":[
-                {"id":7,"type":10,"content":"Created"},
-            ]}),
-        ),
-    ]);
-    replies.extend(private_thread());
+    // The bot's ID and the thread's parent are known after the first check.
+    replies.extend(private_thread().into_iter().skip(2));
+    replies.push(reply(
+        Method::GET,
+        "/channels/19/messages/20",
+        StatusCode::OK,
+        json!({"id":"20","channel_id":"19","author":{"id":"13"},"components":[
+            {"id":7,"type":10,"content":"Created"},
+        ]}),
+    ));
+    replies.extend(private_thread().into_iter().skip(2));
     replies.push(reply(
         Method::PATCH,
         "/channels/19/messages/20",

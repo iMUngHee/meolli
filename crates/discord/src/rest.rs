@@ -1,10 +1,12 @@
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashSet;
+use std::sync::{MutexGuard, PoisonError};
 use std::thread;
 use std::time::Instant;
 
-use reqwest::{Method, StatusCode};
+use reqwest::Method;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -129,8 +131,11 @@ impl DiscordClient {
     /// # Errors
     /// Discord transport or identity decoding failure.
     pub fn bot_id(&self) -> Result<Snowflake, Error> {
+        if let Some(bot) = self.bot.get() {
+            return Ok(*bot);
+        }
         let user: crate::User = self.get("/users/@me")?;
-        Ok(user.id)
+        Ok(*self.bot.get_or_init(|| user.id))
     }
 
     #[must_use]
@@ -157,6 +162,10 @@ impl DiscordClient {
             self.verify_private()?;
             return Ok(ChannelKind::Text);
         }
+        if self.threads().contains(&id) {
+            self.verify_private()?;
+            return Ok(ChannelKind::PublicThread);
+        }
         let place: Place = self.get(&format!("/channels/{id}"))?;
         if place.id != id {
             return Err(Error::InvalidResponse);
@@ -166,6 +175,7 @@ impl DiscordClient {
                 && place.parent_id == Some(self.home_channel()) =>
             {
                 self.verify_private()?;
+                self.threads().insert(id);
                 Ok(ChannelKind::PublicThread)
             }
             1 if place.guild_id.is_none()
@@ -179,22 +189,32 @@ impl DiscordClient {
         }
     }
 
+    fn threads(&self) -> MutexGuard<'_, HashSet<Snowflake>> {
+        self.threads.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Reads up to 100 messages and returns them in ascending Snowflake order.
     ///
+    /// The caller checks the place with [`verify_place`](Self::verify_place) before the
+    /// first page.
+    ///
     /// # Errors
-    /// Privacy refusal, Discord API failure or invalid message response.
+    /// Discord API failure or invalid message response.
     pub fn history(
         &self,
         place: Snowflake,
         after: Option<Snowflake>,
     ) -> Result<Vec<IncomingMessage>, Error> {
-        self.verify_place(place)?;
         let mut query = vec![("limit", "100".to_owned())];
         if let Some(after) = after {
             query.push(("after", after.to_string()));
         }
-        let mut messages: Vec<IncomingMessage> =
-            self.get_query(&format!("/channels/{place}/messages"), &query)?;
+        let mut messages: Vec<IncomingMessage> = self.request(
+            &Method::GET,
+            &format!("/channels/{place}/messages"),
+            &query,
+            None,
+        )?;
         if messages.len() > 100 || messages.iter().any(|m| m.channel_id != place) {
             return Err(Error::InvalidResponse);
         }
@@ -212,13 +232,13 @@ impl DiscordClient {
         let path = format!("/channels/{place}/threads/archived/public");
         let mut before = None;
         let mut threads = Vec::new();
+        self.verify_private()?;
         loop {
-            self.verify_private()?;
             let mut query = vec![("limit", "100".to_owned())];
             if let Some(before) = &before {
                 query.push(("before", String::clone(before)));
             }
-            let page: ThreadPage = self.get_query(&path, &query)?;
+            let page: ThreadPage = self.request(&Method::GET, &path, &query, None)?;
             if page.threads.iter().any(|thread| thread.parent_id != place) {
                 return Err(Error::InvalidResponse);
             }
@@ -268,10 +288,11 @@ impl DiscordClient {
     pub fn create_thread(&self, message: Snowflake, name: &str) -> Result<Snowflake, Error> {
         self.verify_private()?;
         let home = self.home_channel();
-        let thread: Place = self.request_json(
-            Method::POST,
+        let thread: Place = self.request(
+            &Method::POST,
             &format!("/channels/{home}/messages/{message}/threads"),
-            &json!({"name":name,"auto_archive_duration":1440}),
+            &[],
+            Some(&json!({"name":name,"auto_archive_duration":1440})),
         )?;
         if thread.kind != 11
             || thread.parent_id != Some(home)
@@ -290,10 +311,11 @@ impl DiscordClient {
         if !self.user_allowed(user) {
             return Err(Error::Privacy("DM target is not configured"));
         }
-        let place: Place = self.request_json(
-            Method::POST,
+        let place: Place = self.request(
+            &Method::POST,
             "/users/@me/channels",
-            &json!({"recipient_id":user.to_string()}),
+            &[],
+            Some(&json!({"recipient_id":user.to_string()})),
         )?;
         if place.kind != 1
             || !matches!(place.recipients.as_slice(), [recipient] if recipient.id == user)
@@ -309,10 +331,13 @@ impl DiscordClient {
     /// A privacy refusal, missing permissions or Discord API failure.
     pub fn delete_message(&self, place: Snowflake, message: Snowflake) -> Result<(), Error> {
         self.verify_place(place)?;
-        self.empty_request(
-            Method::DELETE,
+        let _: Value = self.request(
+            &Method::DELETE,
             &format!("/channels/{place}/messages/{message}"),
-        )
+            &[],
+            None,
+        )?;
+        Ok(())
     }
 
     /// Adds or removes the bot's reply-state reaction.
@@ -336,10 +361,13 @@ impl DiscordClient {
             _ => return Err(Error::InvalidResponse),
         };
         let method = if active { Method::PUT } else { Method::DELETE };
-        self.empty_request(
-            method,
+        let _: Value = self.request(
+            &method,
             &format!("/channels/{place}/messages/{message}/reactions/{emoji}/@me"),
-        )
+            &[],
+            None,
+        )?;
+        Ok(())
     }
 
     /// Sends an interaction callback with the remaining response deadline.
@@ -402,10 +430,11 @@ impl DiscordClient {
         if self.verify_place(place)? != ChannelKind::PublicThread {
             return Err(Error::Privacy("the place is not a served public thread"));
         }
-        let updated: Place = self.request_json(
-            Method::PATCH,
+        let updated: Place = self.request(
+            &Method::PATCH,
             &format!("/channels/{place}"),
-            &json!({"archived":false}),
+            &[],
+            Some(&json!({"archived":false})),
         )?;
         if updated.id != place {
             return Err(Error::InvalidResponse);
@@ -431,50 +460,6 @@ impl DiscordClient {
             .send()
             .map_err(|_source| Error::Transport)?;
         if response.status().is_success() {
-            return Ok(());
-        }
-        decode_response::<Value>(response).map_err(|(error, _)| error)?;
-        Ok(())
-    }
-
-    fn get_query<T: serde::de::DeserializeOwned>(
-        &self,
-        path: &str,
-        query: &[(&str, String)],
-    ) -> Result<T, Error> {
-        let mut url = reqwest::Url::parse(&format!("{}{path}", self.endpoint))
-            .map_err(|_source| Error::InvalidResponse)?;
-        url.query_pairs_mut().extend_pairs(query);
-        let response = self
-            .http
-            .get(url)
-            .send()
-            .map_err(|_source| Error::Transport)?;
-        decode_response(response).map_err(|(error, _)| error)
-    }
-
-    pub(super) fn request_json<T: serde::de::DeserializeOwned>(
-        &self,
-        method: Method,
-        path: &str,
-        body: &Value,
-    ) -> Result<T, Error> {
-        let response = self
-            .http
-            .request(method, format!("{}{path}", self.endpoint))
-            .json(body)
-            .send()
-            .map_err(|_source| Error::Transport)?;
-        decode_response(response).map_err(|(error, _)| error)
-    }
-
-    fn empty_request(&self, method: Method, path: &str) -> Result<(), Error> {
-        let response = self
-            .http
-            .request(method, format!("{}{path}", self.endpoint))
-            .send()
-            .map_err(|_source| Error::Transport)?;
-        if response.status() == StatusCode::NO_CONTENT {
             return Ok(());
         }
         decode_response::<Value>(response).map_err(|(error, _)| error)?;

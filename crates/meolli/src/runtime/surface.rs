@@ -3,19 +3,27 @@
 mod interactions;
 
 use std::collections::BTreeMap;
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
-use meolli_a2ui::{MessageProcessor, Surface};
-use meolli_agent::{ResponsePart, check_body};
+use meolli_a2ui::{A2uiError, ErrorKind, MessageProcessor, Surface};
+use meolli_agent::{ResponsePart, check_body, error_notice};
 use meolli_discord::{DiscordClient, Error as DiscordError, Snowflake};
 use meolli_discord_render::{
     CATALOG_ID, DiscordCheck, MAX_NODES, ModalEntry, RenderContext, Rendered, SendMarker,
     processor, render_message, retire,
 };
-use meolli_store::{IncomingPosition, PendingSend, Projection, Store, SurfaceChange, SurfaceKey};
+use meolli_store::{
+    DispatchCommit, IncomingPosition, PendingSend, Projection, Record, Store, SurfaceChange,
+    SurfaceKey,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{Result, now_ms};
+use super::backoff::Backoff;
+use super::{Result, now_ms, refused};
+
+/// Discord's error for an edit in an archived thread.
+const ARCHIVED_THREAD: u64 = 50_083;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Saved {
@@ -23,38 +31,64 @@ struct Saved {
     marker: u32,
     revision: u64,
     delivered_revision: Option<u64>,
+    /// The newest revision Discord refused. It is not sent again.
+    #[serde(default)]
+    refused_revision: Option<u64>,
     message: Option<String>,
     rendered: Option<Value>,
     modals: BTreeMap<String, ModalEntry>,
 }
 
-pub(super) struct Surfaces(BTreeMap<SurfaceKey, Saved>);
+struct Live {
+    saved: Saved,
+    /// A REST edit is running, so no interaction may set the message.
+    editing: bool,
+    retry: Backoff,
+}
+
+/// Every surface, shared by the lane that answers interactions and the one that sends.
+///
+/// The lock is held while an interaction is answered, so an edit cannot start in the middle
+/// of an answer. It is never held during any other request.
+pub(super) struct Surfaces {
+    live: Mutex<BTreeMap<SurfaceKey, Live>>,
+    edited: Condvar,
+}
+
+type Board<'a> = MutexGuard<'a, BTreeMap<SurfaceKey, Live>>;
+
+/// What Discord has yet to be told about a surface.
+enum Step {
+    Create(PendingSend),
+    Edit {
+        message: Snowflake,
+        marker: u32,
+        revision: u64,
+        body: Value,
+    },
+}
 
 impl Surfaces {
     pub(super) fn load(store: &Store) -> Result<Self> {
-        store
+        let live = store
             .surfaces()?
             .into_iter()
-            .map(|(scope, body)| Ok((scope, serde_json::from_value(body)?)))
-            .collect::<Result<_>>()
-            .map(Self)
+            .map(|(scope, body)| Ok((scope, Live::new(serde_json::from_value(body)?))))
+            .collect::<Result<_>>()?;
+        Ok(Self {
+            live: Mutex::new(live),
+            edited: Condvar::new(),
+        })
     }
 
-    pub(super) fn publish(
-        &mut self,
-        store: &mut Store,
-        discord: &DiscordClient,
-        owner: &str,
-        place: Snowflake,
-        body: &str,
-    ) -> Result<()> {
-        self.stage(store, owner, place, body, None)?;
-        self.recover_sends(store, discord)?;
-        self.flush(store, discord)
+    fn board(&self) -> Board<'_> {
+        // Each change is stored before it is applied here, so a panic leaves no partial state.
+        self.live.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Applies the surface messages of one block, all or none.
     pub(super) fn stage(
-        &mut self,
+        &self,
         store: &mut Store,
         owner: &str,
         place: Snowflake,
@@ -71,6 +105,7 @@ impl Surfaces {
                 }
             }
         }
+        let mut board = self.board();
         let mut staged = Vec::new();
         let mut updates = Vec::new();
         for (name, messages) in messages {
@@ -79,7 +114,7 @@ impl Surfaces {
                 place: place.to_string(),
                 name: name.into(),
             };
-            if let Some(saved) = self.prepare(store, &scope, &messages)? {
+            if let Some(saved) = prepare(&board, store, &scope, &messages)? {
                 let send = if saved.snapshot.is_some() && saved.message.is_none() {
                     saved.rendered.clone().map(|body| (saved.marker, body))
                 } else {
@@ -93,149 +128,366 @@ impl Surfaces {
             }
         }
         store.stage_projections(&staged, part)?;
-        self.0.extend(updates);
+        for (scope, saved) in updates {
+            match board.get_mut(&scope) {
+                Some(live) => live.saved = saved,
+                None => {
+                    board.insert(scope, Live::new(saved));
+                }
+            }
+        }
         Ok(())
     }
 
-    fn prepare(
+    /// Posts one sender's surfaces that have no message in a place yet.
+    ///
+    /// An error means that a temporary failure left one of them behind.
+    pub(super) fn post_new(
         &self,
         store: &mut Store,
-        scope: &SurfaceKey,
-        messages: &[&Value],
-    ) -> Result<Option<Saved>> {
-        let old = self.0.get(scope);
-        let mut state = if messages[0].get("createSurface").is_some() {
-            processor()
-        } else {
-            restore(old)?
-        };
-        for message in messages {
-            state.process(message).map_err(|failure| failure.error)?;
-        }
-        let latest = state.surfaces().get(&scope.name).map(snapshot);
-        if old.map_or_else(|| latest.is_none(), |old| old.snapshot == latest) {
-            return Ok(None);
-        }
-        let mut saved = match old {
-            Some(previous) => {
-                let mut saved = previous.clone();
-                saved.revision += 1;
-                saved
-            }
-            None => Saved {
-                snapshot: None,
-                marker: 0,
-                revision: 0,
-                delivered_revision: None,
-                message: None,
-                rendered: None,
-                modals: BTreeMap::new(),
-            },
-        };
-        if latest.is_some() && saved.marker == 0 {
-            let nonce = meolli_discord::nonce()?;
-            saved.marker = store
-                .reserve_send(&nonce, &scope.place, &nonce, now_ms()?)?
-                .marker;
-        }
-        saved.snapshot = latest;
-        if saved.snapshot.is_some() {
-            saved.rendered = render(&state, &scope.name, &saved)?.map(|rendered| rendered.body);
-        } else {
-            saved.rendered = saved.rendered.as_ref().map(retire);
-        }
-        Ok(Some(saved))
-    }
-
-    pub(super) fn flush(&mut self, store: &mut Store, discord: &DiscordClient) -> Result<()> {
-        let mut removed = Vec::new();
-        for (scope, saved) in &mut self.0 {
-            if saved.delivered_revision == Some(saved.revision) {
-                continue;
-            }
-            let (Some(message), Some(rendered)) = (&saved.message, &saved.rendered) else {
-                continue;
-            };
-            let place = scope.place.parse()?;
-            let editable = discord.editable_in(place, message.parse()?)?;
-            match discord.edit(&editable, rendered) {
-                Ok(_) => {}
-                Err(DiscordError::Http {
-                    code: Some(50_083), ..
-                }) => {
-                    discord.unarchive_thread(place)?;
-                    discord.edit(&editable, rendered)?;
-                }
-                Err(error) => return Err(error.into()),
-            }
-            saved.delivered_revision = Some(saved.revision);
-            if saved.snapshot.is_none() {
-                store.save_surface(&SurfaceChange {
-                    scope: scope.clone(),
-                    body: None,
-                })?;
-                removed.push(scope.clone());
-            } else {
-                store.save_surface(&saved.change(scope)?)?;
-            }
-        }
-        for scope in removed {
-            self.0.remove(&scope);
+        discord: &DiscordClient,
+        owner: &str,
+        place: Snowflake,
+    ) -> Result<()> {
+        let place = place.to_string();
+        let scopes: Vec<_> = self
+            .board()
+            .iter()
+            .filter(|(scope, live)| {
+                scope.owner == owner && scope.place == place && live.saved.message.is_none()
+            })
+            .map(|(scope, _)| scope.clone())
+            .collect();
+        for scope in scopes {
+            self.deliver(store, discord, &scope)?;
         }
         Ok(())
     }
 
-    pub(super) fn recover_sends(
-        &mut self,
+    /// Makes the edits still to do, and tries again what a temporary failure left behind.
+    pub(super) fn deliver_due(&self, store: &mut Store, discord: &DiscordClient) {
+        let scopes: Vec<_> = self
+            .board()
+            .iter()
+            .filter(|(_, live)| live.retry.ready())
+            .map(|(scope, _)| scope.clone())
+            .collect();
+        for scope in scopes {
+            if let Err(error) = self.deliver(store, discord, &scope) {
+                tracing::warn!(reason = %error, surface = scope.name, "surface update will be retried");
+            }
+        }
+    }
+
+    fn deliver(
+        &self,
         store: &mut Store,
         discord: &DiscordClient,
+        scope: &SurfaceKey,
     ) -> Result<()> {
-        for send in store.pending_sends()? {
-            let Some((scope, saved)) = self
-                .0
-                .iter_mut()
-                .find(|(_, saved)| saved.marker == send.marker)
-            else {
-                continue;
+        while let Some(step) = self.next_step(store, scope)? {
+            let outcome = match step {
+                Step::Create(send) => self.create(store, discord, scope, &send),
+                Step::Edit {
+                    message,
+                    marker,
+                    revision,
+                    body,
+                } => {
+                    let place = scope.place.parse()?;
+                    let result = edit(discord, place, message, marker, &body);
+                    self.finish_edit(store, scope, (marker, revision), result)
+                }
             };
-            if let Some(message) = confirm(discord, &send)? {
-                saved.message = Some(message.to_string());
-                let recorded: Value =
+            if let Some(live) = self.board().get_mut(scope) {
+                if outcome.is_err() {
+                    live.retry.fail();
+                } else {
+                    live.retry.reset();
+                }
+            }
+            outcome?;
+        }
+        Ok(())
+    }
+
+    fn next_step(&self, store: &mut Store, scope: &SurfaceKey) -> Result<Option<Step>> {
+        let mut board = self.board();
+        let Some(live) = board.get_mut(scope) else {
+            return Ok(None);
+        };
+        let saved = &live.saved;
+        let Some(message) = &saved.message else {
+            let send = store.send(saved.marker)?.filter(|send| send.body.is_some());
+            if send.is_none() && saved.snapshot.is_none() {
+                drop_surface(store, &mut board, scope)?;
+            }
+            return Ok(send.map(Step::Create));
+        };
+        let settled = Some(saved.revision);
+        if saved.delivered_revision == settled || saved.refused_revision == settled {
+            return Ok(None);
+        }
+        let Some(body) = saved.rendered.clone() else {
+            return Ok(None);
+        };
+        let step = Step::Edit {
+            message: message.parse()?,
+            marker: saved.marker,
+            revision: saved.revision,
+            body,
+        };
+        live.editing = true;
+        Ok(Some(step))
+    }
+
+    fn create(
+        &self,
+        store: &mut Store,
+        discord: &DiscordClient,
+        scope: &SurfaceKey,
+        send: &PendingSend,
+    ) -> Result<()> {
+        let problem = match confirm(store, discord, send) {
+            Ok(Some(message)) => {
+                let mut board = self.board();
+                let live = board.get_mut(scope).ok_or("the surface disappeared")?;
+                let mut saved = live.saved.clone();
+                let posted: Value =
                     serde_json::from_str(send.body.as_deref().ok_or("missing staged body")?)?;
+                saved.message = Some(message.to_string());
                 saved.delivered_revision =
-                    (saved.rendered.as_ref() == Some(&recorded)).then_some(saved.revision);
+                    (saved.rendered.as_ref() == Some(&posted)).then_some(saved.revision);
                 store.finish_send(
                     send.marker,
                     &message.to_string(),
                     Some(&saved.change(scope)?),
                 )?;
-            } else {
-                store.mark_send_uncertain(send.marker)?;
-                tracing::warn!(marker = send.marker, "Discord create not confirmed");
+                live.saved = saved;
+                return Ok(());
             }
+            Ok(None) => "Discord may or may not have posted the message".to_owned(),
+            Err(error) if refused(error.as_ref()) => format!("the message was not posted: {error}"),
+            Err(error) => return Err(error),
+        };
+        // The marked send stays, so nothing posts this message a second time.
+        report(store, scope, (send.marker, 0), &problem)?;
+        store.mark_send_uncertain(send.marker)?;
+        drop_surface(store, &mut self.board(), scope)
+    }
+
+    fn finish_edit(
+        &self,
+        store: &mut Store,
+        scope: &SurfaceKey,
+        (marker, revision): (u32, u64),
+        result: std::result::Result<(), DiscordError>,
+    ) -> Result<()> {
+        let mut board = self.board();
+        self.edited.notify_all();
+        let Some(live) = board
+            .get_mut(scope)
+            .filter(|live| live.saved.marker == marker)
+        else {
+            return Ok(());
+        };
+        live.editing = false;
+        let ended = live.saved.snapshot.is_none() && live.saved.revision == revision;
+        match result {
+            Ok(()) if ended => drop_surface(store, &mut board, scope),
+            Ok(()) => {
+                let mut saved = live.saved.clone();
+                saved.delivered_revision = Some(revision);
+                store.save_surface(&saved.change(scope)?)?;
+                live.saved = saved;
+                Ok(())
+            }
+            Err(error) if error.is_missing() => {
+                report(
+                    store,
+                    scope,
+                    (marker, revision),
+                    "the Discord message is gone, so the surface has ended",
+                )?;
+                drop_surface(store, &mut board, scope)
+            }
+            Err(error) if error.is_refusal() => {
+                let problem = format!("this version was not shown: {error}");
+                report(store, scope, (marker, revision), &problem)?;
+                if ended {
+                    return drop_surface(store, &mut board, scope);
+                }
+                let mut saved = live.saved.clone();
+                saved.refused_revision = Some(revision);
+                store.save_surface(&saved.change(scope)?)?;
+                live.saved = saved;
+                Ok(())
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Ends a surface whose session is gone, keeping its content on screen.
+    pub(super) fn retire(&self, store: &mut Store, scope: &SurfaceKey) -> Result<()> {
+        let mut board = self.board();
+        if let Some(live) = board
+            .get_mut(scope)
+            .filter(|live| live.saved.snapshot.is_some())
+        {
+            let mut saved = live.saved.clone();
+            saved.snapshot = None;
+            saved.revision += 1;
+            saved.rendered = saved.rendered.as_ref().map(retire);
+            store.save_surface(&saved.change(scope)?)?;
+            live.saved = saved;
         }
         Ok(())
     }
 
     pub(super) fn remove_message(
-        &mut self,
+        &self,
         store: &mut Store,
         place: Snowflake,
         message: Snowflake,
     ) -> Result<()> {
         let place = place.to_string();
         let message = message.to_string();
-        if let Some(scope) = self.0.iter().find_map(|(scope, state)| {
-            (scope.place == place && state.message.as_ref() == Some(&message))
+        let mut board = self.board();
+        let found = board.iter().find_map(|(scope, live)| {
+            (scope.place == place && live.saved.message.as_ref() == Some(&message))
                 .then(|| scope.clone())
-        }) {
-            store.save_surface(&SurfaceChange {
-                scope: scope.clone(),
-                body: None,
-            })?;
-            self.0.remove(&scope);
+        });
+        match found {
+            Some(scope) => drop_surface(store, &mut board, &scope),
+            None => Ok(()),
         }
-        Ok(())
+    }
+}
+
+fn drop_surface(store: &mut Store, board: &mut Board<'_>, scope: &SurfaceKey) -> Result<()> {
+    store.save_surface(&SurfaceChange {
+        scope: scope.clone(),
+        body: None,
+    })?;
+    board.remove(scope);
+    Ok(())
+}
+
+/// Tells a surface's owner once about a version that Discord does not show.
+fn report(
+    store: &mut Store,
+    scope: &SurfaceKey,
+    (marker, revision): (u32, u64),
+    problem: &str,
+) -> Result<()> {
+    let error = A2uiError::new(ErrorKind::Validation, problem).for_surface(&scope.name);
+    let record = Record {
+        origin: format!("surface-error:{marker}:{revision}"),
+        place: scope.place.clone(),
+        body: json!({"to":scope.owner,"body":error_notice(&error)}),
+    };
+    store.commit_dispatch(DispatchCommit {
+        record: Some(&record),
+        ..DispatchCommit::default()
+    })?;
+    Ok(())
+}
+
+fn edit(
+    discord: &DiscordClient,
+    place: Snowflake,
+    message: Snowflake,
+    marker: u32,
+    body: &Value,
+) -> std::result::Result<(), DiscordError> {
+    match discord.edit_in(place, message, marker, body) {
+        Err(DiscordError::Http {
+            code: Some(ARCHIVED_THREAD),
+            ..
+        }) => {
+            discord.unarchive_thread(place)?;
+            discord.edit_in(place, message, marker, body)?;
+        }
+        result => {
+            result?;
+        }
+    }
+    Ok(())
+}
+
+fn prepare(
+    board: &Board<'_>,
+    store: &mut Store,
+    scope: &SurfaceKey,
+    messages: &[&Value],
+) -> Result<Option<Saved>> {
+    let old = board.get(scope).map(|live| &live.saved);
+    let mut state = if messages[0].get("createSurface").is_some() {
+        processor()
+    } else {
+        if old.is_none_or(|old| old.snapshot.is_none())
+            && let Some(owner) = other_owner(board, scope)
+        {
+            let problem = format!("the surface belongs to {owner}");
+            return Err(A2uiError::new(ErrorKind::Integrity, problem)
+                .for_surface(&scope.name)
+                .into());
+        }
+        restore(old)?
+    };
+    for message in messages {
+        state.process(message).map_err(|failure| failure.error)?;
+    }
+    let latest = state.surfaces().get(&scope.name).map(snapshot);
+    if old.map_or_else(|| latest.is_none(), |old| old.snapshot == latest) {
+        return Ok(None);
+    }
+    let mut saved = match old {
+        Some(previous) => {
+            let mut saved = previous.clone();
+            saved.revision += 1;
+            saved
+        }
+        None => Saved {
+            snapshot: None,
+            marker: 0,
+            revision: 0,
+            delivered_revision: None,
+            refused_revision: None,
+            message: None,
+            rendered: None,
+            modals: BTreeMap::new(),
+        },
+    };
+    if latest.is_some() && saved.marker == 0 {
+        let nonce = meolli_discord::nonce()?;
+        saved.marker = store
+            .reserve_send(&nonce, &scope.place, &nonce, now_ms()?)?
+            .marker;
+    }
+    saved.snapshot = latest;
+    if saved.snapshot.is_some() {
+        saved.rendered = render(&state, &scope.name, &saved)?.map(|rendered| rendered.body);
+    } else {
+        saved.rendered = saved.rendered.as_ref().map(retire);
+    }
+    Ok(Some(saved))
+}
+
+fn other_owner<'a>(board: &'a Board<'_>, scope: &SurfaceKey) -> Option<&'a str> {
+    board.iter().find_map(|(other, live)| {
+        (other.place == scope.place && other.name == scope.name && live.saved.snapshot.is_some())
+            .then_some(other.owner.as_str())
+    })
+}
+
+impl Live {
+    fn new(saved: Saved) -> Self {
+        Self {
+            saved,
+            editing: false,
+            retry: Backoff::default(),
+        }
     }
 }
 
@@ -305,23 +557,30 @@ fn render(
     Ok(render_message(&view.resolve(MAX_NODES)?, &saved.context()?))
 }
 
-pub(super) fn confirm(discord: &DiscordClient, send: &PendingSend) -> Result<Option<Snowflake>> {
+pub(super) fn confirm(
+    store: &Store,
+    discord: &DiscordClient,
+    send: &PendingSend,
+) -> Result<Option<Snowflake>> {
     let place = send.place.parse()?;
-    let age = now_ms()?.saturating_sub(send.created_ms);
-    if age < 60_000 {
+    let now = now_ms()?;
+    let mut untouched = send.attempted_ms.is_none();
+    if untouched {
+        store.set_send_attempt(send.marker, Some(now))?;
+    }
+    if now.saturating_sub(send.attempted_ms.unwrap_or(now)) < 60_000 {
         let body = serde_json::from_str(send.body.as_deref().ok_or("missing staged body")?)?;
-        match discord.post_in(place, &body, &send.nonce) {
-            Ok(receipt) => return Ok(Some(receipt.id)),
-            Err(DiscordError::UncertainCreate) => {
-                match discord.post_in(place, &body, &send.nonce) {
-                    Ok(receipt) => return Ok(Some(receipt.id)),
-                    Err(DiscordError::UncertainCreate) => {
-                        return find_message(discord, send, place);
+        for _ in 0..2 {
+            match discord.post_in(place, &body, &send.nonce) {
+                Ok(receipt) => return Ok(Some(receipt.id)),
+                Err(DiscordError::UncertainCreate) => untouched = false,
+                Err(error) => {
+                    if untouched {
+                        store.set_send_attempt(send.marker, None)?;
                     }
-                    Err(error) => return Err(error.into()),
+                    return Err(error.into());
                 }
             }
-            Err(error) => return Err(error.into()),
         }
     }
     find_message(discord, send, place)
@@ -332,6 +591,7 @@ fn find_message(
     send: &PendingSend,
     place: Snowflake,
 ) -> Result<Option<Snowflake>> {
+    discord.verify_place(place)?;
     let bot = discord.bot_id()?;
     let mut cursor = Snowflake::after_time(u64::try_from(send.created_ms)?);
     loop {

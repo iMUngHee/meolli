@@ -263,10 +263,11 @@ impl Provision {
     pub fn create(mut self) -> Result<Target, Error> {
         let guild = self.discord.target.guild;
         let request = self.channel_request();
-        let channel: Channel = match self.discord.request_json(
-            Method::POST,
+        let channel: Channel = match self.discord.request(
+            &Method::POST,
             &format!("/guilds/{guild}/channels"),
-            &request,
+            &[],
+            Some(&request),
         ) {
             Ok(channel) => channel,
             Err(

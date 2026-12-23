@@ -13,6 +13,19 @@ pub struct User {
     pub id: Snowflake,
     #[serde(default)]
     pub bot: bool,
+    pub username: Option<String>,
+    pub global_name: Option<String>,
+}
+
+impl User {
+    /// The name Discord shows, or the ID when the payload carries no name.
+    #[must_use]
+    pub fn display_name(&self) -> String {
+        self.global_name
+            .as_ref()
+            .or(self.username.as_ref())
+            .map_or_else(|| self.id.to_string(), Clone::clone)
+    }
 }
 
 /// A file attached to a Discord message. Its URL can carry signed query parameters.

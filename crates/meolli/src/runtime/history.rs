@@ -1,12 +1,17 @@
-//! History requests run separately from the interaction callback lane.
+//! Reads the messages written while no session was open.
+//!
+//! Requests run in their own thread. Each place is settled by itself, so one that cannot be
+//! read holds back only its own messages.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::time::Instant;
 
-use meolli_discord::{DiscordClient, IncomingMessage, Snowflake};
-use meolli_store::DispatchCommit;
+use meolli_discord::{DiscordClient, Error as DiscordError, IncomingMessage, Snowflake};
+use meolli_store::{Checkpoint, DispatchCommit, Record};
 use tokio::sync::mpsc;
 
+use super::backoff::Backoff;
 use super::{Result, Runtime, now_ms, person_record};
 
 pub(super) enum Progress {
@@ -14,23 +19,54 @@ pub(super) enum Progress {
         session: String,
         messages: Vec<IncomingMessage>,
     },
+    /// Everything in the place has been read, or it can never be.
+    Read {
+        session: String,
+        place: Snowflake,
+        gone: bool,
+    },
     Done {
         session: String,
-        success: bool,
+        complete: bool,
     },
 }
 
+/// How far the current session's history has been read.
+#[derive(Default)]
+pub(super) struct Recovery {
+    session: Option<String>,
+    running: bool,
+    read: BTreeSet<Snowflake>,
+    retry: Backoff,
+}
+
+impl Recovery {
+    pub(super) fn has_read(&self, place: Snowflake) -> bool {
+        self.read.contains(&place)
+    }
+
+    /// When to read again. None while nothing could be read, so the caller does not wake for it.
+    pub(super) fn retry_at(&self, checkpoint: Option<&Checkpoint>) -> Option<Instant> {
+        checkpoint.filter(|point| point.needs_history && !self.running)?;
+        self.retry.until()
+    }
+}
+
 impl Runtime {
-    pub(super) fn start_history(&mut self, outbound: &mpsc::Sender<Progress>) -> Result<()> {
-        let Some(checkpoint) = &self.checkpoint else {
+    pub(super) fn start_history(&mut self, progress: &mpsc::Sender<Progress>) -> Result<()> {
+        let Some(checkpoint) = self.checkpoint.as_ref().filter(|point| point.needs_history) else {
             return Ok(());
         };
-        if !checkpoint.needs_history || self.history_session.as_ref() == Some(&checkpoint.session) {
+        if self.recovery.session.as_ref() != Some(&checkpoint.session) {
+            self.recovery = Recovery {
+                session: Some(checkpoint.session.clone()),
+                ..Recovery::default()
+            };
+        }
+        if self.recovery.running || !self.recovery.retry.ready() {
             return Ok(());
         }
-        let session = checkpoint.session.clone();
-        let client = Arc::clone(&self.discord);
-        let places = self
+        let known = self
             .store
             .places()?
             .into_iter()
@@ -38,114 +74,219 @@ impl Runtime {
                 let cursor = self.store.cursor(&place)?.and_then(|id| id.parse().ok());
                 Ok::<_, Box<dyn std::error::Error>>((place.parse()?, cursor))
             })
-            .collect::<Result<BTreeMap<_, _>>>()?;
-        let initial = Snowflake::after_time(u64::try_from(now_ms()?)?);
-        let outbound = outbound.clone();
-        self.history_session = Some(session.clone());
+            .collect::<Result<BTreeMap<Snowflake, Option<Snowflake>>>>()?;
+        let now = Snowflake::after_time(u64::try_from(now_ms()?)?)
+            .ok_or("the system clock is before 2015")?;
+        let home = self.discord.home_channel().to_string();
+        let reader = Reader {
+            discord: Arc::clone(&self.discord),
+            session: checkpoint.session.clone(),
+            floor: self.store.floor(&home, &now.to_string())?.parse()?,
+            read: self.recovery.read.clone(),
+            progress: progress.clone(),
+        };
+        self.recovery.running = true;
         std::thread::Builder::new()
             .name("meolli-history".into())
-            .spawn(move || {
-                let result = collect(&client, places, initial, &outbound, &session);
-                if let Err(error) = &result {
-                    tracing::warn!(reason = %error, "Discord history recovery incomplete");
-                }
-                let _ = outbound.blocking_send(Progress::Done {
-                    session,
-                    success: result.is_ok(),
-                });
-            })?;
+            .spawn(move || reader.run(known))?;
         Ok(())
     }
 
-    pub(super) fn finish_history(&mut self, progress: Progress) -> Result<()> {
-        let Some(current) = &self.checkpoint else {
-            return Ok(());
-        };
+    pub(super) fn record_history(&mut self, progress: Progress) -> Result<()> {
+        let current = self.recovery.session.clone();
         match progress {
-            Progress::Page { session, messages } if session == current.session => {
+            Progress::Page { session, messages } if Some(&session) == current.as_ref() => {
                 for message in messages {
-                    let place = message.channel_id.to_string();
-                    let id = message.id.to_string();
-                    let authorized = !message.author.bot
-                        && message.webhook_id.is_none()
-                        && self.discord.user_allowed(message.author.id);
-                    let record = authorized.then(|| {
-                        let attachments = message
-                            .attachments
-                            .into_iter()
-                            .filter_map(|a| {
-                                a.get("url")
-                                    .and_then(serde_json::Value::as_str)
-                                    .map(str::to_owned)
-                            })
-                            .collect::<Vec<_>>();
-                        person_record(
-                            message.id,
-                            message.channel_id,
-                            message
-                                .author
-                                .global_name
-                                .as_deref()
-                                .unwrap_or(&message.author.username),
-                            &message.content,
-                            &attachments,
-                        )
-                    });
-                    self.store.commit_dispatch(DispatchCommit {
-                        checkpoint: None,
-                        record: record.as_ref(),
-                        cursor: Some((&place, &id)),
-                    })?;
+                    self.record_past(&message)?;
                 }
             }
-            Progress::Done { session, success } if session == current.session => {
-                if success {
-                    self.store.finish_history(&session)?;
-                    if let Some(current) = &mut self.checkpoint {
-                        current.needs_history = false;
-                    }
+            Progress::Read {
+                session,
+                place,
+                gone,
+            } if Some(&session) == current.as_ref() => {
+                if gone {
+                    self.store.forget_place(&place.to_string())?;
                 }
-                self.history_session = None;
+                self.store.finish_place_history(&place.to_string())?;
+                self.recovery.read.insert(place);
+            }
+            Progress::Done { session, complete } if Some(&session) == current.as_ref() => {
+                self.recovery.running = false;
+                if complete {
+                    self.recovery.retry.reset();
+                    self.store.finish_history(&session)?;
+                    if let Some(point) = &mut self.checkpoint {
+                        point.needs_history = false;
+                    }
+                } else {
+                    self.recovery.retry.fail();
+                }
             }
             _ => {}
         }
         Ok(())
     }
+
+    fn record_past(&mut self, message: &IncomingMessage) -> Result<()> {
+        let author = &message.author;
+        let from_person =
+            !author.bot && message.webhook_id.is_none() && self.discord.user_allowed(author.id);
+        let record: Option<Record> = from_person.then(|| {
+            let attachments: Vec<_> = message
+                .attachments
+                .iter()
+                .filter_map(|a| a["url"].as_str().map(str::to_owned))
+                .collect();
+            person_record(
+                message.id,
+                message.channel_id,
+                author.global_name.as_ref().unwrap_or(&author.username),
+                &message.content,
+                &attachments,
+            )
+        });
+        let place = message.channel_id.to_string();
+        self.store.commit_dispatch(DispatchCommit {
+            record: record.as_ref(),
+            cursor: Some((&place, &message.id.to_string())),
+            ..DispatchCommit::default()
+        })?;
+        Ok(())
+    }
 }
 
-fn collect(
-    client: &DiscordClient,
-    mut places: BTreeMap<Snowflake, Option<Snowflake>>,
-    initial: Option<Snowflake>,
-    outbound: &mpsc::Sender<Progress>,
-    session: &str,
-) -> Result<()> {
-    for place in std::iter::once(client.home_channel())
-        .chain(client.active_threads()?)
-        .chain(client.archived_threads()?)
-    {
-        places.entry(place).or_insert(initial);
+struct Reader {
+    discord: Arc<DiscordClient>,
+    session: String,
+    /// Messages before this ID were written before meolli served the channel.
+    floor: Snowflake,
+    read: BTreeSet<Snowflake>,
+    progress: mpsc::Sender<Progress>,
+}
+
+impl Reader {
+    fn run(self, known: BTreeMap<Snowflake, Option<Snowflake>>) {
+        let complete = self.read_all(known).unwrap_or_else(|error| {
+            tracing::warn!(reason = %error, "Discord history will be read again");
+            false
+        });
+        let _ = self.progress.blocking_send(Progress::Done {
+            session: self.session,
+            complete,
+        });
     }
-    for (place, mut cursor) in places {
-        loop {
-            let mut page = client.history(place, cursor)?;
-            let at_end = page.len() < 100;
-            page.retain(|message| cursor.is_none_or(|last| message.id > last));
-            let Some(last) = page.last() else { break };
-            cursor = Some(last.id);
-            if outbound
-                .blocking_send(Progress::Page {
-                    session: session.to_owned(),
-                    messages: page,
-                })
-                .is_err()
-            {
-                return Ok(());
+
+    /// Returns false when a place has to be read or looked for again.
+    fn read_all(
+        &self,
+        mut places: BTreeMap<Snowflake, Option<Snowflake>>,
+    ) -> std::result::Result<bool, DiscordError> {
+        let home = self.discord.home_channel();
+        self.discord.verify_place(home)?;
+        places.entry(home).or_insert(None);
+        let mut complete = true;
+        for listed in [
+            self.discord.active_threads(),
+            self.discord.archived_threads(),
+        ] {
+            match listed {
+                Ok(threads) => {
+                    for thread in threads {
+                        places.entry(thread).or_insert(None);
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(reason = %error, "Discord threads will be listed again");
+                    complete = false;
+                }
             }
+        }
+        for (place, cursor) in places {
+            if self.read.contains(&place) {
+                continue;
+            }
+            // A thread's ID is also the ID of the message that started it.
+            let start = cursor.unwrap_or(if place == home {
+                self.floor
+            } else {
+                self.floor.max(place)
+            });
+            let gone = match self.read_place(place, start) {
+                Ok(()) => false,
+                Err(error) if place != home && error.is_missing() => true,
+                Err(error) if place != home && error.is_refusal() => {
+                    tracing::warn!(reason = %error, %place, "Discord history is not readable");
+                    false
+                }
+                Err(error) => {
+                    tracing::warn!(reason = %error, %place, "Discord history will be read again");
+                    complete = false;
+                    continue;
+                }
+            };
+            self.send(Progress::Read {
+                session: self.session.clone(),
+                place,
+                gone,
+            })?;
+        }
+        Ok(complete)
+    }
+
+    fn read_place(
+        &self,
+        place: Snowflake,
+        mut cursor: Snowflake,
+    ) -> std::result::Result<(), DiscordError> {
+        self.discord.verify_place(place)?;
+        loop {
+            let mut page = self.discord.history(place, Some(cursor))?;
+            let at_end = page.len() < 100;
+            page.retain(|message| message.id > cursor);
+            let Some(last) = page.last() else {
+                return Ok(());
+            };
+            cursor = last.id;
+            self.send(Progress::Page {
+                session: self.session.clone(),
+                messages: page,
+            })?;
             if at_end {
-                break;
+                return Ok(());
             }
         }
     }
-    Ok(())
+
+    /// Fails when the service is stopping.
+    fn send(&self, progress: Progress) -> std::result::Result<(), DiscordError> {
+        self.progress
+            .blocking_send(progress)
+            .map_err(|_source| DiscordError::Transport)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_retry_is_due_only_while_a_session_needs_history() {
+        let mut recovery = Recovery::default();
+        recovery.retry.fail();
+        let mut checkpoint = Checkpoint {
+            session: "session".into(),
+            resume_url: "wss://gateway.discord.gg".into(),
+            bot: "13".into(),
+            sequence: 1,
+            needs_history: true,
+        };
+        assert!(recovery.retry_at(Some(&checkpoint)).is_some());
+        assert!(recovery.retry_at(None).is_none());
+        recovery.running = true;
+        assert!(recovery.retry_at(Some(&checkpoint)).is_none());
+        recovery.running = false;
+        checkpoint.needs_history = false;
+        assert!(recovery.retry_at(Some(&checkpoint)).is_none());
+    }
 }

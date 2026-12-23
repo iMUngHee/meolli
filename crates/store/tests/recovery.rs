@@ -45,18 +45,19 @@ fn durable_checkpoint_retains_unfinished_history_and_deduplicates_replay() {
                 checkpoint: Some(&gateway(sequence, false)),
                 record: Some(&item),
                 cursor: Some(("14", cursor)),
+                ..DispatchCommit::default()
             })
             .unwrap();
     }
     assert_eq!(store.checkpoint().unwrap(), Some(gateway(5, true)));
     assert_eq!(store.cursor("14").unwrap().as_deref(), Some("101"));
-    assert_eq!(store.records(10).unwrap(), [item]);
+    assert_eq!(store.records(&[], 10).unwrap(), [item]);
     store.finish_history("session").unwrap();
     store.acknowledge("101").unwrap();
     drop(store);
     let reopened = Store::open(&db).unwrap();
     assert_eq!(reopened.checkpoint().unwrap(), Some(gateway(5, false)));
-    assert_eq!(reopened.records(10).unwrap(), []);
+    assert_eq!(reopened.records(&[], 10).unwrap(), []);
 }
 
 #[test]
@@ -65,10 +66,8 @@ fn replay_does_not_release_live_messages_ahead_of_archived_history() {
     let db = directory.path().join("state.sqlite");
     let mut store = Store::open(&db).unwrap();
     let point = gateway(6, true);
-    store
-        .buffer_message("14", "204", Some(&record("204")), &point)
-        .unwrap();
-    assert_eq!(store.records(200).unwrap(), []);
+    store.buffer_message(&record("204"), &point).unwrap();
+    assert_eq!(store.records(&[], 200).unwrap(), []);
     drop(store);
     let mut store = Store::open(&db).unwrap();
     assert_eq!(store.checkpoint().unwrap(), Some(point));
@@ -76,15 +75,16 @@ fn replay_does_not_release_live_messages_ahead_of_archived_history() {
         let id = id.to_string();
         store
             .commit_dispatch(DispatchCommit {
-                checkpoint: None,
                 record: Some(&record(&id)),
                 cursor: Some(("14", &id)),
+                ..DispatchCommit::default()
             })
             .unwrap();
     }
     store.finish_history("session").unwrap();
+    assert_eq!(store.arrivals(&[], 10).unwrap(), []);
     let expected: Vec<_> = (100..=204).map(|id| record(&id.to_string())).collect();
-    assert_eq!(store.records(200).unwrap(), expected);
+    assert_eq!(store.records(&[], 200).unwrap(), expected);
     assert_eq!(store.cursor("14").unwrap().as_deref(), Some("204"));
 }
 
@@ -123,7 +123,7 @@ fn restart_releases_sending_callback_once_and_discards_expired_pending() {
         Some(CallbackState::Discarded)
     );
     assert_eq!(store.surfaces().unwrap(), [(scope, json!({"count":2}))]);
-    assert_eq!(store.records(10).unwrap(), [record("interaction-102")]);
+    assert_eq!(store.records(&[], 10).unwrap(), [record("interaction-102")]);
     assert!(!store.release_callback("102").unwrap());
 }
 
@@ -149,8 +149,114 @@ fn send_marker_nonce_and_first_body_survive_a_restart() {
     store
         .stage_send(saved.marker, &json!({"test": "second"}), None)
         .unwrap();
-    let pending = store.pending_sends().unwrap();
-    assert_eq!(pending, [saved]);
+    assert_eq!(store.send(saved.marker).unwrap(), Some(saved));
     store.finish_send(initial.marker, "202", None).unwrap();
-    assert_eq!(store.pending_sends().unwrap(), []);
+    let sent = store.send(initial.marker).unwrap().unwrap();
+    assert_eq!(sent.message.as_deref(), Some("202"));
+}
+
+fn arrival(place: &str, origin: &str) -> Record {
+    Record {
+        place: place.into(),
+        ..record(origin)
+    }
+}
+
+#[test]
+fn unchecked_messages_wait_in_order_without_holding_back_other_places() {
+    let directory = tempdir().unwrap();
+    let db = directory.path().join("state.sqlite");
+    let mut store = Store::open(&db).unwrap();
+    let first = arrival("14", "101");
+    let second = arrival("14", "102");
+    let other = arrival("15", "103");
+    for (sequence, item) in [&first, &second, &other].into_iter().enumerate() {
+        store
+            .commit_dispatch(DispatchCommit {
+                checkpoint: Some(&gateway(i64::try_from(sequence).unwrap(), false)),
+                arrival: Some(item),
+                ..DispatchCommit::default()
+            })
+            .unwrap();
+    }
+    drop(store);
+    let mut store = Store::open(&db).unwrap();
+    assert_eq!(store.cursor("14").unwrap(), None);
+    assert_eq!(store.records(&[], 10).unwrap(), []);
+    let skip = ["14".to_owned()];
+    assert_eq!(
+        store.arrivals(&skip, 1).unwrap(),
+        std::slice::from_ref(&other)
+    );
+
+    store.accept_arrival(&second).unwrap();
+    assert_eq!(store.records(&[], 10).unwrap(), []);
+    store.accept_arrival(&first).unwrap();
+    assert_eq!(store.records(&[], 10).unwrap(), [first, second]);
+    assert_eq!(store.cursor("14").unwrap().as_deref(), Some("102"));
+
+    store.refuse_arrival(&other.origin).unwrap();
+    assert_eq!(store.arrivals(&[], 10).unwrap(), []);
+    assert_eq!(store.cursor("15").unwrap(), None);
+}
+
+#[test]
+fn a_finished_place_releases_only_its_own_live_messages() {
+    let mut store = Store::open(std::path::Path::new(":memory:")).unwrap();
+    let point = gateway(6, true);
+    let ready = arrival("14", "204");
+    let waiting = arrival("15", "205");
+    store.buffer_message(&ready, &point).unwrap();
+    store.buffer_message(&waiting, &point).unwrap();
+    store.finish_place_history("14").unwrap();
+    assert_eq!(
+        store.arrivals(&[], 10).unwrap(),
+        std::slice::from_ref(&ready)
+    );
+    store.finish_history("session").unwrap();
+    assert_eq!(store.arrivals(&[], 10).unwrap(), [ready, waiting]);
+}
+
+#[test]
+fn the_first_floor_of_a_channel_is_kept() {
+    let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+    assert_eq!(store.floor("14", "100").unwrap(), "100");
+    assert_eq!(store.floor("14", "200").unwrap(), "100");
+    assert_eq!(store.floor("15", "200").unwrap(), "200");
+}
+
+#[test]
+fn a_version_three_database_keeps_its_messages_and_sends() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("discord.sqlite");
+    let old = rusqlite::Connection::open(&path).unwrap();
+    for schema in [
+        include_str!("../src/schema.sql"),
+        include_str!("../src/relay-schema.sql"),
+        include_str!("../src/reply-schema.sql"),
+    ] {
+        old.execute_batch(schema).unwrap();
+    }
+    old.execute_batch(
+        r#"INSERT INTO records (origin, place, body) VALUES ('21', '14', '{"text":"kept"}');
+           INSERT INTO sends (origin, place, nonce, created_ms, body)
+               VALUES ('staged', '14', 'a', 101, '{}');
+           INSERT INTO sends (origin, place, nonce, created_ms) VALUES ('reserved', '14', 'b', 102);
+           PRAGMA user_version = 3;"#,
+    )
+    .unwrap();
+    drop(old);
+
+    let mut store = Store::open(&path).unwrap();
+    assert_eq!(store.records(&[], 10).unwrap()[0].body["text"], "kept");
+    assert_eq!(store.arrivals(&[], 10).unwrap(), []);
+    let mut attempted = |origin| {
+        store
+            .reserve_send(origin, "14", "unused", 999)
+            .unwrap()
+            .attempted_ms
+    };
+    // An older version did not record whether a staged send was tried, so it counts as tried.
+    assert_eq!(attempted("staged"), Some(101));
+    assert_eq!(attempted("reserved"), None);
 }

@@ -1020,6 +1020,7 @@ dependencies = [
  "meolli-a2ui",
  "meolli-agent",
  "meolli-discord",
+ "meolli-discord-fake",
  "meolli-discord-render",
  "meolli-relay",
  "meolli-store",

@@ -9,15 +9,18 @@ pub mod gateway;
 pub use rest::{CallbackOutcome, ChannelKind, GatewayInfo, GatewayLimit, IncomingMessage};
 pub use setup::{Provision, Setup, SetupTarget};
 
+use std::collections::HashSet;
 use std::fmt;
 use std::io::Read;
+use std::net::SocketAddr;
 use std::num::NonZeroU64;
 use std::str::FromStr;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use reqwest::blocking::{Client, Response};
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue, RETRY_AFTER};
-use reqwest::{Method, StatusCode};
+use reqwest::{Method, StatusCode, Url};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{Value, json};
@@ -143,6 +146,31 @@ pub enum Error {
     Nonce,
 }
 
+impl Error {
+    /// Whether repeating the same request cannot succeed until a person changes something.
+    #[must_use]
+    pub fn is_refusal(&self) -> bool {
+        match self {
+            // 30046: a message older than an hour spent its edit budget, which refills.
+            Self::Http {
+                code: Some(30_046), ..
+            }
+            | Self::Transport
+            | Self::UncertainCreate
+            | Self::InvalidResponse
+            | Self::Nonce => false,
+            Self::Http { status, .. } => (400..500).contains(status) && *status != 429,
+            _ => true,
+        }
+    }
+
+    /// Whether Discord says that the requested object does not exist.
+    #[must_use]
+    pub fn is_missing(&self) -> bool {
+        matches!(self, Self::Http { status: 404, .. })
+    }
+}
+
 /// A message created or edited in the configured channel.
 #[derive(Debug)]
 pub struct Receipt {
@@ -181,6 +209,9 @@ pub struct DiscordClient {
     limits: limits::Limits,
     endpoint: String,
     target: Target,
+    bot: OnceLock<Snowflake>,
+    /// Threads seen under the served channel. A thread never changes its parent.
+    threads: Mutex<HashSet<Snowflake>>,
 }
 
 impl DiscordClient {
@@ -191,6 +222,21 @@ impl DiscordClient {
     /// An invalid token or HTTP client setup failure.
     pub fn new(target: Target, token: &str) -> Result<Self, Error> {
         Self::at(target, token, API)
+    }
+
+    /// Uses an explicit local Discord emulator on a numeric loopback address.
+    ///
+    /// # Errors
+    ///
+    /// The URL is outside loopback, the token is invalid or HTTP client setup fails.
+    pub fn loopback(target: Target, token: &str, endpoint: &str) -> Result<Self, Error> {
+        let address = endpoint
+            .strip_prefix("http://")
+            .and_then(|address| address.parse::<SocketAddr>().ok());
+        if !address.is_some_and(|address| address.ip().is_loopback()) {
+            return Err(Error::Setup("the Discord emulator must be on loopback"));
+        }
+        Self::at(target, token, endpoint)
     }
 
     fn at(target: Target, token: &str, endpoint: &str) -> Result<Self, Error> {
@@ -215,6 +261,8 @@ impl DiscordClient {
             limits: limits::Limits::default(),
             endpoint: endpoint.to_owned(),
             target,
+            bot: OnceLock::new(),
+            threads: Mutex::default(),
         })
     }
 
@@ -277,9 +325,9 @@ impl DiscordClient {
         if place != self.target.channel {
             self.verify_place(place)?;
         }
-        let actor: User = self.get("/users/@me")?;
+        let bot = self.bot_id()?;
         let current: ExistingMessage = self.get(&format!("/channels/{place}/messages/{id}"))?;
-        if current.id != id || current.channel_id != place || current.author.id != actor.id {
+        if current.id != id || current.channel_id != place || current.author.id != bot {
             return Err(Error::NotOwned);
         }
         let body = json!({"flags": 32768, "components": current.components});
@@ -298,20 +346,35 @@ impl DiscordClient {
     ///
     /// A changed marker, refused privacy check, Discord refusal, or transport error.
     pub fn edit(&self, current: &EditableMessage, body: &Value) -> Result<Receipt, Error> {
-        if marker(body)? != current.marker {
+        self.edit_in(current.place, current.id, current.marker, body)
+    }
+
+    /// Edits a message this bot posted with a known marker, without reading it first.
+    ///
+    /// # Errors
+    ///
+    /// A changed marker, refused privacy check, Discord refusal, or transport error.
+    pub fn edit_in(
+        &self,
+        place: Snowflake,
+        id: Snowflake,
+        sent: u32,
+        body: &Value,
+    ) -> Result<Receipt, Error> {
+        if marker(body)? != sent {
             return Err(Error::ChangedMarker);
         }
         let body = json!({"flags": 32768, "allowed_mentions": mention_settings(), "components": body["components"]});
-        let path = format!("/channels/{}/messages/{}", current.place, current.id);
-        let result = self.mutate(current.place, &Method::PATCH, &path, &body)?;
-        if result.id != current.id {
+        let path = format!("/channels/{place}/messages/{id}");
+        let result = self.mutate(place, &Method::PATCH, &path, &body)?;
+        if result.id != id {
             return Err(Error::InvalidResponse);
         }
         Ok(Receipt { id: result.id })
     }
 
     fn verify_private(&self) -> Result<(), Error> {
-        let actor: User = self.get("/users/@me")?;
+        let bot = self.bot_id()?;
         let guild: Guild = self.get(&format!("/guilds/{}", self.target.guild))?;
         let channel: Channel = self.get(&format!("/channels/{}", self.target.channel))?;
         let everyone_denied = channel.permission_overwrites.iter().any(|entry| {
@@ -349,7 +412,7 @@ impl DiscordClient {
             return Err(Error::Privacy("the channel grants VIEW_CHANNEL to a role"));
         }
         if view_grants()
-            .any(|entry| entry.id != actor.id && !self.target.allowed_users.contains(&entry.id))
+            .any(|entry| entry.id != bot && !self.target.allowed_users.contains(&entry.id))
         {
             return Err(Error::Privacy(
                 "the channel grants VIEW_CHANNEL to an unlisted member",
@@ -382,16 +445,21 @@ impl DiscordClient {
     }
 
     fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, Error> {
-        self.limits.wait(&Method::GET, path);
-        let response = self
-            .http
-            .get(format!("{}{path}", self.endpoint))
-            .send()
-            .map_err(|_source| Error::Transport)?;
-        self.limits.observe(&Method::GET, path, response.headers());
-        decode_response(response).map_err(|(error, _)| error)
+        self.request(&Method::GET, path, &[], None)
     }
 
+    /// Sends a request that is safe to repeat after a rate limit.
+    fn request<T: DeserializeOwned>(
+        &self,
+        method: &Method,
+        path: &str,
+        query: &[(&str, String)],
+        body: Option<&Value>,
+    ) -> Result<T, Error> {
+        self.limited(method, path, query, body, || Ok(()))
+    }
+
+    /// Creates or edits a message, checking the place again before every attempt.
     fn mutate(
         &self,
         place: Snowflake,
@@ -400,55 +468,63 @@ impl DiscordClient {
         body: &Value,
     ) -> Result<MessageRef, Error> {
         let create = *method == Method::POST;
+        let mut sent = false;
+        let result = self.limited(method, path, &[], Some(body), || {
+            sent = false;
+            self.verify_place(place)?;
+            sent = true;
+            Ok(())
+        });
+        let result: Result<MessageRef, Error> = result.and_then(|result: MessageRef| {
+            if result.channel_id == place {
+                Ok(result)
+            } else {
+                Err(Error::InvalidResponse)
+            }
+        });
+        result.map_err(|error| match error {
+            Error::Transport
+            | Error::InvalidResponse
+            | Error::Http {
+                status: 500..=599, ..
+            } if create && sent => Error::UncertainCreate,
+            other => other,
+        })
+    }
+
+    fn limited<T: DeserializeOwned>(
+        &self,
+        method: &Method,
+        path: &str,
+        query: &[(&str, String)],
+        body: Option<&Value>,
+        mut before: impl FnMut() -> Result<(), Error>,
+    ) -> Result<T, Error> {
+        let mut url = Url::parse(&format!("{}{path}", self.endpoint))
+            .map_err(|_source| Error::InvalidResponse)?;
+        if !query.is_empty() {
+            url.query_pairs_mut().extend_pairs(query);
+        }
         for attempt in 0..=3 {
             self.limits.wait(method, path);
-            self.verify_place(place)?;
-            let response = self
-                .http
-                .request(method.clone(), format!("{}{path}", self.endpoint))
-                .json(body)
-                .send()
-                .map_err(|_source| {
-                    if create {
-                        Error::UncertainCreate
-                    } else {
-                        Error::Transport
-                    }
-                })?;
+            before()?;
+            let mut request = self.http.request(method.clone(), url.clone());
+            if let Some(body) = body {
+                request = request.json(body);
+            }
+            let response = request.send().map_err(|_source| Error::Transport)?;
             let global = response
                 .headers()
                 .get("x-ratelimit-global")
                 .is_some_and(|value| value == "true");
             self.limits.observe(method, path, response.headers());
-            let result: MessageRef = match decode_response(response) {
-                Ok(result) => result,
+            match decode_response(response) {
                 Err((_, Some(wait))) if attempt < 3 => {
                     tracing::debug!(wait_ms = wait.as_millis(), "Discord rate-limited a request");
                     self.limits.defer(method, path, wait, global);
-                    continue;
                 }
-                Err((error, _)) => {
-                    return Err(match error {
-                        Error::Http {
-                            status: 500..=599, ..
-                        }
-                        | Error::InvalidResponse
-                            if create =>
-                        {
-                            Error::UncertainCreate
-                        }
-                        other => other,
-                    });
-                }
-            };
-            if result.channel_id != place {
-                return Err(if create {
-                    Error::UncertainCreate
-                } else {
-                    Error::InvalidResponse
-                });
+                result => return result.map_err(|(error, _)| error),
             }
-            return Ok(result);
         }
         unreachable!("the last attempt always returns")
     }
@@ -484,7 +560,12 @@ fn decode_response<T: DeserializeOwned>(
         return Err((Error::InvalidResponse, None));
     }
     if status.is_success() {
-        return serde_json::from_slice(&data).map_err(|_source| (Error::InvalidResponse, None));
+        let data = if status == StatusCode::NO_CONTENT {
+            b"null"
+        } else {
+            data.as_slice()
+        };
+        return serde_json::from_slice(data).map_err(|_source| (Error::InvalidResponse, None));
     }
     let refused: Value = serde_json::from_slice(&data).unwrap_or(Value::Null);
     let wait = if status == StatusCode::TOO_MANY_REQUESTS {
@@ -671,7 +752,7 @@ mod tests {
     fn a_rate_limit_cannot_reuse_a_stale_privacy_check() {
         let mut replies = private("10", "1024").to_vec();
         replies.push((429, json!({"retry_after":0})));
-        replies.extend(private("10", "0"));
+        replies.extend_from_slice(&private("10", "0")[1..]);
         let (client, requests) = server(replies);
         assert!(matches!(client.post(&message()), Err(Error::Privacy(_))));
         let received: Vec<_> = requests.into_iter().collect();
@@ -698,7 +779,7 @@ mod tests {
                 ]}),
             ),
         ];
-        replies.extend(private("10", "1024"));
+        replies.extend_from_slice(&private("10", "1024")[1..]);
         replies.push((200, json!({"id":"20","channel_id":"11"})));
         let (client, requests) = server(replies);
         let current = client.editable("20".parse().unwrap()).unwrap();

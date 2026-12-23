@@ -152,7 +152,7 @@ fn release(transaction: &Transaction<'_>, id: &str) -> Result<bool, Error> {
         put_surface(transaction, &surface)?;
     }
     if let Some(record) = effect.record {
-        put_record(transaction, &record)?;
+        put_record(transaction, &record, true)?;
     }
     transaction.execute("UPDATE interactions SET state = 2 WHERE id = ?1", [id])?;
     Ok(true)

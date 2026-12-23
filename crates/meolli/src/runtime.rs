@@ -1,36 +1,66 @@
 //! Runs the durable Discord event consumer and its independent Gateway socket.
 
+mod access;
+mod backoff;
 mod history;
+mod outbound;
 pub(crate) mod relay;
 mod relay_delivery;
 mod surface;
+#[cfg(test)]
+mod tests;
 
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use meolli_discord::gateway::{self, Dispatch, Event, GatewayConfig, ResumeCheckpoint, Work};
 use meolli_discord::{DiscordClient, Snowflake};
+use meolli_relay::Pager;
 use meolli_store::{Checkpoint, DispatchCommit, Record, Store};
 use serde_json::json;
 use tokio::sync::{mpsc, oneshot, watch};
+
+use access::Access;
+use backoff::Backoff;
+use outbound::{Nudge, Outbound};
+use surface::Surfaces;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 enum Job {
     Gateway(Work),
     History(history::Progress),
-    Relay,
+    RetryHistory,
+    OutboundLost,
 }
 
+/// The lane that stores Gateway events and answers interactions. Everything that can take
+/// longer happens in the outbound lane.
 struct Runtime {
     discord: Arc<DiscordClient>,
     store: Store,
     checkpoint: Option<Checkpoint>,
-    history_session: Option<String>,
-    surfaces: surface::Surfaces,
-    relay: Option<relay::Bridge>,
+    recovery: history::Recovery,
+    surfaces: Arc<Surfaces>,
+    access: Arc<Access>,
+    outbound: Nudge,
+}
+
+/// What a running service connects to.
+struct Endpoints {
+    discord: DiscordClient,
+    socket: GatewayConfig,
+    state: PathBuf,
+    pager: Pager,
+    agent: Option<String>,
+}
+
+/// A surface body to publish before the service starts taking events.
+struct Seed {
+    place: Snowflake,
+    body: String,
 }
 
 pub(crate) fn serve(
@@ -43,50 +73,95 @@ pub(crate) fn serve(
         .with_target(false)
         .try_init()
         .map_err(|_source| "could not initialize Discord service diagnostics")?;
-    let path = state_path()?;
-    let _lock = lock_state(&path)?;
+    let state = state_path()?;
+    let _lock = lock_state(&state)?;
     let (target, token) = crate::live::configuration()?;
-    let discord = Arc::new(DiscordClient::new(target, &token)?);
+    let discord = DiscordClient::new(target, &token)?;
     discord.verify_place(discord.home_channel())?;
     let discovery = discord.gateway_info()?;
     let socket = GatewayConfig::new(&discovery.url, &token)?;
-    let mut store = Store::open(&path)?;
-    store.recover_callbacks(now_ms()?)?;
-    let checkpoint = store.checkpoint()?;
-    let surfaces = surface::Surfaces::load(&store)?;
-    let default_agent = agent.or_else(|| discord.default_agent()).map(str::to_owned);
-    let relay = default_agent
-        .as_deref()
-        .map(|alias| relay::Bridge::open(&store, alias))
+    let seed = seed
+        .map(|file| {
+            Ok::<_, Box<dyn Error>>(Seed {
+                place: place.unwrap_or_else(|| discord.home_channel()),
+                body: crate::read_body(Some(file))?,
+            })
+        })
         .transpose()?;
-    let mut service = Runtime {
+    let agent = agent.or_else(|| discord.default_agent()).map(str::to_owned);
+    let endpoints = Endpoints {
         discord,
-        store,
-        checkpoint,
-        history_session: None,
-        surfaces,
-        relay,
+        socket,
+        state,
+        pager: relay::installed(),
+        agent,
     };
-    if let Some(file) = seed {
-        let body = crate::read_body(Some(file))?;
-        service.surfaces.publish(
-            &mut service.store,
-            &service.discord,
-            default_agent.as_deref().unwrap_or("local-preview"),
-            place.unwrap_or_else(|| service.discord.home_channel()),
-            &body,
-        )?;
-    }
-    service
-        .surfaces
-        .recover_sends(&mut service.store, &service.discord)?;
-    service
-        .surfaces
-        .flush(&mut service.store, &service.discord)?;
-    drive(service, socket)
+    run(endpoints, seed, async {
+        let _ = tokio::signal::ctrl_c().await;
+    })
 }
 
-fn drive(mut service: Runtime, socket: GatewayConfig) -> Result<()> {
+/// Serves Discord until `stop` completes or the connection fails for good.
+fn run(
+    endpoints: Endpoints,
+    seed: Option<Seed>,
+    stop: impl Future<Output = ()> + Send + 'static,
+) -> Result<()> {
+    let discord = Arc::new(endpoints.discord);
+    let mut store = Store::open(&endpoints.state)?;
+    store.recover_callbacks(now_ms()?)?;
+    let surfaces = Arc::new(Surfaces::load(&store)?);
+    let access = Arc::new(Access::default());
+    let (nudge, nudges) = Nudge::channel();
+    let relay = endpoints
+        .agent
+        .as_deref()
+        .map(|alias| relay::Bridge::open(&store, endpoints.pager, alias))
+        .transpose()?
+        .map(|relay| relay.nudging(nudge.clone()));
+    if let Some(seed) = seed {
+        let owner = endpoints.agent.as_deref().unwrap_or("local-preview");
+        surfaces.stage(&mut store, owner, seed.place, &seed.body, None)?;
+    }
+    let outbound = Outbound::new(
+        Arc::clone(&discord),
+        Store::open(&endpoints.state)?,
+        Arc::clone(&surfaces),
+        Arc::clone(&access),
+        relay,
+    );
+    let service = Runtime {
+        checkpoint: store.checkpoint()?,
+        discord,
+        store,
+        recovery: history::Recovery::default(),
+        surfaces,
+        access,
+        outbound: nudge,
+    };
+    let stopping = service.outbound.clone();
+    let (alive, lost) = oneshot::channel::<()>();
+    let sender = std::thread::Builder::new()
+        .name("meolli-outbound".into())
+        .spawn(move || {
+            // Dropped with the thread, whether it returns or panics.
+            let _alive = alive;
+            outbound.run(&nudges);
+        })?;
+    let result = drive(service, endpoints.socket, lost, stop);
+    stopping.stop();
+    sender
+        .join()
+        .map_err(|_source| "the outbound worker stopped unexpectedly")?;
+    result
+}
+
+fn drive(
+    mut service: Runtime,
+    socket: GatewayConfig,
+    mut outbound_lost: oneshot::Receiver<()>,
+    stop: impl Future<Output = ()> + Send + 'static,
+) -> Result<()> {
     let (work_tx, mut work_rx) = mpsc::channel(128);
     let (history_tx, mut history_rx) = mpsc::channel(16);
     let (checkpoint_tx, checkpoint_rx) = watch::channel(service.resume_checkpoint()?);
@@ -105,7 +180,7 @@ fn drive(mut service: Runtime, socket: GatewayConfig) -> Result<()> {
                     result = &mut run => result,
                     () = async {
                         tokio::select! {
-                            _ = tokio::signal::ctrl_c() => {}
+                            () = stop => {}
                             _ = stop_rx.changed() => {}
                         }
                     } => {
@@ -119,35 +194,35 @@ fn drive(mut service: Runtime, socket: GatewayConfig) -> Result<()> {
     let events = tokio::runtime::Builder::new_current_thread()
         .enable_time()
         .build()?;
-    let mut relay_tick = events.block_on(async {
-        let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
-        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        interval
-    });
     let handled: Result<()> = (|| {
         service.start_history(&history_tx)?;
         loop {
+            let retry = service.recovery.retry_at(service.checkpoint.as_ref());
             let job = events.block_on(async {
                 tokio::select! {
                     biased;
                     work = work_rx.recv() => work.map(Job::Gateway),
                     history = history_rx.recv() => history.map(Job::History),
-                    _ = relay_tick.tick(), if service.relay.is_some() => Some(Job::Relay),
+                    () = async {
+                        match retry {
+                            Some(at) => tokio::time::sleep_until(at.into()).await,
+                            None => std::future::pending().await,
+                        }
+                    } => Some(Job::RetryHistory),
+                    _ = &mut outbound_lost => Some(Job::OutboundLost),
                 }
             });
             match job {
-                Some(Job::Gateway(work)) => service.handle(work, &checkpoint_tx, &history_tx)?,
-                Some(Job::History(history)) => service.finish_history(history)?,
-                Some(Job::Relay) => {
-                    if let Some(relay) = &mut service.relay
-                        && let Err(error) =
-                            relay.round(&mut service.store, &service.discord, &mut service.surfaces)
-                    {
-                        tracing::warn!(reason = %error, "pager relay round will be retried");
-                    }
+                Some(Job::Gateway(work)) => service.handle(work, &checkpoint_tx)?,
+                Some(Job::History(history)) => service.record_history(history)?,
+                Some(Job::RetryHistory) => {}
+                Some(Job::OutboundLost) => {
+                    return Err("the outbound worker stopped unexpectedly".into());
                 }
                 None => return Ok(()),
             }
+            service.start_history(&history_tx)?;
+            service.outbound.send();
         }
     })();
     let _ = stop_tx.send(true);
@@ -158,6 +233,38 @@ fn drive(mut service: Runtime, socket: GatewayConfig) -> Result<()> {
         .map_err(|_source| "Discord Gateway worker stopped unexpectedly")?;
     handled?;
     Ok(socket_result?)
+}
+
+/// Answers an Identify request once Discord reports the session budget.
+fn grant_identify(discord: Arc<DiscordClient>, permit: oneshot::Sender<bool>) -> Result<()> {
+    std::thread::Builder::new()
+        .name("meolli-identify".into())
+        .spawn(move || {
+            let mut retry = Backoff::default();
+            while !permit.is_closed() {
+                if !retry.ready() {
+                    std::thread::sleep(Duration::from_millis(100));
+                    continue;
+                }
+                match discord.gateway_info() {
+                    Ok(info) => {
+                        let limit = info.session_start_limit;
+                        let _ = permit.send(limit.remaining > 1 && limit.max_concurrency > 0);
+                        return;
+                    }
+                    Err(error) if error.is_refusal() => {
+                        tracing::warn!(reason = %error, "Discord refused the Gateway lookup");
+                        let _ = permit.send(false);
+                        return;
+                    }
+                    Err(error) => {
+                        tracing::warn!(reason = %error, "Discord Gateway lookup will be retried");
+                        retry.fail();
+                    }
+                }
+            }
+        })?;
+    Ok(())
 }
 
 impl Runtime {
@@ -179,7 +286,6 @@ impl Runtime {
         &mut self,
         work: Work,
         committed: &watch::Sender<Option<ResumeCheckpoint>>,
-        history: &mpsc::Sender<history::Progress>,
     ) -> Result<()> {
         match work {
             Work::PrepareIdentify(request) => {
@@ -194,14 +300,11 @@ impl Runtime {
                         committed.send_replace(None);
                     }
                 }
-                let limit = self.discord.gateway_info()?.session_start_limit;
-                let allowed = limit.remaining > 1 && limit.max_concurrency > 0;
-                let _ = request.permit.send(allowed);
+                grant_identify(Arc::clone(&self.discord), request.permit)?;
             }
             Work::Dispatch(dispatch) => {
                 self.dispatch(*dispatch)?;
                 committed.send_replace(self.resume_checkpoint()?);
-                self.start_history(history)?;
             }
         }
         Ok(())
@@ -233,43 +336,41 @@ impl Runtime {
         };
         match dispatch.event {
             Event::MessageCreate(message) => {
-                let record = if message.author.bot
-                    || message.webhook_id.is_some()
-                    || message.author.id == origin.bot_user_id
-                    || !self.discord.user_allowed(message.author.id)
-                {
-                    None
-                } else if self.discord.verify_place(message.channel_id).is_ok() {
-                    Some(person_record(
+                let from_person = !message.author.bot
+                    && message.webhook_id.is_none()
+                    && message.author.id != origin.bot_user_id
+                    && self.discord.user_allowed(message.author.id);
+                let attachments: Vec<_> = message.attachments.into_iter().map(|a| a.url).collect();
+                let arrival = from_person.then(|| {
+                    person_record(
                         message.id,
                         message.channel_id,
-                        &message.author.id.to_string(),
+                        &message.author.display_name(),
                         &message.content,
-                        &message
-                            .attachments
-                            .into_iter()
-                            .map(|a| a.url)
-                            .collect::<Vec<_>>(),
-                    ))
-                } else {
-                    None
-                };
-                let place = message.channel_id.to_string();
-                let id = message.id.to_string();
-                if needs_history {
-                    self.store
-                        .buffer_message(&place, &id, record.as_ref(), &checkpoint)?;
-                } else {
-                    self.store.commit_dispatch(DispatchCommit {
+                        &attachments,
+                    )
+                });
+                match arrival {
+                    Some(arrival)
+                        if needs_history && !self.recovery.has_read(message.channel_id) =>
+                    {
+                        self.store.buffer_message(&arrival, &checkpoint)?;
+                    }
+                    arrival => self.store.commit_dispatch(DispatchCommit {
                         checkpoint: Some(&checkpoint),
-                        record: record.as_ref(),
-                        cursor: record.as_ref().map(|_| (place.as_str(), id.as_str())),
-                    })?;
+                        arrival: arrival.as_ref(),
+                        ..DispatchCommit::default()
+                    })?,
                 }
             }
             Event::InteractionCreate(event) => {
-                self.surfaces
-                    .interact(&mut self.store, &self.discord, &event, &checkpoint)?;
+                self.surfaces.interact(
+                    &mut self.store,
+                    &self.discord,
+                    &self.access,
+                    &event,
+                    &checkpoint,
+                )?;
             }
             Event::MessageDelete(event) => {
                 self.surfaces
@@ -279,14 +380,16 @@ impl Runtime {
                     ..DispatchCommit::default()
                 })?;
             }
-            Event::ChannelUpdate(_) | Event::GuildRoleUpdate(_) | Event::ThreadUpdate(_) => {
-                if self
-                    .discord
-                    .verify_place(self.discord.home_channel())
-                    .is_err()
-                {
-                    tracing::warn!("Discord home channel is suspended");
-                }
+            // A new session does not repeat the changes made since the last one.
+            Event::Ready | Event::ChannelUpdate(_) | Event::GuildRoleUpdate(_) => {
+                self.access.invalidate();
+                self.store.commit_dispatch(DispatchCommit {
+                    checkpoint: Some(&checkpoint),
+                    ..DispatchCommit::default()
+                })?;
+            }
+            Event::ThreadDelete(thread) => {
+                self.store.forget_place(&thread.id.to_string())?;
                 self.store.commit_dispatch(DispatchCommit {
                     checkpoint: Some(&checkpoint),
                     ..DispatchCommit::default()
@@ -323,6 +426,13 @@ fn person_record(
             "author": author, "text": text, "body": body,
         }),
     }
+}
+
+/// Whether an error is Discord's final word on a request.
+fn refused(error: &(dyn Error + 'static)) -> bool {
+    error
+        .downcast_ref::<meolli_discord::Error>()
+        .is_some_and(meolli_discord::Error::is_refusal)
 }
 
 fn now_ms() -> Result<i64> {
