@@ -249,6 +249,22 @@ fn section(children: &[&str], accessory: &str, rest: &[Value]) -> Value {
     message(&["sec"], &parts)
 }
 
+/// A section that nobody sees, because its only child is hidden.
+fn vanishing_section(accessory: &str) -> Value {
+    message(
+        &["t", "sec"],
+        &[
+            text("t", "x"),
+            json!({"id": "sec", "component": "Section", "children": ["when"], "accessory": accessory}),
+            json!({"id": "when", "component": "Show", "value": "yes", "matches": "no", "children": ["c"]}),
+            text("c", "x"),
+            text("t2", "x"),
+            json!({"id": "bad", "component": "Thumbnail", "url": "http://example.com/b.png"}),
+            button("go"),
+        ],
+    )
+}
+
 fn thumbnail(url: &str) -> Value {
     json!({"id": "thumb", "component": "Thumbnail", "url": url})
 }
@@ -656,6 +672,20 @@ fn cases() -> Vec<Case> {
             "/components/7/content",
             "https",
         ),
+        // A component that is left out with its children keeps its other rules.
+        refuse(
+            "show.hidden",
+            vanishing_section("t2"),
+            "/components/2/accessory",
+            "accessory is a button",
+        ),
+        refuse(
+            "show.hidden",
+            vanishing_section("bad"),
+            "/components/6/url",
+            "https",
+        ),
+        accept("show.hidden", vanishing_section("go")),
         refuse(
             "show.call",
             shown(
@@ -1718,6 +1748,43 @@ fn a_part_alone_is_refused_for_what_it_already_breaks() {
             ok,
             "{payload}"
         );
+    }
+}
+
+/// What a `Show` or `Pages` puts in place is known only with the whole surface.
+#[test]
+fn a_part_with_a_show_is_not_judged_by_what_the_show_may_hide() {
+    let row = |ids: &[&str]| json!({"id": "row", "component": "ActionRow", "children": ids});
+    let show = |id: &str| json!({"id": id, "component": "Show", "value": "yes", "matches": "yes", "children": ["go"]});
+    let go = json!({"id": "go", "component": "Button", "label": "Go", "action": {"event": {"name": "go"}}});
+    let names = ["a", "b", "c", "d", "e", "f"];
+    let shows: Vec<Value> = names.iter().map(|id| show(id)).collect();
+    let buttons: Vec<Value> = names
+        .iter()
+        .map(|id| {
+            let mut button = go.clone();
+            button["id"] = json!(id);
+            button
+        })
+        .collect();
+    let with = |row: Value, rest: &[Value]| [&[row], rest].concat();
+    for (components, ok) in [
+        (with(row(&["wrap"]), &[show("wrap"), go.clone()]), true),
+        (with(row(&names), &[shows, vec![go.clone()]].concat()), true),
+        (with(row(&names), &[]), true),
+        (with(row(&names), &buttons), false),
+        (with(row(&[]), &[]), false),
+        (
+            with(
+                json!({"id": "sec", "component": "Section", "children": ["wrap"], "accessory": "go"}),
+                &[show("wrap"), go.clone()],
+            ),
+            true,
+        ),
+    ] {
+        let parts: Vec<&Value> = components.iter().collect();
+        let result = check_partial_components(&parts);
+        assert_eq!(result.is_ok(), ok, "{components:?}: {result:?}");
     }
 }
 

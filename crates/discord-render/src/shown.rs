@@ -39,6 +39,11 @@ pub(crate) fn in_place_of(node: &Node) -> Vec<Node> {
     Shown { turned: None }.nodes(node)
 }
 
+/// `node` with only the children it shows, also when that leaves none.
+pub(crate) fn emptied(node: &Node) -> Node {
+    Shown { turned: None }.within(node)
+}
+
 /// Whether a `Show` shows its children.
 pub(crate) fn matches(show: &Node) -> bool {
     if !show.props.contains_key("matches") {

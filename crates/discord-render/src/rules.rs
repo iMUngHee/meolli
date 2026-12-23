@@ -175,6 +175,15 @@ impl Walker {
             if let Some(holder) = holder {
                 self.fit(node, holder);
             }
+        } else if node.state == NodeState::Resolved && shown::in_place_of(node).is_empty() {
+            // It is left out only because its children are, which is no mistake.
+            let before = self.findings.len();
+            self.visit(&shown::emptied(node), &Scope::default());
+            let own = self.findings.split_off(before);
+            let own = own
+                .into_iter()
+                .filter(|f| f.node_path != node.path || f.pointer != "/children");
+            self.findings.extend(own);
         }
         let holder = if shown::is_wrapper(node) {
             holder

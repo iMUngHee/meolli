@@ -15,7 +15,7 @@ use crate::render::{
     RenderContext, SendMarker, WRAPPERS, emit_message, emit_modal, find, is_resolved,
 };
 use crate::rules::{Finding, check_literal_node, check_tree, text_length};
-use crate::shown::{Paged, shown, turned};
+use crate::shown::{Paged, is_wrapper, shown, turned};
 use crate::{MAX_NODES, VALIDATION, catalog};
 
 /// The most component definitions a surface may hold, orphans included.
@@ -161,6 +161,8 @@ fn literal_node(component: &Value, path: &str) -> Node {
     }
 }
 
+/// Puts the children in `node` when the part alone settles them. One that is not in the part,
+/// or a `Show` or `Pages`, may stand for any number of others.
 fn literal_children(
     component: &Value,
     key: &str,
@@ -172,23 +174,25 @@ fn literal_children(
     let Some(ids) = component[key].as_array() else {
         return Ok(false);
     };
-    if ids.len() < minimum || ids.len() > maximum {
+    let known: Vec<_> = ids.iter().filter_map(|id| settled(id, local)).collect();
+    if ids.len() < minimum || known.len() > maximum {
         return Err(refused(format!(
             "Invalid count of {key} for {}",
             component["component"]
         ))
         .with_path(format!("{}/{key}", node.path)));
     }
-    let children: Option<Vec<_>> = ids
-        .iter()
-        .map(|id| local.get(id.as_str()?).map(|c| literal_node(c, "")))
-        .collect();
-    if let Some(children) = children {
-        node.props.insert(key.to_owned(), Prop::Children(children));
-        Ok(true)
-    } else {
-        Ok(false)
+    let complete = known.len() == ids.len();
+    if complete {
+        node.props.insert(key.to_owned(), Prop::Children(known));
     }
+    Ok(complete)
+}
+
+/// The child as the part defines it, or None when more than the part decides what it shows.
+fn settled(id: &Value, local: &BTreeMap<&str, &Value>) -> Option<Node> {
+    let child = literal_node(local.get(id.as_str()?)?, "");
+    (!is_wrapper(&child)).then_some(child)
 }
 
 fn literal_child(
@@ -197,13 +201,11 @@ fn literal_child(
     local: &BTreeMap<&str, &Value>,
     node: &mut Node,
 ) -> bool {
-    let Some(child) = component[key].as_str().and_then(|id| local.get(id)) else {
+    let Some(child) = settled(&component[key], local) else {
         return false;
     };
-    node.props.insert(
-        key.to_owned(),
-        Prop::Child(Box::new(literal_node(child, ""))),
-    );
+    node.props
+        .insert(key.to_owned(), Prop::Child(Box::new(child)));
     true
 }
 
