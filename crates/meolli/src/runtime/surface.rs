@@ -586,7 +586,9 @@ pub(super) fn confirm(
     if untouched {
         store.set_send_attempt(send.marker, Some(now))?;
     }
-    if now.saturating_sub(send.attempted_ms.unwrap_or(now)) < 60_000 {
+    // A clock set back gives a negative age, which says nothing about the real one.
+    let age = now.saturating_sub(send.attempted_ms.unwrap_or(now));
+    if (0..60_000).contains(&age) {
         let body = serde_json::from_str(send.body.as_deref().ok_or("missing staged body")?)?;
         for _ in 0..2 {
             match discord.post_in(place, &body, &send.nonce) {

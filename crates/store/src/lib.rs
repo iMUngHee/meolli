@@ -223,14 +223,14 @@ impl Store {
             .optional()?)
     }
 
-    /// Reads places known from committed messages.
+    /// Reads places known from committed messages or from live ones waiting for older history.
     ///
     /// # Errors
     /// A SQLite read failure.
     pub fn places(&self) -> Result<Vec<String>, Error> {
-        let mut statement = self
-            .connection
-            .prepare("SELECT place FROM cursors ORDER BY place")?;
+        let mut statement = self.connection.prepare(
+            "SELECT place FROM cursors UNION SELECT place FROM buffered_messages ORDER BY place",
+        )?;
         Ok(statement
             .query_map([], |row| row.get(0))?
             .collect::<Result<_, _>>()?)

@@ -220,6 +220,7 @@ pub(super) fn show_replies(store: &mut Store, discord: &DiscordClient) -> Result
         match show_reply(discord, store, &reply) {
             Ok(()) => store.save_reply(&reply.origin, Some(&reply.desired), 0)?,
             Err(error) if refused(error.as_ref()) => {
+                tracing::warn!(reason = %error, message = reply.origin, "Discord refused a reply state");
                 store.save_reply(&reply.origin, Some(&reply.desired), 0)?;
             }
             Err(error) => {
@@ -255,13 +256,19 @@ fn show_reply(discord: &DiscordClient, store: &mut Store, state: &ReplyState) ->
             .unwrap_or("the receiving session was unavailable");
         let reason: String = reason.chars().take(1000).collect();
         let body = format!("Pager could not deliver this message. {reason}");
-        send_text(
+        let posted = send_text(
             discord,
             store,
             destination,
             &format!("relay-rejection:{}", state.origin),
             &body,
         )?;
+        if !posted {
+            tracing::warn!(
+                message = state.origin,
+                "Discord may not have posted a rejection"
+            );
+        }
     }
     Ok(())
 }

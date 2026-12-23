@@ -315,7 +315,7 @@ fn a_deleted_thread_does_not_hold_back_other_threads() {
 }
 
 #[test]
-fn a_failed_thread_listing_holds_back_only_unknown_threads() {
+fn a_failed_thread_listing_holds_back_no_messages() {
     let mut harness = Harness::started();
     harness.stop();
     let thread = harness.world.id(Duration::ZERO);
@@ -339,13 +339,8 @@ fn a_failed_thread_listing_holds_back_only_unknown_threads() {
     });
     harness.world.say(thread, "thread after downtime");
     harness.world.say(HOME, "home after downtime");
-    harness.until("the next home message arrives", || {
-        harness.received("> home after downtime")
-    });
-    assert!(!harness.received("> thread after downtime"));
-    harness.world.heal();
-    harness.until("the thread's messages arrive", || {
-        harness.received("> thread after downtime")
+    harness.until("the messages after the downtime arrive", || {
+        harness.received("> home after downtime") && harness.received("> thread after downtime")
     });
     let inbox = harness.inbox();
     let place = |text: &str| {
@@ -919,7 +914,7 @@ fn only_a_send_that_may_have_reached_discord_is_searched_for() {
         send.marker
     };
     let (delayed, lost) = (send("delayed"), send("lost"));
-    let (refused, unreadable) = (send("refused"), send("unreadable"));
+    let (refused, unreadable, ahead) = (send("refused"), send("unreadable"), send("ahead"));
     let attempt = |marker| {
         let send = store.send(marker).unwrap().unwrap();
         confirm(&store, &discord, &send)
@@ -957,6 +952,12 @@ fn only_a_send_that_may_have_reached_discord_is_searched_for() {
     refuse("GET", 403);
     assert_eq!(attempt(unreadable).unwrap(), None);
     assert_eq!(harness.world.posts(HOME).len(), 1);
+
+    // The clock was set back after the request.
+    store
+        .set_send_attempt(ahead, Some(now_ms().unwrap() + 120_000))
+        .unwrap();
+    assert_eq!(attempt(ahead).unwrap(), None);
 }
 
 #[test]

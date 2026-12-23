@@ -208,6 +208,7 @@ fn a_finished_place_releases_only_its_own_live_messages() {
     let waiting = arrival("15", "205");
     store.buffer_message(&ready, &point).unwrap();
     store.buffer_message(&waiting, &point).unwrap();
+    assert_eq!(store.places().unwrap(), ["14", "15"]);
     store.finish_place_history("14").unwrap();
     assert_eq!(
         store.arrivals(&[], 10).unwrap(),
