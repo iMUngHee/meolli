@@ -29,9 +29,16 @@ use crate::files::{Files, HeldFiles, Version, addresses};
 /// How long a message whose request got no answer may take to appear in the history.
 const APPEARS_MS: i64 = 3_000;
 
+/// The rules by which this version reads a surface. Raise it with every change after which the
+/// same stored state can give a control, an input or an action another meaning.
+const RULES: u32 = 1;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Saved {
     snapshot: Option<Value>,
+    /// The [`RULES`] by which this revision was drawn.
+    #[serde(default)]
+    rules: u32,
     marker: u32,
     revision: u64,
     delivered_revision: Option<u64>,
@@ -582,6 +589,7 @@ fn prepare(
         }
         None => Saved {
             snapshot: None,
+            rules: RULES,
             marker: 0,
             revision: 0,
             delivered_revision: None,
@@ -666,19 +674,21 @@ impl Saved {
         Ok(())
     }
 
-    /// Whether this version accepts the stored state and draws it as the message shows it. In a
-    /// different drawing the same `custom_id` could name another control.
+    /// Whether this version accepts the stored state, reads it by the same rules and draws it as
+    /// the message shows it. Otherwise the same `custom_id` could name another control, and a
+    /// form that is still open could write over a value it did not show.
     fn is_current(&self, scope: &SurfaceKey) -> Result<bool> {
         if self.snapshot.is_none() {
             return Ok(true);
         }
         restore(self.undo.as_ref())?;
-        Ok(self.draw(scope)? == self.rendered)
+        Ok(self.draw(scope)? == self.rendered && self.rules == RULES)
     }
 
     /// Draws the state as a new version, so that the controls of the one before are old.
     fn redraw(&mut self, scope: &SurfaceKey) -> Result<()> {
         self.revision += 1;
+        self.rules = RULES;
         self.rendered = self.draw(scope)?;
         Ok(())
     }

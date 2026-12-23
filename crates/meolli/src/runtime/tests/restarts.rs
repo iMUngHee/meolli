@@ -196,13 +196,25 @@ fn a_stored_screen_that_is_refused_now_ends_alone() {
 
 #[test]
 fn a_stored_screen_that_looks_different_now_gets_new_controls() {
+    replaced_at_start(|body| {
+        body["rendered"]["components"][0]["content"] = json!("how it looked");
+    });
+}
+
+/// The same drawing can hide that a control or an open form means something else now.
+#[test]
+fn a_stored_screen_read_by_older_rules_gets_new_controls() {
+    replaced_at_start(|body| {
+        body.as_object_mut().unwrap().remove("rules");
+    });
+}
+
+fn replaced_at_start(change: impl FnOnce(&mut Value)) {
     let mut harness = Harness::started();
     let old = harness.surface("old");
     let control = harness.control(old);
     harness.stop();
-    outdate(&harness, |body| {
-        body["rendered"]["components"][0]["content"] = json!("how it looked");
-    });
+    outdate(&harness, change);
     harness.start();
     harness.settle();
     harness.until("the screen is drawn again", || {
