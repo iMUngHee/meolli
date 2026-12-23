@@ -1,7 +1,7 @@
-use rusqlite::{OptionalExtension, Row, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use serde_json::Value;
 
-use crate::{Error, Store, SurfaceChange, put_surface};
+use crate::{Error, Record, Store, SurfaceChange, SurfaceKey, put_record, put_surface};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingSend {
@@ -136,12 +136,40 @@ impl Store {
     /// # Errors
     /// A SQLite write failure.
     pub fn mark_send_uncertain(&self, marker: u32) -> Result<(), Error> {
-        self.connection.execute(
-            "UPDATE sends SET uncertain = 1 WHERE marker = ?1 AND message IS NULL",
-            [marker],
+        close_send(&self.connection, marker)
+    }
+
+    /// Ends a surface that has no message, with the report to its owner and the end of its send.
+    ///
+    /// # Errors
+    /// A SQLite or serialization failure.
+    pub fn abandon_surface(
+        &mut self,
+        marker: u32,
+        scope: &SurfaceKey,
+        report: &Record,
+    ) -> Result<(), Error> {
+        let transaction = self.connection.transaction()?;
+        put_record(&transaction, report, true)?;
+        close_send(&transaction, marker)?;
+        put_surface(
+            &transaction,
+            &SurfaceChange {
+                scope: scope.clone(),
+                body: None,
+            },
         )?;
+        transaction.commit()?;
         Ok(())
     }
+}
+
+fn close_send(connection: &Connection, marker: u32) -> Result<(), Error> {
+    connection.execute(
+        "UPDATE sends SET uncertain = 1 WHERE marker = ?1 AND message IS NULL",
+        [marker],
+    )?;
+    Ok(())
 }
 
 fn read_send(row: &Row<'_>) -> rusqlite::Result<PendingSend> {

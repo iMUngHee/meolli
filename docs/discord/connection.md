@@ -131,8 +131,8 @@ When a stored send has no recorded result:
 
 - **No request can have reached Discord:** post it, however long ago it was stored. An outage delays a send and never drops it.
 - **Within a minute of the first request:** resend with the same `nonce` and `enforce_nonce: true`; Discord returns the existing message instead of creating a second one (resources/message.mdx:1120, 1131). The window is documented only as "the past few minutes".
-- **Later:** search the channel's history from the moment of the send: page forward with `after` set to a snowflake generated from the send's timestamp (`(timestamp_ms - 1420070400000) << 22`, `developers/reference.mdx:167-176`) up to the newest message, for a message authored by the bot whose first component `id` equals the marker. If found, adopt it.
-- **Not found, or history unreadable:** meolli does not resend. A missing marker does not prove the send failed (a person may have deleted the message), and resending could duplicate it. The send is marked **uncertain** and the sender receives an error saying the message may or may not have been posted. A duplicate is never created silently.
+- **Later:** search the channel's history from the moment of the send: page forward with `after` set to a snowflake generated from the send's timestamp (`(timestamp_ms - 1420070400000) << 22`, `developers/reference.mdx:167-176`) up to the newest message, for a message authored by the bot whose first component `id` equals the marker. If found, adopt it. The same search follows when Discord refuses a request made after one without an answer.
+- **Not found, or history unreadable:** meolli does not resend. A missing marker does not prove the send failed (a person may have deleted the message), and resending could duplicate it. The send is marked **uncertain** and the sender receives an error saying the message may or may not have been posted. A duplicate is never created silently. A surface given up this way ends together with that error and the end of its send, in one transaction, so a restart cannot post it.
 
 ## Permissions
 

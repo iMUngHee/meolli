@@ -24,6 +24,7 @@ use super::{Result, now_ms, refused};
 
 /// Discord's error for an edit in an archived thread.
 const ARCHIVED_THREAD: u64 = 50_083;
+const UNCONFIRMED: &str = "Discord may or may not have posted the message";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Saved {
@@ -219,6 +220,11 @@ impl Surfaces {
         let saved = &live.saved;
         let Some(message) = &saved.message else {
             let send = store.send(saved.marker)?.filter(|send| send.body.is_some());
+            if send.as_ref().is_some_and(|send| send.uncertain) {
+                let marker = saved.marker;
+                abandon(store, &mut board, scope, marker, UNCONFIRMED)?;
+                return Ok(None);
+            }
             if send.is_none() && saved.snapshot.is_none() {
                 drop_surface(store, &mut board, scope)?;
             }
@@ -266,14 +272,11 @@ impl Surfaces {
                 live.saved = saved;
                 return Ok(());
             }
-            Ok(None) => "Discord may or may not have posted the message".to_owned(),
+            Ok(None) => UNCONFIRMED.to_owned(),
             Err(error) if refused(error.as_ref()) => format!("the message was not posted: {error}"),
             Err(error) => return Err(error),
         };
-        // The marked send stays, so nothing posts this message a second time.
-        report(store, scope, (send.marker, 0), &problem)?;
-        store.mark_send_uncertain(send.marker)?;
-        drop_surface(store, &mut self.board(), scope)
+        abandon(store, &mut self.board(), scope, send.marker, &problem)
     }
 
     fn finish_edit(
@@ -373,24 +376,35 @@ fn drop_surface(store: &mut Store, board: &mut Board<'_>, scope: &SurfaceKey) ->
     Ok(())
 }
 
-/// Tells a surface's owner once about a version that Discord does not show.
-fn report(
+/// Ends a surface that Discord has not confirmed. Its send stays, so nothing posts it again.
+fn abandon(
     store: &mut Store,
+    board: &mut Board<'_>,
     scope: &SurfaceKey,
-    (marker, revision): (u32, u64),
+    marker: u32,
     problem: &str,
 ) -> Result<()> {
-    let error = A2uiError::new(ErrorKind::Validation, problem).for_surface(&scope.name);
-    let record = Record {
-        origin: format!("surface-error:{marker}:{revision}"),
-        place: scope.place.clone(),
-        body: json!({"to":scope.owner,"body":error_notice(&error)}),
-    };
+    store.abandon_surface(marker, scope, &report_for(scope, (marker, 0), problem))?;
+    board.remove(scope);
+    Ok(())
+}
+
+/// Tells a surface's owner once about a version that Discord does not show.
+fn report(store: &mut Store, scope: &SurfaceKey, version: (u32, u64), problem: &str) -> Result<()> {
     store.commit_dispatch(DispatchCommit {
-        record: Some(&record),
+        record: Some(&report_for(scope, version, problem)),
         ..DispatchCommit::default()
     })?;
     Ok(())
+}
+
+fn report_for(scope: &SurfaceKey, (marker, revision): (u32, u64), problem: &str) -> Record {
+    let error = A2uiError::new(ErrorKind::Validation, problem).for_surface(&scope.name);
+    Record {
+        origin: format!("surface-error:{marker}:{revision}"),
+        place: scope.place.clone(),
+        body: json!({"to":scope.owner,"body":error_notice(&error)}),
+    }
 }
 
 fn edit(
@@ -557,6 +571,10 @@ fn render(
     Ok(render_message(&view.resolve(MAX_NODES)?, &saved.context()?))
 }
 
+/// Posts a stored send, or finds the message an earlier request may have created.
+///
+/// Returns None when nobody can tell whether Discord has it. A refusal is an error only while
+/// no request can have reached Discord.
 pub(super) fn confirm(
     store: &Store,
     discord: &DiscordClient,
@@ -574,16 +592,23 @@ pub(super) fn confirm(
             match discord.post_in(place, &body, &send.nonce) {
                 Ok(receipt) => return Ok(Some(receipt.id)),
                 Err(DiscordError::UncertainCreate) => untouched = false,
-                Err(error) => {
-                    if untouched {
-                        store.set_send_attempt(send.marker, None)?;
-                    }
+                Err(error) if untouched => {
+                    store.set_send_attempt(send.marker, None)?;
                     return Err(error.into());
                 }
+                // A refusal says nothing about an earlier request, which may have arrived.
+                Err(error) if error.is_refusal() => break,
+                Err(error) => return Err(error.into()),
             }
         }
     }
-    find_message(discord, send, place)
+    match find_message(discord, send, place) {
+        Err(error) if refused(error.as_ref()) => {
+            tracing::warn!(reason = %error, "Discord history is not readable");
+            Ok(None)
+        }
+        found => found,
+    }
 }
 
 fn find_message(

@@ -659,8 +659,8 @@ fn an_edit_needs_at_most_five_requests() {
     harness.surface("board");
     harness.world.clear_seen();
     harness.delivered(harness.mail(AGENT, "home", &update("board", "changed")));
+    harness.until("the edit is shown", || harness.shows(HOME, "changed"));
     let seen = harness.world.seen();
-    assert!(harness.shows(HOME, "changed"));
     assert!(seen.len() <= 5, "{seen:#?}");
 }
 
@@ -919,6 +919,7 @@ fn only_a_send_that_may_have_reached_discord_is_searched_for() {
         send.marker
     };
     let (delayed, lost) = (send("delayed"), send("lost"));
+    let (refused, unreadable) = (send("refused"), send("unreadable"));
     let attempt = |marker| {
         let send = store.send(marker).unwrap().unwrap();
         confirm(&store, &discord, &send)
@@ -941,5 +942,58 @@ fn only_a_send_that_may_have_reached_discord_is_searched_for() {
     harness.world.heal();
     store.set_send_attempt(lost, Some(long_ago)).unwrap();
     assert_eq!(attempt(lost).unwrap(), None);
+
+    // A refusal says nothing about the request before it.
+    let refuse = |method, status| {
+        harness
+            .world
+            .fault(Fault::refuse(method, &posts, status, 0).times(1));
+    };
+    refuse("POST", 502);
+    refuse("POST", 403);
+    assert_eq!(attempt(refused).unwrap(), None);
+    refuse("POST", 502);
+    refuse("POST", 403);
+    refuse("GET", 403);
+    assert_eq!(attempt(unreadable).unwrap(), None);
     assert_eq!(harness.world.posts(HOME).len(), 1);
+}
+
+#[test]
+fn a_surface_that_was_given_up_is_not_posted_after_a_restart() {
+    let mut harness = Harness::started();
+    harness.world.fault(Fault::refuse(
+        "POST",
+        format!("/channels/{HOME}/messages"),
+        429,
+        0,
+    ));
+    let seq = harness.mail(AGENT, "home", &create("board"));
+    let state = harness.path("discord.sqlite");
+    harness.until("the surface is stored", || {
+        !Store::open(&state).unwrap().surfaces().unwrap().is_empty()
+    });
+    harness.stop();
+    let store = Store::open(&state).unwrap();
+    let marker = store.surfaces().unwrap()[0].1["marker"].as_u64().unwrap();
+    store
+        .mark_send_uncertain(u32::try_from(marker).unwrap())
+        .unwrap();
+    drop(store);
+    harness.world.heal();
+    harness.start();
+    harness.delivered(seq);
+    harness.settle();
+    assert_eq!(harness.world.posts(HOME), []);
+    assert_eq!(
+        Store::open(&state).unwrap().surfaces().unwrap(),
+        [],
+        "the surface has ended"
+    );
+    harness.until("the owner learns about it", || {
+        harness
+            .inbox()
+            .iter()
+            .any(|mail| mail["to"] == AGENT && mail["body"].to_string().contains("board"))
+    });
 }
