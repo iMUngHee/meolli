@@ -40,6 +40,15 @@ Both stages are complete. On 2026-12-23 and 2026-12-24, in the owner's server on
 - Both sessions read synthesized actions of more than 280 characters in full through pager. The file upload was observed with the Claude Code session only; for the relay it is a modal submit like any other.
 - The conditions about faults (disconnects, long gaps, kills around a callback or a send, a changed or public channel, bursts of edits, the Identify budget) are tested against the fake Discord server and not provoked in the real one: `crates/discord/tests` and `crates/meolli/src/runtime/tests`.
 
+### Observed for stage 7
+
+The web view is in use. On 2026-12-24, in the owner's server, through the owner's Worker:
+
+- The owner opened a board game from its button in a thread. Three moves reached the session at once, and the session answered each. The owner looked at the result and accepted it; which device it was is not recorded.
+- A headless Chromium at the size of a phone opened an app in 1.2 seconds and had the answer to a move after 0.18 seconds. A used link was refused, the app reached neither the network nor a WebRTC server, and the connection to the Worker closed after the view.
+- When the surface of an open view was removed, the connection to the Worker closed. A view ends the same way when its thread is deleted, which is tested.
+- A text that waits for its press, a stream, and guessed or expired links are covered by tests (`crates/meolli/src/runtime/tests/web.rs`, `crates/web/tests/views.rs`), and not recorded from use by a person. Whether Safari and Firefox keep an app from WebRTC is not measured.
+
 ### Stage 6: voice
 
 A session cannot hear or speak, so meolli turns speech into text and text into speech, and the relay stays as it is. The stage is not started. What its plan has to settle:
