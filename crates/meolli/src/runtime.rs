@@ -138,13 +138,19 @@ fn run(
     );
     let (web, wakes) = Web::new(endpoints.web, Files::beside(&endpoints.state));
     let web = Arc::new(web);
+    let (jobs, posted) = std::sync::mpsc::channel();
+    let scribe = web::Scribe::new(
+        Arc::clone(&web),
+        Arc::clone(&discord),
+        Store::open(&endpoints.state)?,
+    );
     let lane = web::Lane {
         web: Arc::clone(&web),
-        discord: Arc::clone(&discord),
         store: Store::open(&endpoints.state)?,
         surfaces: Arc::clone(&surfaces),
         streams: Streams::beside(&endpoints.state),
         outbound: nudge.clone(),
+        jobs,
     };
     let service = Runtime {
         checkpoint: store.checkpoint()?,
@@ -169,6 +175,9 @@ fn run(
     let viewer = std::thread::Builder::new()
         .name("meolli-web".into())
         .spawn(move || lane.run(wakes))?;
+    let writer = std::thread::Builder::new()
+        .name("meolli-web-out".into())
+        .spawn(move || scribe.run(&posted))?;
     let result = drive(service, endpoints.socket, lost, stop);
     web.stop();
     stopping.stop();
@@ -178,6 +187,9 @@ fn run(
     viewer
         .join()
         .map_err(|_source| "the web view's worker stopped unexpectedly")??;
+    writer
+        .join()
+        .map_err(|_source| "the web view's writer stopped unexpectedly")?;
     result
 }
 

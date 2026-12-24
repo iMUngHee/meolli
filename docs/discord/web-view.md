@@ -11,11 +11,11 @@ A session adds a [`WebView`](catalog.md#components) to a surface. [web/PROTOCOL.
 | Step | What happens |
 |---|---|
 | Set up | `meolli discord web <host>` saves the Worker's host name and an identity in `web.json` beside the Discord settings, and prints the public half for the Worker. |
-| Open | A press on the trigger is answered with a link that only the presser sees. It works once, within 2 minutes. A new press ends the earlier view. |
+| Open | A press on the trigger is answered with a link that only the presser sees. It works once, within 2 minutes. Any number of views can be open at the same time, of one surface or of several, all over one connection to the Worker. |
 | Show | meolli connects to the Worker, proves its identity and sends the app and its data, then every change of the surface and every line of the stream. |
-| Direct input | An input that the session declared without `confirm` goes to the session at once, as data that approves nothing. The next one is taken once the session has written its number to the `answered` path; a view takes 500. A line in the place counts them and names the last. |
+| Direct input | An input that the session declared without `confirm` goes to the session at once, as data that approves nothing. The next one is taken once the session has written its number to the `answered` path, also when it comes from another view of the same app; opening the app again lifts that wait. A view takes 500. A line in the place counts them and names the last. |
 | Draft | A text, or an input declared with `confirm`, is posted whole in the place with the buttons to send and to discard it. Only the person who opened the view can press them, within an hour. One draft of a view waits at a time. |
-| End | After 60 minutes, with the surface, with the service, or when the link was not used. The connection to the Worker closes. |
+| End | After 60 minutes, 10 minutes after its browser left without coming back, with the surface, with the service, or when the link was not used. The connection to the Worker closes with the last view. |
 
 Who sees what: the Worker's account can read what a view shows and types while it is open. A compromised Worker could also press any direct input and post one draft at a time. It cannot send a draft to a session, and cannot reach the computer.
 

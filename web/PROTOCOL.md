@@ -25,13 +25,13 @@ The Worker knows the public key only, as the variable `LINK_PUBLIC` (base64url).
 
 | Direction | Frame | Meaning |
 |---|---|---|
-| to meolli | `{"enter": {"client": 7, "ticket": "…", "needsApp": true}}` | A browser shows a ticket: the link's, or its pass when it returns. Client numbers are not used again within a link. |
+| to meolli | `{"enter": {"client": 7, "ticket": "…", "needsApp": true}}` | A browser shows a ticket: the link's, or its pass when it returns. Client numbers are not used again within a link; on a new one meolli drops what it still had to say to the browsers of the old one. |
 | to meolli | `{"from": {"client": 7, "frame": {…}}}` | An admitted browser says something (below). |
 | to meolli | `{"left": {"client": 7}}` | Its connection closed. |
 | to the Worker | `{"admit": {"client": 7, "app": "<html>", "frame": {…}}}` | It gets in. The Worker puts the app at a random address and sends the browser `open`. `app` is missing when a page returns that said `needsApp: false`. |
-| to the Worker | `{"refuse": {"client": 7, "reason": "unknownLink"}}` | It does not get in. Also `ended`. |
+| to the Worker | `{"refuse": {"client": 7, "reason": "unknownLink"}}` | It does not get in. `ended` for a page that returns to a view that is over. |
 | to the Worker | `{"to": {"client": 7, "frame": {…}}}` | Pass the frame on as it is. |
-| to the Worker | `{"close": {"client": 7, "reason": "ended"}}` | Also `replaced`, when the view was opened elsewhere. |
+| to the Worker | `{"close": {"client": 7, "reason": "ended"}}` | Also `replaced`, when the view's page came back over another connection. |
 
 Limits: a frame to meolli 16 KiB of UTF-8, its `enter` or `from` included; an app 1 MiB; 8 browsers awaiting `enter` or admission; 10 seconds for an answer; 20 frames a second from one browser, after which its connection is closed. At capacity, a new browser replaces the oldest one that has yet to send `enter`. If all eight await admission, the Worker returns HTTP 429.
 
@@ -64,7 +64,7 @@ meolli checks everything again. The Worker's checks only save its own resources.
 
 | Reason | What happened |
 |---|---|
-| `busy` | The session has not answered the last input yet, or a draft already waits. |
+| `busy` | The session has not answered the last input yet, or a draft already waits or is on its way to the thread. |
 | `outdated` | The input was made for an older `state`. |
 | `undeclared` | The session did not declare such an input. |
 | `limit` | The view has used up its inputs. |

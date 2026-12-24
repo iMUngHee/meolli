@@ -9,7 +9,8 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ed25519_dalek::{Signature, VerifyingKey};
 use futures_util::{SinkExt, StreamExt};
 use meolli_web::{
-    Command, Event, Identity, InputValue, LinkConfig, LinkError, PageFrame, Refusal, Views,
+    ClientId, Command, Event, Identity, InputValue, LinkConfig, LinkError, PageFrame, Refusal,
+    Views,
 };
 use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
@@ -162,18 +163,19 @@ async fn browsers_come_speak_and_leave() {
     socket.send(&json!({"left": {"client": 7}})).await;
     let entered = worker.event().await;
     let Event::Enter {
-        client: 7,
+        client,
         ticket,
         needs_app: true,
     } = entered
     else {
         panic!("{entered:?}");
     };
+    assert_eq!(client, ClientId::new(1, 7));
     assert_eq!(ticket, "abc");
     assert_eq!(
         worker.event().await,
         Event::From {
-            client: 7,
+            client: ClientId::new(1, 7),
             frame: PageFrame::Draft {
                 text: "고쳐 줘".to_owned()
             },
@@ -182,7 +184,7 @@ async fn browsers_come_speak_and_leave() {
     assert_eq!(
         worker.event().await,
         Event::From {
-            client: 7,
+            client: ClientId::new(1, 7),
             frame: PageFrame::Input {
                 name: "place".to_owned(),
                 values: BTreeMap::from([
@@ -193,7 +195,12 @@ async fn browsers_come_speak_and_leave() {
             },
         }
     );
-    assert_eq!(worker.event().await, Event::Left { client: 7 });
+    assert_eq!(
+        worker.event().await,
+        Event::Left {
+            client: ClientId::new(1, 7)
+        }
+    );
 }
 
 #[tokio::test]
@@ -213,7 +220,12 @@ async fn frames_a_page_may_not_send_are_dropped_and_the_link_stays() {
     ] {
         socket.send(&frame).await;
     }
-    assert_eq!(worker.event().await, Event::Left { client: 1 });
+    assert_eq!(
+        worker.event().await,
+        Event::Left {
+            client: ClientId::new(1, 1)
+        }
+    );
 }
 
 #[tokio::test]
@@ -222,20 +234,20 @@ async fn commands_reach_the_worker() {
     let mut socket = worker.linked().await;
     for command in [
         Command::Admit {
-            client: 1,
+            client: ClientId::new(1, 1),
             app: Some("<p>".to_owned()),
             frame: json!({"title": "t"}),
         },
         Command::To {
-            client: 1,
+            client: ClientId::new(1, 1),
             frame: json!({"latest": 5}),
         },
         Command::Refuse {
-            client: 2,
+            client: ClientId::new(1, 2),
             reason: Refusal::UnknownLink,
         },
         Command::Close {
-            client: 1,
+            client: ClientId::new(1, 1),
             reason: Refusal::Ended,
         },
     ] {
@@ -260,32 +272,26 @@ async fn commands_reach_the_worker() {
 }
 
 #[tokio::test]
-async fn a_lost_link_is_reported_and_made_again() {
+async fn an_answer_to_an_earlier_link_reaches_nobody_on_the_next_one() {
     let mut worker = Worker::start().await;
     let socket = worker.linked().await;
     drop(socket);
     assert_eq!(worker.event().await, Event::Lost);
-    worker
-        .commands
-        .send(Command::To {
-            client: 1,
-            frame: json!({"old": true}),
-        })
-        .await
-        .expect("the link runs");
     let mut socket = worker.linked().await;
-    worker
-        .commands
-        .send(Command::To {
-            client: 2,
-            frame: json!({"new": true}),
-        })
-        .await
-        .expect("the link runs");
+    // A Worker that started again gives the same number to someone else.
+    for (link, text) in [(1, "old"), (2, "new")] {
+        worker
+            .commands
+            .send(Command::To {
+                client: ClientId::new(link, 1),
+                frame: json!(text),
+            })
+            .await
+            .expect("the link runs");
+    }
     assert_eq!(
         socket.receive().await,
-        json!({"to": {"client": 2, "frame": {"new": true}}}),
-        "clients of the old connection are gone, and so is what was meant for them"
+        json!({"to": {"client": 1, "frame": "new"}})
     );
 }
 
@@ -302,7 +308,7 @@ async fn a_worker_that_says_too_much_is_cut_off_and_holds_nobody_up() {
     // Nobody reads the events, as while the other side waits to send.
     for _ in 0..200 {
         let command = Command::To {
-            client: 1,
+            client: ClientId::new(1, 1),
             frame: json!({}),
         };
         timeout(SOON, worker.commands.send(command))
@@ -330,7 +336,7 @@ async fn the_link_ends_with_its_commands_and_sends_the_last_one() {
     let mut worker = Worker::start().await;
     let mut socket = worker.linked().await;
     let last = Command::Close {
-        client: 1,
+        client: ClientId::new(1, 1),
         reason: Refusal::Ended,
     };
     worker.commands.send(last).await.expect("the link runs");

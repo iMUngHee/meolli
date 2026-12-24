@@ -32,7 +32,7 @@ Screens: **Notice** (nothing to show, and why) → **View** (the app, a title st
 
 | Object | Open / view | Edit | Remove | Find / filter | Undo | By touch or mouse | By keyboard |
 |---|---|---|---|---|---|---|---|
-| View | yes: the trigger button in Discord | no: the session owns it | no: closing the tab leaves it | no: one view at a time | no: open it again | yes | yes: the browser's |
+| View | yes: the trigger button in Discord | no: the session owns it | no: closing the tab leaves it, and it ends 10 minutes later | no: each button opens its own, any number at a time | no: open it again | yes | yes: the browser's |
 | App | yes: fills the view | no | no | no | no | yes: all input goes to it | yes: focus moves into it after the strip |
 | Draft | yes: the sheet shows the whole text, then the thread shows it again | yes: the text field, until it is in the thread | yes: "취소" closes the sheet; in the thread "버리기" removes the draft | no | no: nothing reached the session before the press in Discord | yes | yes: Escape closes, Ctrl+Enter sends |
 | Input of an app (a move, a choice) | yes: the app shows it | no | no: it is sent | no | no: the app may offer one | yes: one touch sends it, no confirmation | yes: as the app offers it |
@@ -89,7 +89,8 @@ J5: No connection
    with "다시 연결".
 
 J6: The view ends
-1. 60 minutes after the press → the strip shows "끝난 화면입니다. 스레드에서 다시 열어 주세요."
+1. 60 minutes after the press, or when the page comes back more than 10 minutes after it lost its
+   connection (without another open view it cannot reach meolli, and J5 applies) → the strip shows "끝난 화면입니다. 스레드에서 다시 열어 주세요."
    The app stays as it was, without new data. A text in the draft sheet stays and can be
    copied, but not posted: "끝난 화면입니다. 스레드에서 다시 열어 주세요."
 
@@ -107,8 +108,8 @@ J7: The link no longer works
    시간이 지났습니다. 스레드에서 다시 열어 주세요."
 
 J8: Opened again elsewhere
-1. Press "크게 보기" again and open it on another device → the earlier page keeps what it has and
-   says "다른 곳에서 열었습니다."
+1. Press "크게 보기" again and open it on another device → both pages go on and show the same. After
+   an input on one, both say "세션이 생각하는 중".
 
 J9: The app is broken
 1. The app reports nothing for 10 seconds after loading → the strip shows "앱이 응답하지 않습니다"
@@ -239,7 +240,7 @@ Libraries: three.js 0.188.0 (MIT). `web/build.mjs` makes the page and the sky.
 Decided for you:
 
 - A view ends 60 minutes after the press; it is opened again with the same button.
-- The link works once and for 2 minutes; opening the view again ends the earlier one.
+- The link works once and for 2 minutes. Views stay open side by side, without a limit on their number (the owner's decision, 2026-12-24); one that nobody looks at ends after 10 minutes.
 - Asking for a fix starts work on code, so it counts as dangerous: the text can be changed and is confirmed in the thread.
 - Dark only.
 - The view cannot stop or start a command.

@@ -102,6 +102,17 @@ pub enum Command {
     },
 }
 
+impl Command {
+    pub(crate) fn client(&self) -> ClientId {
+        match self {
+            Self::Admit { client, .. }
+            | Self::Refuse { client, .. }
+            | Self::To { client, .. }
+            | Self::Close { client, .. } => *client,
+        }
+    }
+}
+
 /// A frame of the Worker.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -114,15 +125,15 @@ pub(crate) enum Incoming {
     Linked {},
     #[serde(rename_all = "camelCase")]
     Enter {
-        client: ClientId,
+        client: u64,
         ticket: String,
         needs_app: bool,
     },
     From {
-        client: ClientId,
+        client: u64,
         frame: PageFrame,
     },
     Left {
-        client: ClientId,
+        client: u64,
     },
 }

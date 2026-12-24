@@ -1,19 +1,21 @@
-//! The web view that is open, and what comes back from it.
+//! The web views that are open, and what comes back from them.
 //!
 //! The lane of events opens a view and settles drafts, because both are presses in Discord. The
-//! rest happens in the view's own [`Lane`], which has a link to the Worker only while a view is
-//! open.
+//! rest happens in the views' own [`Lane`], which has a link to the Worker only while a view is
+//! open, and in the [`Scribe`], which writes to Discord for it.
 
 mod draft;
 mod lane;
+mod scribe;
 mod words;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
 use meolli_discord::Snowflake;
 use meolli_store::SurfaceKey;
-use meolli_web::{ClientId, LinkConfig, ViewId, Views};
+use meolli_web::{LinkConfig, ViewId, Views};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -22,19 +24,27 @@ use crate::files::Files;
 use draft::Drafts;
 pub(super) use draft::{DraftPress, Settling};
 pub(super) use lane::Lane;
+pub(super) use scribe::Scribe;
 use words::Words;
 
-/// Shared by the lane that answers presses and the one that shows the view.
+/// Shared by the lane that answers presses and the one that shows the views.
 pub(super) struct Web {
     worker: Option<Arc<LinkConfig>>,
     files: Files,
     views: Mutex<Views>,
     pub(super) drafts: Drafts,
     wake: mpsc::UnboundedSender<Wake>,
+    stopped: AtomicBool,
 }
 
 pub(super) enum Wake {
     Opened(Box<Opening>),
+    /// What became of a draft: its marker and address, or None when Discord did not take it.
+    Posted {
+        view: ViewId,
+        kind: &'static str,
+        posted: Option<(u32, String)>,
+    },
     Stop,
 }
 
@@ -51,9 +61,9 @@ pub(super) struct Press<'a> {
 }
 
 /// A view that was just opened, for its lane.
+#[derive(Clone)]
 pub(super) struct Opening {
     view: ViewId,
-    displaced: Option<ClientId>,
     scope: SurfaceKey,
     component: String,
     person: Snowflake,
@@ -74,6 +84,7 @@ impl Web {
             views: Mutex::default(),
             drafts: Drafts::default(),
             wake,
+            stopped: AtomicBool::new(false),
         };
         (web, woken)
     }
@@ -92,14 +103,14 @@ impl Web {
         let opened = self.views().open(SystemTime::now())?;
         let opening = Opening {
             view: opened.view,
-            displaced: opened.displaced,
             scope: press.scope.clone(),
             component: press.component.to_owned(),
             person: press.person,
             guild: press.guild,
             words,
         };
-        if self.wake.send(Wake::Opened(Box::new(opening))).is_err() {
+        if !self.wake(Wake::Opened(Box::new(opening))) {
+            self.views().end(opened.view);
             return Ok(Some(ephemeral(&json!({"content": words.stopped}))));
         }
         Ok(Some(ephemeral(&json!({
@@ -110,9 +121,19 @@ impl Web {
         }))))
     }
 
-    /// Ends the open view and its lane.
+    /// Ends the open views and their lane.
     pub(super) fn stop(&self) {
-        let _ = self.wake.send(Wake::Stop);
+        self.stopped.store(true, Ordering::Relaxed);
+        self.wake(Wake::Stop);
+    }
+
+    fn is_stopped(&self) -> bool {
+        self.stopped.load(Ordering::Relaxed)
+    }
+
+    /// False when the lane is gone.
+    fn wake(&self, wake: Wake) -> bool {
+        self.wake.send(wake).is_ok()
     }
 
     fn views(&self) -> MutexGuard<'_, Views> {

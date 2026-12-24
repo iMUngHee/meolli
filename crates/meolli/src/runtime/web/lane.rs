@@ -1,23 +1,23 @@
-//! Keeps the open view up to date and hears what its page says.
+//! Keeps the open views up to date and hears what their pages say.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+use std::sync::mpsc::Sender;
+use std::time::{Duration, SystemTime};
 
 use meolli_a2ui::Timestamp;
 use meolli_agent::web_input_notice;
-use meolli_discord::{DiscordClient, Snowflake};
-use meolli_discord_render::{SendMarker, WebView, render_plain_text};
+use meolli_discord_render::WebView;
 use meolli_store::{Record, Store};
-use meolli_web::{ClientId, Command, Event, InputValue, PageFrame, Refusal, Ticket};
+use meolli_web::{ClientId, Command, Event, InputValue, PageFrame, Refusal, Ticket, ViewId};
 use serde_json::{Value, json};
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::mpsc;
 
 use super::draft::{Content, Draft, State, is_showable};
+use super::scribe::{Count, Job, Posting};
 use super::{Opening, Wake, Web};
 use crate::runtime::outbound::Nudge;
-use crate::runtime::relay_delivery::send_body;
 use crate::runtime::surface::{Look, Surfaces};
 use crate::runtime::{Result, now_ms};
 use crate::streams::{Streams, Tail};
@@ -26,18 +26,16 @@ use crate::streams::{Streams, Tail};
 const TICK: Duration = Duration::from_millis(200);
 /// The most direct inputs of one view. A test reaches a smaller number.
 const MAX_INPUTS: u32 = if cfg!(test) { 2 } else { 500 };
-/// The shortest time between two edits of the line that counts them.
-const TALLY_PAUSE: Duration = Duration::from_secs(3);
 /// The most parts of a stream that go out before the page is heard again.
 const STREAM_PARTS: usize = 8;
 
 pub(in crate::runtime) struct Lane {
     pub(in crate::runtime) web: Arc<Web>,
-    pub(in crate::runtime) discord: Arc<DiscordClient>,
     pub(in crate::runtime) store: Store,
     pub(in crate::runtime) surfaces: Arc<Surfaces>,
     pub(in crate::runtime) streams: Streams,
     pub(in crate::runtime) outbound: Nudge,
+    pub(in crate::runtime) jobs: Sender<Job>,
 }
 
 /// The connection to the Worker. It ends when this is dropped.
@@ -53,21 +51,14 @@ struct Shown {
     pass: Option<Ticket>,
     /// What the page knows, but for the time left.
     told: Option<Value>,
-    /// The number of the input that the session has yet to answer.
+    /// The number of the input that the session has yet to answer. All views of the same app
+    /// wait together.
     pending: Option<u64>,
     used: u32,
     draft: Option<(u32, String)>,
+    /// A draft is on its way to Discord.
+    posting: bool,
     tail: Option<Tail>,
-    tally: Option<Tally>,
-}
-
-/// The line in the thread that counts the direct inputs of a view.
-struct Tally {
-    marker: u32,
-    message: Snowflake,
-    shown: u32,
-    at: Instant,
-    last: String,
 }
 
 enum Step {
@@ -108,60 +99,74 @@ impl Lane {
     ) -> std::io::Result<()> {
         let executor = Builder::new_current_thread().enable_time().build()?;
         let mut link: Option<Link> = None;
-        let mut shown: Option<Shown> = None;
+        let mut shown = BTreeMap::new();
         loop {
             match next(&executor, &mut wakes, link.as_mut()) {
                 Step::Wake(None | Some(Wake::Stop)) => break,
                 Step::Wake(Some(Wake::Opened(opening))) => {
-                    if let Some(earlier) = &mut shown {
-                        self.count_inputs(earlier, true);
-                    }
-                    if let (Some(link), Some(client)) = (&link, opening.displaced) {
-                        link.close(client, Refusal::Replaced);
+                    if link.is_none() {
+                        link = self.connect().unwrap_or_else(|error| {
+                            tracing::warn!(reason = %error, "no link to the web views' Worker");
+                            None
+                        });
                     }
                     if link.is_none() {
-                        link = self.connect()?;
+                        self.web.views().end(opening.view);
+                        continue;
                     }
-                    shown = Some(Shown::new(*opening));
+                    // The way out when an answer never comes.
+                    wait_for(&mut shown, &opening, None);
+                    shown.insert(opening.view, Shown::new(*opening));
+                }
+                Step::Wake(Some(Wake::Posted { view, kind, posted })) => {
+                    if let (Some(view), Some(link)) = (shown.get_mut(&view), &link) {
+                        self.settle_draft(view, link, kind, posted);
+                    }
                 }
                 Step::Event(Some(event)) => {
-                    if let (Some(shown), Some(link)) = (&mut shown, &link) {
-                        self.hear(shown, link, event);
+                    if let Some(link) = &link {
+                        self.hear(&mut shown, link, event);
                     }
                 }
                 Step::Event(None) => {
-                    tracing::warn!("the link to the web view's Worker stopped");
-                    if let Some(shown) = shown.take() {
-                        self.web.views().end(shown.opening.view);
+                    tracing::warn!("the link to the web views' Worker stopped");
+                    for view in std::mem::take(&mut shown).into_keys() {
+                        self.end(view, None);
                     }
                     link = None;
                 }
                 Step::Tick => {}
             }
-            let Some((view, connection)) = shown.as_mut().zip(link.as_ref()) else {
+            let Some(connection) = &link else {
                 continue;
             };
-            let goes_on = self.keep(view, connection).unwrap_or_else(|error| {
-                tracing::warn!(reason = %error, "the web view ended");
-                false
-            });
-            if !goes_on {
-                self.count_inputs(view, true);
-                let client = self.web.views().end(view.opening.view);
-                if let Some(client) = client {
-                    connection.close(client, Refusal::Ended);
+            shown.retain(|_, view| {
+                let goes_on = self.keep(view, connection).unwrap_or_else(|error| {
+                    tracing::warn!(reason = %error, "a web view ended");
+                    false
+                });
+                if !goes_on {
+                    self.end(view.opening.view, Some(connection));
                 }
-                shown = None;
+                goes_on
+            });
+            if shown.is_empty() {
                 link = None;
             }
         }
-        if let Some((view, link)) = shown.zip(link) {
-            let client = self.web.views().end(view.opening.view);
-            if let Some(client) = client {
-                link.close(client, Refusal::Ended);
-            }
+        for view in shown.into_keys() {
+            self.end(view, link.as_ref());
         }
         Ok(())
+    }
+
+    fn end(&self, view: ViewId, link: Option<&Link>) {
+        let client = self.web.views().end(view);
+        if let (Some(client), Some(link)) = (client, link) {
+            link.close(client, Refusal::Ended);
+        }
+        // Without the scribe the service is stopping.
+        let _ = self.jobs.send(Job::End(view));
     }
 
     /// Starts the link in a thread of its own, which ends with it.
@@ -191,7 +196,6 @@ impl Lane {
         if !self.look(shown)? {
             return Ok(false);
         }
-        self.count_inputs(shown, false);
         if let Some(client) = client
             && shown.told.is_some()
         {
@@ -281,16 +285,12 @@ impl Lane {
         json!({ "view": view })
     }
 
-    fn hear(&mut self, shown: &mut Shown, link: &Link, event: Event) {
+    fn hear(&mut self, shown: &mut BTreeMap<ViewId, Shown>, link: &Link, event: Event) {
+        let now = SystemTime::now();
         match event {
             Event::Linked => {}
-            Event::Lost => {
-                let mut views = self.web.views();
-                if let Some(client) = views.client(shown.opening.view, SystemTime::now()) {
-                    views.leave(client);
-                }
-            }
-            Event::Left { client } => self.web.views().leave(client),
+            Event::Lost => self.web.views().leave_all(now),
+            Event::Left { client } => self.web.views().leave(client, now),
             Event::Enter {
                 client,
                 ticket,
@@ -301,15 +301,13 @@ impl Lane {
                 }
             }
             Event::From { client, frame } => {
-                let looking = self
-                    .web
-                    .views()
-                    .client(shown.opening.view, SystemTime::now());
-                if looking != Some(client) {
+                let looking = self.web.views().looking_at(client, now);
+                let Some(view) = looking.and_then(|view| shown.get_mut(&view)) else {
                     return;
-                }
+                };
+                let waited = view.pending;
                 let (what, taken) = match frame {
-                    PageFrame::Draft { text } => ("draft", self.take_text(shown, text)),
+                    PageFrame::Draft { text } => ("draft", self.take_text(view, text)),
                     PageFrame::Input {
                         name,
                         values,
@@ -324,7 +322,7 @@ impl Lane {
                         });
                         (
                             "input",
-                            self.take_input(shown, name, &values.collect(), state),
+                            self.take_input(view, name, &values.collect(), state),
                         )
                     }
                 };
@@ -333,8 +331,11 @@ impl Lane {
                     Some(Problem::Failed)
                 });
                 if let Some(problem) = problem {
-                    let refused = json!({"what": what, "reason": problem.name()});
-                    link.tell(client, json!({ "refused": refused }));
+                    link.refuse(client, what, problem);
+                }
+                if view.pending != waited {
+                    let (opening, number) = (view.opening.clone(), view.pending);
+                    wait_for(shown, &opening, number);
                 }
             }
         }
@@ -342,16 +343,27 @@ impl Lane {
 
     fn enter(
         &self,
-        shown: &mut Shown,
+        shown: &mut BTreeMap<ViewId, Shown>,
         link: &Link,
         client: ClientId,
         ticket: &str,
         needs_app: bool,
     ) -> std::result::Result<(), Refusal> {
-        let entry = self.web.views().enter(ticket, client, SystemTime::now())?;
+        let entry = self
+            .web
+            .views()
+            .enter(ticket, client, SystemTime::now())
+            .map_err(|reason| {
+                // Only a page that was in before keeps its app, so its view is what has gone.
+                if needs_app { reason } else { Refusal::Ended }
+            })?;
         if let Some(earlier) = entry.replaced {
             link.close(earlier, Refusal::Replaced);
         }
+        let Some(shown) = shown.get_mut(&entry.view) else {
+            self.web.views().end(entry.view);
+            return Err(Refusal::Ended);
+        };
         shown.pass = Some(entry.pass);
         // The page may have missed anything since it was last told.
         if let Some(tail) = &mut shown.tail {
@@ -367,7 +379,7 @@ impl Lane {
             }
         });
         let Some((view, app)) = view.zip(app) else {
-            self.web.views().leave(client);
+            self.web.views().leave(client, SystemTime::now());
             return Err(Refusal::Ended);
         };
         let frame = self.timed(shown, &view);
@@ -401,7 +413,7 @@ impl Lane {
             return Ok(Some(Problem::Outdated));
         }
         if input.confirm {
-            return self.post_draft(shown, Content::Action(input.action));
+            return self.post_draft(shown, "input", Content::Action(input.action));
         }
         if shown.used >= MAX_INPUTS {
             return Ok(Some(Problem::Limit));
@@ -427,126 +439,82 @@ impl Lane {
         self.outbound.send();
         shown.pending = Some(number);
         shown.used += 1;
-        self.start_tally(shown, name);
+        let count = Count {
+            place: scope.place.clone(),
+            words: shown.opening.words,
+            used: shown.used,
+            last: name,
+        };
+        self.jobs.send(Job::Count(shown.opening.view, count))?;
         Ok(None)
     }
 
-    fn take_text(&mut self, shown: &mut Shown, text: String) -> Result<Option<Problem>> {
+    fn take_text(&self, shown: &mut Shown, text: String) -> Result<Option<Problem>> {
         if !is_showable(&text) {
             return Ok(Some(Problem::Text));
         }
-        self.post_draft(shown, Content::Text(text))
+        self.post_draft(shown, "draft", Content::Text(text))
     }
 
-    /// Posts a draft with its buttons. Nothing reaches the session here.
-    fn post_draft(&mut self, shown: &mut Shown, content: Content) -> Result<Option<Problem>> {
-        let now = SystemTime::now();
-        let drafts = &self.web.drafts;
-        if let Some((marker, _)) = &shown.draft
-            && drafts.state(*marker, now) == Some(State::Waiting)
-        {
+    /// Notes what became of a view's draft. The page hears of a posted one with the view.
+    fn settle_draft(
+        &self,
+        shown: &mut Shown,
+        link: &Link,
+        kind: &str,
+        posted: Option<(u32, String)>,
+    ) {
+        shown.posting = false;
+        if posted.is_some() {
+            shown.draft = posted;
+            return;
+        }
+        let client = self
+            .web
+            .views()
+            .client(shown.opening.view, SystemTime::now());
+        if let Some(client) = client {
+            link.refuse(client, kind, Problem::Failed);
+        }
+    }
+
+    /// Has a draft posted. The page hears when Discord has it.
+    fn post_draft(
+        &self,
+        shown: &mut Shown,
+        kind: &'static str,
+        content: Content,
+    ) -> Result<Option<Problem>> {
+        let waits = shown.draft.as_ref().is_some_and(|(marker, _)| {
+            self.web.drafts.state(*marker, SystemTime::now()) == Some(State::Waiting)
+        });
+        if shown.posting || waits {
             return Ok(Some(Problem::Busy));
         }
         let opening = &shown.opening;
-        let draft = Draft {
-            scope: opening.scope.clone(),
-            person: opening.person,
-            words: opening.words,
-            content,
-        };
-        let place = opening.scope.place.parse()?;
-        let origin = format!("web-draft:{}", meolli_discord::nonce()?);
-        let mut marker = None;
-        let posted = send_body(
-            &self.discord,
-            &mut self.store,
-            (place, &origin),
-            None,
-            |sent| {
-                marker = Some(sent.get());
-                drafts.add(sent, draft, now)
+        self.jobs.send(Job::Draft(Box::new(Posting {
+            view: opening.view,
+            kind,
+            guild: opening.guild,
+            draft: Draft {
+                scope: opening.scope.clone(),
+                person: opening.person,
+                words: opening.words,
+                content,
             },
-        );
-        match (posted, marker) {
-            (Ok(Some(message)), Some(marker)) => {
-                let guild = opening
-                    .guild
-                    .map_or_else(|| "@me".to_owned(), |guild| guild.to_string());
-                let url = format!("https://discord.com/channels/{guild}/{place}/{message}");
-                shown.draft = Some((marker, url));
-                Ok(None)
-            }
-            (posted, marker) => {
-                if let Some(marker) = marker {
-                    drafts.remove(marker);
-                }
-                if let Err(error) = posted {
-                    tracing::warn!(reason = %error, "Discord did not take a draft");
-                }
-                Ok(Some(Problem::Failed))
-            }
-        }
+        })))?;
+        shown.posting = true;
+        Ok(None)
     }
+}
 
-    /// Posts the line that counts the inputs with the first one.
-    fn start_tally(&mut self, shown: &mut Shown, name: String) {
-        if let Some(tally) = &mut shown.tally {
-            tally.last = name;
-            return;
+/// Tells every view of the same app which input the session has yet to answer.
+fn wait_for(shown: &mut BTreeMap<ViewId, Shown>, opening: &Opening, number: Option<u64>) {
+    for other in shown.values_mut() {
+        let theirs = &other.opening;
+        if theirs.scope == opening.scope && theirs.component == opening.component {
+            other.pending = number;
         }
-        let words = shown.opening.words;
-        let posted = (|| {
-            let place = shown.opening.scope.place.parse()?;
-            let origin = format!("web-inputs:{}", meolli_discord::nonce()?);
-            let mut marker = 0;
-            let message = send_body(
-                &self.discord,
-                &mut self.store,
-                (place, &origin),
-                None,
-                |sent| {
-                    marker = sent.get();
-                    line(sent, &words.tally(shown.used, &name))
-                },
-            )?;
-            Ok::<_, Box<dyn std::error::Error>>(message.map(|message| (marker, message)))
-        })();
-        match posted {
-            Ok(Some((marker, message))) => {
-                shown.tally = Some(Tally {
-                    marker,
-                    message,
-                    shown: shown.used,
-                    at: Instant::now(),
-                    last: name,
-                });
-            }
-            Ok(None) => {}
-            Err(error) => tracing::warn!(reason = %error, "the web inputs could not be counted"),
-        }
-    }
-
-    /// Brings that line up to date, now or when the last edit is long enough ago.
-    fn count_inputs(&self, shown: &mut Shown, now: bool) {
-        let Some(tally) = &mut shown.tally else {
-            return;
-        };
-        if tally.shown == shown.used || !(now || tally.at.elapsed() >= TALLY_PAUSE) {
-            return;
-        }
-        let text = shown.opening.words.tally(shown.used, &tally.last);
-        let edited = SendMarker::new(tally.marker)
-            .zip(shown.opening.scope.place.parse().ok())
-            .map(|(marker, place)| {
-                let body = line(marker, &text);
-                self.discord
-                    .edit_in(place, tally.message, tally.marker, &body)
-            });
-        if let Some(Err(error)) = edited {
-            tracing::warn!(reason = %error, "the count of web inputs is out of date");
-        }
-        tally.shown = shown.used;
-        tally.at = Instant::now();
     }
 }
 
@@ -569,10 +537,6 @@ fn next(
     })
 }
 
-fn line(marker: SendMarker, text: &str) -> Value {
-    render_plain_text(&format!("-# {text}"), marker)
-}
-
 impl Shown {
     fn new(opening: Opening) -> Self {
         Self {
@@ -583,8 +547,8 @@ impl Shown {
             pending: None,
             used: 0,
             draft: None,
+            posting: false,
             tail: None,
-            tally: None,
         }
     }
 }
@@ -597,6 +561,11 @@ impl Link {
 
     fn tell(&self, client: ClientId, frame: Value) {
         self.send(Command::To { client, frame });
+    }
+
+    fn refuse(&self, client: ClientId, what: &str, problem: Problem) {
+        let refused = json!({"what": what, "reason": problem.name()});
+        self.tell(client, json!({ "refused": refused }));
     }
 
     fn close(&self, client: ClientId, reason: Refusal) {

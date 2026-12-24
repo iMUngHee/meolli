@@ -14,9 +14,9 @@ use tokio_tungstenite::tungstenite::http::Uri;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async_with_config};
 
-use crate::Ticket;
 use crate::frame::{Command, Event, Incoming};
 use crate::identity::Identity;
+use crate::{ClientId, Ticket};
 
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 /// A connection that says nothing for two of these is dead: the Worker answers each ping.
@@ -116,8 +116,7 @@ pub enum LinkError {
 /// Keeps the link, making it again when it is lost, until the sender of the commands is dropped.
 /// The commands sent before that still go out.
 ///
-/// Commands sent while there is no link are dropped, because the browsers they are meant for
-/// are gone with it.
+/// Commands for a browser of an earlier link are dropped, because it is gone with that link.
 ///
 /// # Errors
 ///
@@ -128,16 +127,18 @@ pub async fn run(
     events: mpsc::Sender<Event>,
 ) -> Result<(), LinkError> {
     let mut backoff = INITIAL_BACKOFF;
+    let mut link = 0;
     loop {
         let linked = tokio::select! {
             socket = open(&config) => socket,
             () = drain(&mut commands) => return Ok(()),
         };
         if let Some(mut socket) = linked {
+            link += 1;
             if tell(&events, Event::Linked, &mut commands).await? == Told::Finished {
                 return Ok(());
             }
-            if relay(&mut socket, &mut commands, &events).await? == Relayed::Finished {
+            if relay(&mut socket, link, &mut commands, &events).await? == Relayed::Finished {
                 // The Worker notices a lost connection as well; this only spares it the wait.
                 let _closed = timeout(IO_TIMEOUT, socket.close(None)).await;
                 return Ok(());
@@ -223,6 +224,7 @@ async fn send(socket: &mut Socket, message: Message) -> Option<()> {
 
 async fn relay(
     socket: &mut Socket,
+    link: u64,
     commands: &mut mpsc::Receiver<Command>,
     events: &mpsc::Sender<Event>,
 ) -> Result<Relayed, LinkError> {
@@ -236,6 +238,10 @@ async fn relay(
                 let Some(command) = command else {
                     return Ok(Relayed::Finished);
                 };
+                // It answers an event from before the connection was lost.
+                if command.client().link != link {
+                    continue;
+                }
                 let text = serde_json::to_string(&command)
                     .expect("a command holds only JSON values and string keys");
                 if send(socket, Message::Text(text.into())).await.is_none() {
@@ -247,7 +253,7 @@ async fn relay(
                 match message {
                     Some(Ok(Message::Text(text))) => match serde_json::from_str(&text) {
                         Ok(frame) => {
-                            if let Some(event) = event(frame) {
+                            if let Some(event) = event(link, frame) {
                                 match events.try_send(event) {
                                     Ok(()) => {}
                                     // Only a Worker that floods the link says so much at once.
@@ -274,19 +280,28 @@ async fn relay(
     }
 }
 
-fn event(frame: Incoming) -> Option<Event> {
+fn event(link: u64, frame: Incoming) -> Option<Event> {
+    let client = |number| ClientId::new(link, number);
     match frame {
         Incoming::Enter {
-            client,
+            client: number,
             ticket,
             needs_app,
         } => Some(Event::Enter {
-            client,
+            client: client(number),
             ticket,
             needs_app,
         }),
-        Incoming::From { client, frame } => Some(Event::From { client, frame }),
-        Incoming::Left { client } => Some(Event::Left { client }),
+        Incoming::From {
+            client: number,
+            frame,
+        } => Some(Event::From {
+            client: client(number),
+            frame,
+        }),
+        Incoming::Left { client: number } => Some(Event::Left {
+            client: client(number),
+        }),
         Incoming::Challenge(_) | Incoming::Linked {} => None,
     }
 }

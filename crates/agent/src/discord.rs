@@ -67,7 +67,8 @@ const INSTRUCTIONS: &str = r#"
 
 - A `WebView` opens an app that you write: a game, a chart to turn around, a replay of a test run.
   Use it when a message cannot show it. In Discord there is only its trigger button, whose link
-  works once and only for the person who pressed. The view ends after 60 minutes.
+  works once and only for the person who pressed. Several views can be open at once. One ends
+  after 60 minutes, or 10 minutes after its page was closed.
 - The app is one HTML document of at most 1 MiB with its scripts and styles inside. Attach it with
   `meolli attach app.html` and put the address into `app`. It has no network, no storage and no
   links, so put libraries into it. Make it work on a phone, by touch, from 320 px of width.

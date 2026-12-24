@@ -102,10 +102,14 @@ impl Linked<'_> {
 
     /// The next frame for client 1 of this kind.
     fn told(&mut self, kind: &str) -> Value {
+        self.told_to(1, kind)
+    }
+
+    fn told_to(&mut self, client: u64, kind: &str) -> Value {
         loop {
             let frame = self.next();
             assert_ne!(frame, Value::Null, "the link closed before a {kind}");
-            assert_eq!(frame["to"]["client"], 1, "{frame}");
+            assert_eq!(frame["to"]["client"], client, "{frame}");
             if let Some(told) = frame["to"]["frame"].get(kind) {
                 return told.clone();
             }
@@ -132,6 +136,11 @@ fn board(app: &str) -> String {
 fn change(path: &str, value: &Value) -> String {
     let message = json!([{"version":"1.0","updateDataModel":{
         "surfaceId":"omok","path":path,"value":value}}]);
+    format!("<a2ui-json>{message}</a2ui-json>")
+}
+
+fn delete() -> String {
+    let message = json!([{"version":"1.0","deleteSurface":{"surfaceId":"omok"}}]);
     format!("<a2ui-json>{message}</a2ui-json>")
 }
 
@@ -232,9 +241,7 @@ fn a_view_shows_the_app_and_every_change_until_its_surface_ends() {
     assert_eq!(back["admit"].get("app"), None);
     assert_eq!(back["admit"]["frame"]["view"]["data"], json!([8]));
 
-    let delete = json!([{"version":"1.0","deleteSurface":{"surfaceId":"omok"}}]);
-    let delete = format!("<a2ui-json>{delete}</a2ui-json>");
-    harness.delivered(harness.mail(AGENT, "home", &delete));
+    harness.delivered(harness.mail(AGENT, "home", &delete()));
     assert_eq!(
         link.next(),
         json!({"close": {"client": 3, "reason": "ended"}})
@@ -317,7 +324,99 @@ fn an_input_reaches_the_session_at_once_and_the_next_one_waits_for_the_answer() 
 }
 
 #[test]
-fn a_page_returns_after_the_link_was_lost_and_a_new_press_replaces_it() {
+fn views_of_two_surfaces_are_open_side_by_side() {
+    let (harness, worker) = served();
+    let thread = harness.conversation("another game");
+    let there = format!("c{thread}");
+    let ticket = harness.ticket(harness.board());
+    let mut link = worker.accept();
+    let first = link.enter(1, &ticket, true)["admit"]["frame"]["view"].clone();
+    let message = harness.board_in(thread, &there);
+    let ticket = harness.ticket_in(thread, message);
+    let second = link.enter(2, &ticket, true)["admit"]["frame"]["view"].clone();
+
+    harness.delivered(harness.mail(AGENT, &there, &change("/board", &json!([1]))));
+    assert_eq!(link.told_to(2, "view")["data"], json!([1]));
+    harness.delivered(harness.mail(AGENT, "home", &change("/board", &json!([2]))));
+    assert_eq!(link.told_to(1, "view")["data"], json!([2]));
+
+    harness.world.delete_thread(thread, true);
+    assert_eq!(
+        link.next(),
+        json!({"close": {"client": 2, "reason": "ended"}})
+    );
+    let late = link.enter(4, second["pass"].as_str().unwrap(), false);
+    assert_eq!(
+        late["refuse"]["reason"], "ended",
+        "a page hears that its view is over"
+    );
+    let back = link.enter(3, first["pass"].as_str().unwrap(), false);
+    assert_eq!(back["close"]["client"], 1, "the link stays for the other");
+    assert_eq!(link.next()["admit"]["client"], 3);
+    harness.delivered(harness.mail(AGENT, "home", &delete()));
+    assert_eq!(link.next()["close"]["client"], 3);
+    assert_eq!(link.next(), Value::Null, "the last view takes it along");
+    assert!(worker.is_quiet());
+}
+
+#[test]
+fn a_draft_that_discord_is_slow_to_take_holds_up_no_other_view() {
+    let (harness, worker) = served();
+    let message = harness.board();
+    let ticket = harness.ticket(message);
+    let mut link = worker.accept();
+    let view = link.enter(1, &ticket, true)["admit"]["frame"]["view"].clone();
+    let other = harness.ticket(message);
+    let posts = format!("/channels/{HOME}/messages");
+    harness.world.clear_seen();
+    harness
+        .world
+        .fault(Fault::slow("POST", &posts, Duration::from_secs(2)).times(1));
+    link.say(&json!({"draft": {"text": "slow"}}));
+    harness.until("Discord has the draft", || {
+        harness.requests("POST", &posts) > 0
+    });
+    link.say(&json!({"input": {"name": "fix", "values": {}, "state": view["state"]}}));
+    assert_eq!(
+        link.told("refused"),
+        json!({"what": "input", "reason": "busy"})
+    );
+    assert_eq!(link.enter(2, &other, true)["admit"]["client"], 2);
+    assert_eq!(link.told_to(1, "view")["draft"]["state"], "waiting");
+
+    harness
+        .world
+        .fault(Fault::refuse("POST", &posts, 403, 50_013).times(1));
+    link.send(&json!({"from": {"client": 2, "frame": {"draft": {"text": "refused"}}}}));
+    assert_eq!(
+        link.told_to(2, "refused"),
+        json!({"what": "draft", "reason": "failed"})
+    );
+}
+
+#[test]
+fn two_views_of_one_surface_wait_for_the_same_answer() {
+    let (harness, worker) = served();
+    let message = harness.board();
+    let ticket = harness.ticket(message);
+    let mut link = worker.accept();
+    let other = harness.ticket(message);
+    let view = link.enter(1, &ticket, true)["admit"]["frame"]["view"].clone();
+    assert_eq!(link.enter(2, &other, true)["admit"]["client"], 2);
+    link.place(8, &view["state"]);
+    assert_eq!(link.told_to(1, "view")["waiting"], true);
+    assert_eq!(link.told_to(2, "view")["waiting"], true);
+    let place = json!({"input": {"name": "place", "values": {"row": 9}, "state": view["state"]}});
+    link.send(&json!({"from": {"client": 2, "frame": place}}));
+    assert_eq!(link.told_to(2, "refused")["reason"], "busy");
+    harness.delivered(harness.mail(AGENT, "home", &change("/answered", &json!(1))));
+    assert_eq!(link.told_to(1, "view")["waiting"], false);
+    assert_eq!(link.told_to(2, "view")["waiting"], false);
+    assert_eq!(harness.mails("meolli web input"), 1);
+}
+
+#[test]
+fn a_page_returns_after_the_link_was_lost_and_a_new_press_leaves_it() {
     let (harness, worker) = served();
     let message = harness.board();
     let ticket = harness.ticket(message);
@@ -328,13 +427,10 @@ fn a_page_returns_after_the_link_was_lost_and_a_new_press_replaces_it() {
     let back = link.enter(1, view["pass"].as_str().unwrap(), false);
     assert_eq!(back["admit"]["client"], 1);
     let ticket = harness.ticket(message);
-    assert_eq!(
-        link.next(),
-        json!({"close": {"client": 1, "reason": "replaced"}})
-    );
-    let old = link.enter(2, view["pass"].as_str().unwrap(), false);
-    assert_eq!(old["refuse"]["reason"], "unknownLink");
-    assert_eq!(link.enter(3, &ticket, true)["admit"]["client"], 3);
+    assert_eq!(link.enter(2, &ticket, true)["admit"]["client"], 2);
+    harness.delivered(harness.mail(AGENT, "home", &change("/board", &json!([8]))));
+    assert_eq!(link.told_to(1, "view")["data"], json!([8]));
+    assert_eq!(link.told_to(2, "view")["data"], json!([8]));
 }
 
 #[test]
