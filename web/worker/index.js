@@ -23,7 +23,9 @@ export default {
       if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return refuse(426);
       if (pathname === "/view" && request.headers.get("Origin") !== origin) return refuse(403);
     } else if (!pathname.startsWith("/app/")) {
-      const asset = await env.ASSETS.fetch(request);
+      // The page is at every name of a view. Its files have a dot.
+      const named = /^\/[^/.]+$/.test(pathname);
+      const asset = await env.ASSETS.fetch(named ? new Request(new URL("/", origin), request) : request);
       const response = new Response(asset.body, asset);
       for (const [key, value] of Object.entries(headers)) response.headers.set(key, value);
       response.headers.set("Content-Security-Policy", pagePolicy);

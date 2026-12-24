@@ -10,7 +10,8 @@ const REMARK = 5000;
 /** How long a browser counts a touch as recent, at most. */
 const ACTIVE = 5000;
 // Outlives a reload, which phones do by themselves, and goes when the tab is closed.
-const KEPT = "pass";
+// Each name has its own, because one tab may go back from one view to another.
+const KEPT = "pass " + location.pathname;
 const MESSAGE = /^https:\/\/discord\.com\/channels\/(?:@me|\d+)\/\d+\/\d+$/;
 
 document.documentElement.lang = words.lang;

@@ -19,7 +19,10 @@ function setup(t, publicKey = keys.publicKey.export({ format: "jwk" }).x) {
     modules: true, script, compatibilityDate: config.compatibility_date,
     bindings: { LINK_PUBLIC: publicKey },
     durableObjects: { [hub.name]: { className: hub.class_name, useSQLite: true } },
-    serviceBindings: { [config.assets.binding]: () => new Response("page") },
+    serviceBindings: { [config.assets.binding]: (request) => {
+      const { pathname } = new URL(request.url);
+      return pathname === "/" ? new Response("page") : new Response(null, { status: 404 });
+    } },
   }));
   t.after(() => mf.dispose());
   return (path, options) => mf.dispatchFetch(site + path, options);
@@ -131,6 +134,10 @@ test("routes, origin, upgrade and policy headers", async (t) => {
   const get = setup(t);
   for (const [path, options, status] of [
     ["/", {}, 200],
+    ["/omok-2", {}, 200],
+    ["/%EC%98%A4%EB%AA%A9", {}, 200],
+    ["/unknown.js", {}, 404],
+    ["/omok/more", {}, 404],
     ["/app/unknown", {}, 404],
     ["/link", {}, 426],
     ["/view", {}, 426],
@@ -144,7 +151,7 @@ test("routes, origin, upgrade and policy headers", async (t) => {
     assert.equal(r.headers.get("cache-control"), "no-store");
     assert.equal(r.headers.get("referrer-policy"), "no-referrer");
     assert.equal(r.headers.get("x-content-type-options"), "nosniff");
-    if (path === "/") {
+    if (status === 200) {
       assert.equal(await r.text(), "page");
       assert.equal(r.headers.has("connection-allowlist"), false);
       const csp = r.headers.get("content-security-policy");

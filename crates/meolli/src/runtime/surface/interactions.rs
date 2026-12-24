@@ -367,6 +367,7 @@ fn show_link(
     let answer = web.open(&Press {
         scope,
         component: &component,
+        title: &view.title,
         app: &view.app,
         person: interaction.user,
         guild: interaction.event.guild_id,

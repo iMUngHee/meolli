@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TrySendError;
@@ -16,7 +17,7 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async_with_conf
 
 use crate::frame::{Command, Event, Incoming};
 use crate::identity::Identity;
-use crate::{ClientId, Ticket};
+use crate::{ClientId, Opened};
 
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 /// A connection that says nothing for two of these is dead: the Worker answers each ping.
@@ -24,6 +25,8 @@ const PING_INTERVAL: Duration = Duration::from_secs(20);
 const INITIAL_BACKOFF: Duration = Duration::from_millis(250);
 const MAX_BACKOFF: Duration = Duration::from_secs(15);
 const MAX_INCOMING: usize = 16 * 1024;
+/// What has to be encoded in the name of a view.
+const IN_PATH: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-');
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -90,15 +93,17 @@ impl LinkConfig {
         })
     }
 
-    /// The address that opens a view. A browser does not send the part after `#` to anyone.
+    /// The address that opens a view, with its name for the person to read. A browser does not
+    /// send the part after `#` to anyone.
     #[must_use]
-    pub fn page(&self, link: &Ticket) -> String {
+    pub fn page(&self, view: &Opened) -> String {
         let scheme = if self.address.starts_with("wss") {
             "https"
         } else {
             "http"
         };
-        format!("{scheme}://{}/#{}", self.host, link.as_str())
+        let name = utf8_percent_encode(&view.name, IN_PATH);
+        format!("{scheme}://{}/{name}#{}", self.host, view.link.as_str())
     }
 }
 

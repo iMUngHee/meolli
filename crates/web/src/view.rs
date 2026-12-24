@@ -7,6 +7,8 @@ use std::time::{Duration, SystemTime};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
+use crate::name;
+
 const LINK_LIFE: Duration = Duration::from_mins(2);
 const VIEW_LIFE: Duration = Duration::from_mins(60);
 /// How long a view waits for a browser that left it to come back.
@@ -93,6 +95,8 @@ pub struct Opened {
     pub view: ViewId,
     /// Opens the view once.
     pub link: Ticket,
+    /// Tells the view from the others that are open.
+    pub name: String,
 }
 
 /// A browser that got in.
@@ -107,6 +111,7 @@ pub struct Entry {
 
 #[derive(Debug)]
 struct View {
+    name: String,
     opened: SystemTime,
     pass: Ticket,
     browser: Browser,
@@ -155,24 +160,41 @@ pub struct Views {
 }
 
 impl Views {
-    /// Opens a view beside the others.
+    /// Opens a view beside the others, named after its title.
     ///
     /// # Errors
     ///
     /// The system has no randomness for the link.
-    pub fn open(&mut self, now: SystemTime) -> Result<Opened, Randomness> {
+    pub fn open(&mut self, title: &str, now: SystemTime) -> Result<Opened, Randomness> {
         let (link, pass) = (Ticket::random()?, Ticket::random()?);
+        let name = self.free_name(&name::from_title(title));
         self.last += 1;
         let id = ViewId(self.last);
         self.open.insert(
             id,
             View {
+                name: name.clone(),
                 opened: now,
                 pass,
                 browser: Browser::Awaited(link.clone()),
             },
         );
-        Ok(Opened { view: id, link })
+        Ok(Opened {
+            view: id,
+            link,
+            name,
+        })
+    }
+
+    /// The name itself, or with the lowest number that no open view has.
+    fn free_name(&self, name: &str) -> String {
+        let mut free = name.to_owned();
+        let mut number = 1_u64;
+        while self.open.values().any(|view| view.name == free) {
+            number += 1;
+            free = format!("{name}-{number}");
+        }
+        free
     }
 
     /// Lets a browser in with a link, once, or with the pass its page was given.

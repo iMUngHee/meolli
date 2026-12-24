@@ -6,6 +6,7 @@
 mod frame;
 mod identity;
 mod link;
+mod name;
 mod view;
 
 pub use frame::{Command, Event, InputValue, PageFrame};

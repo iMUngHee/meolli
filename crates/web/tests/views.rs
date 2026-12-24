@@ -17,7 +17,7 @@ fn start() -> SystemTime {
 #[test]
 fn a_link_opens_its_view_once() {
     let mut views = Views::default();
-    let opened = views.open(start()).expect("randomness");
+    let opened = views.open("Omok", start()).expect("randomness");
     let entry = views
         .enter(opened.link.as_str(), browser(1), start() + MINUTE)
         .expect("the first use");
@@ -36,7 +36,7 @@ fn a_link_opens_its_view_once() {
 #[test]
 fn a_link_works_for_two_minutes() {
     let mut views = Views::default();
-    let opened = views.open(start()).expect("randomness");
+    let opened = views.open("Omok", start()).expect("randomness");
     assert_eq!(
         views.enter(opened.link.as_str(), browser(1), start() + 2 * MINUTE),
         Err(Refusal::UnknownLink)
@@ -46,7 +46,7 @@ fn a_link_works_for_two_minutes() {
 #[test]
 fn guesses_do_not_use_the_link_up() {
     let mut views = Views::default();
-    let opened = views.open(start()).expect("randomness");
+    let opened = views.open("Omok", start()).expect("randomness");
     for guess in ["", "x", &opened.link.as_str()[1..]] {
         assert_eq!(
             views.enter(guess, browser(1), start()),
@@ -62,7 +62,7 @@ fn guesses_do_not_use_the_link_up() {
 #[test]
 fn a_page_returns_to_its_view_and_takes_the_place_of_its_old_connection() {
     let mut views = Views::default();
-    let opened = views.open(start()).expect("randomness");
+    let opened = views.open("Omok", start()).expect("randomness");
     let first = views
         .enter(opened.link.as_str(), browser(1), start())
         .expect("the first use");
@@ -89,14 +89,14 @@ fn a_page_returns_to_its_view_and_takes_the_place_of_its_old_connection() {
 #[test]
 fn a_view_ends_with_its_unused_link_or_when_it_is_closed() {
     let mut views = Views::default();
-    let opened = views.open(start()).expect("randomness");
+    let opened = views.open("Omok", start()).expect("randomness");
     assert_eq!(views.ends(opened.view), Some(start() + 2 * MINUTE));
     views
         .enter(opened.link.as_str(), browser(4), start() + MINUTE)
         .expect("the first use");
     assert_eq!(views.end(opened.view), Some(browser(4)));
     assert_eq!(views.ends(opened.view), None);
-    let next = views.open(start()).expect("randomness");
+    let next = views.open("Omok", start()).expect("randomness");
     assert_eq!(views.end(opened.view), None, "it has ended already");
     assert!(views.ends(next.view).is_some());
 }
@@ -104,7 +104,7 @@ fn a_view_ends_with_its_unused_link_or_when_it_is_closed() {
 #[test]
 fn returning_does_not_lengthen_a_view() {
     let mut views = Views::default();
-    let opened = views.open(start()).expect("randomness");
+    let opened = views.open("Omok", start()).expect("randomness");
     let first = views
         .enter(opened.link.as_str(), browser(1), start() + MINUTE)
         .expect("the first use");
@@ -124,7 +124,7 @@ fn returning_does_not_lengthen_a_view() {
 fn views_are_open_side_by_side() {
     let mut views = Views::default();
     let opened: Vec<_> = (0..20)
-        .map(|_| views.open(start()).expect("randomness"))
+        .map(|_| views.open("Omok", start()).expect("randomness"))
         .collect();
     for (client, opened) in (1..).zip(&opened) {
         let entry = views
@@ -147,7 +147,7 @@ fn views_are_open_side_by_side() {
 #[test]
 fn a_view_ends_ten_minutes_after_its_browser_left() {
     let mut views = Views::default();
-    let opened = views.open(start()).expect("randomness");
+    let opened = views.open("Omok", start()).expect("randomness");
     let pass = views
         .enter(opened.link.as_str(), browser(1), start())
         .expect("the first use")
@@ -169,7 +169,7 @@ fn a_view_ends_ten_minutes_after_its_browser_left() {
         views.enter(pass.as_str(), browser(3), start() + 40 * MINUTE),
         Err(Refusal::Ended)
     );
-    let late = views.open(start()).expect("randomness");
+    let late = views.open("Omok", start()).expect("randomness");
     views
         .enter(late.link.as_str(), browser(4), start())
         .expect("the first use");
@@ -180,7 +180,7 @@ fn a_view_ends_ten_minutes_after_its_browser_left() {
 #[test]
 fn a_clock_that_goes_back_ends_the_view() {
     let mut views = Views::default();
-    let opened = views.open(start()).expect("randomness");
+    let opened = views.open("Omok", start()).expect("randomness");
     assert_eq!(
         views.enter(opened.link.as_str(), browser(1), start() - MINUTE),
         Err(Refusal::UnknownLink)
@@ -190,11 +190,46 @@ fn a_clock_that_goes_back_ends_the_view() {
 #[test]
 fn links_are_long_random_and_never_printed() {
     let mut views = Views::default();
-    let first = views.open(start()).expect("randomness");
-    let second = views.open(start()).expect("randomness");
+    let first = views.open("Omok", start()).expect("randomness");
+    let second = views.open("Omok", start()).expect("randomness");
     assert_eq!(first.link.as_str().len(), 43);
     assert_ne!(first.link, second.link);
     let printed = format!("{first:?} {views:?}");
     assert!(!printed.contains(first.link.as_str()), "{printed}");
     assert!(!printed.contains(second.link.as_str()), "{printed}");
+}
+
+#[test]
+fn a_view_is_named_after_its_title() {
+    for (title, name) in [
+        ("오목", "오목"),
+        ("Test run: 905 tests!", "test-run-905-tests"),
+        ("  ../a?b#c  ", "a-b-c"),
+        ("🎮", "app"),
+        ("", "app"),
+        ("Link", "app"),
+        ("view", "app"),
+        (
+            "a title that is much too long for the address of a view",
+            "a-title-that-is-much-too-long-fo",
+        ),
+    ] {
+        let opened = Views::default().open(title, start()).expect("randomness");
+        assert_eq!(opened.name, name, "{title:?}");
+    }
+}
+
+#[test]
+fn views_of_one_name_are_numbered_and_a_number_is_free_after_its_view() {
+    let mut views = Views::default();
+    let mut open = |title| views.open(title, start()).expect("randomness");
+    let first = open("Omok");
+    assert_eq!(first.name, "omok");
+    assert_eq!(open("Omok 2").name, "omok-2");
+    let third = open("omok");
+    assert_eq!(third.name, "omok-3");
+    assert_eq!(open("Sky").name, "sky");
+    views.end(first.view);
+    let again = views.open("Omok", start()).expect("randomness");
+    assert_eq!(again.name, "omok");
 }

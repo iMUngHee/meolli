@@ -363,13 +363,36 @@ async fn the_link_ends_while_it_has_no_connection() {
 fn a_page_address_carries_its_link_only_in_the_fragment() {
     let identity = || Identity::generate().expect("randomness");
     let mut views = Views::default();
-    let link = views.open(SystemTime::UNIX_EPOCH).expect("randomness").link;
+    let opened = views
+        .open("오목 1", SystemTime::UNIX_EPOCH)
+        .expect("randomness");
     let config = LinkConfig::new("web.example.workers.dev", identity()).expect("a host name");
-    let page = config.page(&link);
+    let page = config.page(&opened);
     assert_eq!(
-        page.strip_prefix("https://web.example.workers.dev/#"),
-        Some(link.as_str())
+        page.strip_prefix("https://web.example.workers.dev/%EC%98%A4%EB%AA%A9-1#"),
+        Some(opened.link.as_str())
     );
+}
+
+#[test]
+fn a_page_address_fits_into_a_discord_button() {
+    let label = "a".repeat(63);
+    let host = format!("{label}.{label}.{label}.{}", "a".repeat(61));
+    let identity = Identity::generate().expect("randomness");
+    let config = LinkConfig::new(&host, identity).expect("the longest host name");
+    for letter in ["a", "가", "𠀀"] {
+        let mut views = Views::default();
+        let mut open = || {
+            views
+                .open(&letter.repeat(100), SystemTime::UNIX_EPOCH)
+                .expect("randomness")
+        };
+        let (first, second) = (open(), open());
+        assert_ne!(first.name, second.name);
+        // The highest number there can be takes 20 digits, 19 more than this one.
+        let length = config.page(&second).len() + 19;
+        assert!(length <= 512, "{letter}: {length}");
+    }
 }
 
 #[test]

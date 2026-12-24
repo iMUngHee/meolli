@@ -8,7 +8,7 @@ The Worker relays. It cannot decide who gets in, stores nothing that outlives it
 
 | Address | Serves |
 |---|---|
-| `GET /` and the page's own files | The page. Its policy allows its own scripts, its own WebSocket and frames of its own host. |
+| `GET /`, `GET /<name>` and the page's own files | The page, at `/` and at any path of one segment without a dot. meolli puts the name of the view there for the person to read; nobody checks it. Its policy allows its own scripts, its own WebSocket and frames of its own host. |
 | `GET /link` (WebSocket) | meolli. Refused without an upgrade. |
 | `GET /view` (WebSocket) | A browser. Refused without an upgrade or with an `Origin` other than the page's own. |
 | `GET /app/<random>` | One app document, once, while its browser is connected. Its policy is `sandbox allow-scripts; default-src 'none'` with inline scripts and styles and `data:` and `blob:` images. |
@@ -39,7 +39,7 @@ meolli reads what the Worker says as it comes. When 64 frames wait unread, it cl
 
 ## View: browser and Worker
 
-1. Browser: `{"enter": {"ticket": "…", "needsApp": true}}` within 10 seconds, with the ticket from the address's fragment (`https://<host>/#<ticket>`), which the page removes first. `needsApp` is false only when the page returns with its pass and its app has loaded; a connection can be lost between `open` and the app. A page that lost its connection before `open` has no pass and asks the person to open it again from the thread.
+1. Browser: `{"enter": {"ticket": "…", "needsApp": true}}` within 10 seconds, with the ticket from the address's fragment (`https://<host>/<name>#<ticket>`), which the page removes first. `needsApp` is false only when the page returns with its pass and its app has loaded; a connection can be lost between `open` and the app. A page that lost its connection before `open` has no pass and asks the person to open it again from the thread.
 2. Worker: `{"open": {"app": "/app/…", "frame": {…}}}`, or `{"bye": {"reason": "…"}}` and the connection closes. `app` is missing when the page said `needsApp: false`. `offline` means that meolli is not linked; the page tries again for 10 seconds, because meolli links only when the button is pressed.
 3. Frames of the page are passed to meolli in `from`; frames in `to` are passed to the page as they are.
 

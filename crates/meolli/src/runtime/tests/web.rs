@@ -182,7 +182,8 @@ impl Harness {
         let answer = self.press_in(place, PERSON, message, &control);
         assert_eq!(answer["data"]["flags"], 64, "only the presser sees it");
         let url = &answer["data"]["components"][0]["components"][0]["url"];
-        let (_, ticket) = url.as_str().unwrap().split_once("/#").unwrap();
+        let (_, named) = url.as_str().unwrap().split_once("/omok").unwrap();
+        let (_, ticket) = named.split_once('#').unwrap();
         ticket.to_owned()
     }
 

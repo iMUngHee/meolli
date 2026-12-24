@@ -52,6 +52,7 @@ pub(super) enum Wake {
 pub(super) struct Press<'a> {
     pub(super) scope: &'a SurfaceKey,
     pub(super) component: &'a str,
+    pub(super) title: &'a str,
     /// The address of the app's file.
     pub(super) app: &'a str,
     pub(super) person: Snowflake,
@@ -100,7 +101,7 @@ impl Web {
             tracing::warn!(reason, "a web view's app cannot be shown");
             return Ok(Some(ephemeral(&json!({"content": words.no_app}))));
         }
-        let opened = self.views().open(SystemTime::now())?;
+        let opened = self.views().open(press.title, SystemTime::now())?;
         let opening = Opening {
             view: opened.view,
             scope: press.scope.clone(),
@@ -116,7 +117,7 @@ impl Web {
         Ok(Some(ephemeral(&json!({
             "content": words.once,
             "components": [{"type": 1, "components": [{
-                "type": 2, "style": 5, "label": words.open, "url": worker.page(&opened.link),
+                "type": 2, "style": 5, "label": words.open, "url": worker.page(&opened),
             }]}],
         }))))
     }

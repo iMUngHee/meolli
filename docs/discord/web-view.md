@@ -11,7 +11,7 @@ A session adds a [`WebView`](catalog.md#components) to a surface. [web/PROTOCOL.
 | Step | What happens |
 |---|---|
 | Set up | `meolli discord web <host>` saves the Worker's host name and an identity in `web.json` beside the Discord settings, and prints the public half for the Worker. |
-| Open | A press on the trigger is answered with a link that only the presser sees. It works once, within 2 minutes. Any number of views can be open at the same time, of one surface or of several, all over one connection to the Worker. |
+| Open | A press on the trigger is answered with a link that only the presser sees. It works once, within 2 minutes. Its path is the view's title, such as `/omok`, with a number when several open views have that name; it only labels. Any number of views can be open at the same time, of one surface or of several, all over one connection to the Worker. |
 | Show | meolli connects to the Worker, proves its identity and sends the app and its data, then every change of the surface and every line of the stream. |
 | Direct input | An input that the session declared without `confirm` goes to the session at once, as data that approves nothing. The next one is taken once the session has written its number to the `answered` path, also when it comes from another view of the same app; opening the app again lifts that wait. A view takes 500. A line in the place counts them and names the last. |
 | Draft | A text, or an input declared with `confirm`, is posted whole in the place with the buttons to send and to discard it. Only the person who opened the view can press them, within an hour. One draft of a view waits at a time. |
@@ -41,6 +41,8 @@ Once per person, with a Cloudflare account; the free plan is enough. Each person
 
    On Linux with bubblewrap, `./deploy.sh deploy --var LINK_PUBLIC:<public key>` does the last step without letting the tool see anything of the home directory but this one.
 4. Restart the service: `systemctl --user restart meolli`.
+
+A domain of your own hides the subdomain of the account. It has to be active in the same Cloudflare account. Save its host name in step 2, such as `meolli.example.com`, and add `--domain meolli.example.com` to the command of step 3. Cloudflare then makes the DNS record and the certificate, and the Worker is no longer at `workers.dev`.
 
 Deploying again takes the same steps from 3. The key stays the same; without `--var` the Worker refuses meolli.
 
