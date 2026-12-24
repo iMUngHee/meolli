@@ -294,6 +294,13 @@ impl Harness {
             .count()
     }
 
+    /// The names of the surfaces in the store.
+    fn stored(&self) -> Vec<String> {
+        let store = Store::open(&self.path("discord.sqlite")).unwrap();
+        let surfaces = store.surfaces().unwrap();
+        surfaces.into_iter().map(|(scope, _)| scope.name).collect()
+    }
+
     /// Mails a surface with one button to the home channel and returns its message.
     fn surface(&self, name: &str) -> u64 {
         let seq = self.mail(AGENT, "home", &create(name));
@@ -1030,6 +1037,32 @@ fn a_thread_deleted_while_connected_is_not_read_again() {
         harness.received("> after the deletion")
     });
     assert_eq!(harness.requests("GET", &format!("/channels/{thread}")), 0);
+}
+
+#[test]
+fn a_deleted_thread_takes_its_surfaces_along() {
+    let harness = Harness::started();
+    let thread = harness.conversation("with a screen");
+    harness.surface("board");
+    let opened = harness.mail(AGENT, &format!("c{thread}"), &create("inner"));
+    harness.delivered(opened);
+    assert!(harness.shows(thread, "inner is open"));
+    harness.world.delete_thread(thread, true);
+    harness.until("its surface is gone", || harness.stored() == ["board"]);
+}
+
+#[test]
+fn a_thread_deleted_during_downtime_takes_its_surfaces_along() {
+    let mut harness = Harness::started();
+    let thread = harness.conversation("with a screen");
+    harness.surface("board");
+    let opened = harness.mail(AGENT, &format!("c{thread}"), &create("inner"));
+    harness.delivered(opened);
+    harness.stop();
+    harness.world.delete_thread(thread, false);
+    harness.world.expire_session();
+    harness.start();
+    harness.until("its surface is gone", || harness.stored() == ["board"]);
 }
 
 #[test]

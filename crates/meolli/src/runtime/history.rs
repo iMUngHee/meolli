@@ -145,6 +145,7 @@ impl Runtime {
                 gone,
             } if Some(&session) == current.as_ref() => {
                 if gone {
+                    self.surfaces.remove_place(&mut self.store, place)?;
                     self.store.forget_place(&place.to_string())?;
                 }
                 self.store.finish_place_history(&place.to_string())?;

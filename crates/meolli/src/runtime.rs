@@ -415,6 +415,7 @@ impl Runtime {
                 })?;
             }
             Event::ThreadDelete(thread) => {
+                self.surfaces.remove_place(&mut self.store, thread.id)?;
                 self.store.forget_place(&thread.id.to_string())?;
                 self.store.close_room(&thread.id.to_string())?;
                 self.store.commit_dispatch(DispatchCommit {

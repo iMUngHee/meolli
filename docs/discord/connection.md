@@ -51,7 +51,7 @@ Interactions in the gap cannot be recovered: their tokens expired after 3 second
 | `INTERACTION_CREATE` | Component clicks and modal submits on surface messages. |
 | `MESSAGE_DELETE` | Deletion of a surface message by a person: the surface is treated as deleted ([renderer.md](renderer.md#message-lifecycle)). |
 | `GUILD_CREATE` | Initial list of active threads (`threads`). |
-| `THREAD_CREATE`, `THREAD_UPDATE`, `THREAD_DELETE`, `THREAD_LIST_SYNC` | Track threads meolli serves, including archive state. |
+| `THREAD_CREATE`, `THREAD_UPDATE`, `THREAD_DELETE`, `THREAD_LIST_SYNC` | Track threads meolli serves, including archive state. A deleted thread takes the surfaces shown in it along, and a web view that is open on one of them ends. The same happens when reading history finds that the thread is gone. |
 | `MESSAGE_UPDATE` | Ignored in the first version: edits to a person's message are not re-sent to the agent. |
 
 ## Supported places

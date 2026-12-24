@@ -478,6 +478,23 @@ impl Surfaces {
             None => Ok(()),
         }
     }
+
+    /// Drops the surfaces whose messages Discord deleted together with their place.
+    ///
+    /// One without a confirmed message stays, because its send may still be under way.
+    pub(super) fn remove_place(&self, store: &mut Store, place: Snowflake) -> Result<()> {
+        let place = place.to_string();
+        let mut board = self.board();
+        let gone: Vec<_> = board
+            .iter()
+            .filter(|(scope, live)| scope.place == place && live.saved.message.is_some())
+            .map(|(scope, _)| scope.clone())
+            .collect();
+        for scope in gone {
+            drop_surface(store, &mut board, &scope)?;
+        }
+        Ok(())
+    }
 }
 
 fn drop_surface(store: &mut Store, board: &mut Board<'_>, scope: &SurfaceKey) -> Result<()> {

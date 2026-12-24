@@ -138,17 +138,25 @@ fn change(path: &str, value: &Value) -> String {
 impl Harness {
     /// Mails a surface with a web view and returns its message.
     fn board(&self) -> u64 {
+        self.board_in(HOME, "home")
+    }
+
+    fn board_in(&self, place: u64, address: &str) -> u64 {
         let file = self.path("omok.html");
         std::fs::write(&file, APP).unwrap();
         let files = Files::beside(&self.path("discord.sqlite"));
-        let seq = self.mail(AGENT, "home", &board(&files.attach(&file).unwrap()));
+        let seq = self.mail(AGENT, address, &board(&files.attach(&file).unwrap()));
         self.delivered(seq);
-        self.find(HOME, "omok is open").unwrap()
+        self.find(place, "omok is open").unwrap()
     }
 
     /// Presses a button and returns the service's answer.
     fn press(&self, person: u64, message: u64, control: &str) -> Value {
-        let pressed = self.world.click_as(person, HOME, message, control);
+        self.press_in(HOME, person, message, control)
+    }
+
+    fn press_in(&self, place: u64, person: u64, message: u64, control: &str) -> Value {
+        let pressed = self.world.click_as(person, place, message, control);
         self.until("the press is answered", || {
             self.world.callback(pressed).is_some()
         });
@@ -157,7 +165,12 @@ impl Harness {
 
     /// Opens the view and returns the ticket of its link.
     fn ticket(&self, message: u64) -> String {
-        let answer = self.press(PERSON, message, &self.control(message));
+        self.ticket_in(HOME, message)
+    }
+
+    fn ticket_in(&self, place: u64, message: u64) -> String {
+        let control = self.control_in(place, message);
+        let answer = self.press_in(place, PERSON, message, &control);
         assert_eq!(answer["data"]["flags"], 64, "only the presser sees it");
         let url = &answer["data"]["components"][0]["components"][0]["url"];
         let (_, ticket) = url.as_str().unwrap().split_once("/#").unwrap();
@@ -232,6 +245,22 @@ fn a_view_shows_the_app_and_every_change_until_its_surface_ends() {
         "the connection ends with the view"
     );
     assert!(worker.is_quiet());
+}
+
+#[test]
+fn a_view_ends_with_the_thread_it_was_opened_in() {
+    let (harness, worker) = served();
+    let thread = harness.conversation("a game");
+    let message = harness.board_in(thread, &format!("c{thread}"));
+    let ticket = harness.ticket_in(thread, message);
+    let mut link = worker.accept();
+    assert!(link.enter(1, &ticket, true)["admit"].is_object());
+    harness.world.delete_thread(thread, true);
+    assert_eq!(
+        link.next(),
+        json!({"close": {"client": 1, "reason": "ended"}})
+    );
+    assert_eq!(link.next(), Value::Null);
 }
 
 #[test]
