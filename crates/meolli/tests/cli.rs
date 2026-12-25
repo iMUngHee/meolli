@@ -159,7 +159,6 @@ fn send_keeps_the_body_positional_and_validates_before_running_pager() {
     assert!(diagnostic(&refused).contains("pager send failed"));
 }
 
-#[cfg(unix)]
 #[test]
 fn skill_installs_and_reinstalls_without_discord_configuration() {
     let home = tempfile::tempdir().unwrap();
@@ -175,11 +174,32 @@ fn skill_installs_and_reinstalls_without_discord_configuration() {
     assert!(skill.contains("letters, digits and underscores"));
     assert!(skill.contains("\"File\":"));
     for relative in [".claude/skills/meolli", ".agents/skills/meolli"] {
+        #[cfg(windows)]
+        assert!(junction::exists(home.path().join(relative)).unwrap());
         assert_eq!(
             std::fs::read_link(home.path().join(relative)).unwrap(),
             canonical
         );
     }
+}
+
+#[cfg(windows)]
+#[test]
+fn skill_install_refuses_a_junction_to_someone_elses_skill() {
+    let home = tempfile::tempdir().unwrap();
+    let skills = home.path().join(".agents/skills");
+    std::fs::create_dir_all(&skills).unwrap();
+    let other = home.path().join("another skill");
+    std::fs::create_dir(&other).unwrap();
+    std::fs::write(other.join("SKILL.md"), "private").unwrap();
+    junction::create(&other, skills.join("meolli")).unwrap();
+    let out = run(home.path(), &["skill", "install"], "");
+    assert!(!out.status.success());
+    assert!(diagnostic(&out).contains("unmanaged skill path"));
+    assert_eq!(
+        std::fs::read_to_string(other.join("SKILL.md")).unwrap(),
+        "private"
+    );
 }
 
 #[test]

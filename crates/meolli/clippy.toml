@@ -1,3 +1,4 @@
 # The core brings different getrandom and syn versions. Clap, the HTTP client
 # and tempfile also bring Windows bindings from different release series.
-allowed-duplicate-crates = ["getrandom", "r-efi", "syn", "windows-link", "windows-sys"]
+# windows-permissions still depends on bitflags 1, while rusqlite uses 2.
+allowed-duplicate-crates = ["bitflags", "getrandom", "r-efi", "syn", "windows-link", "windows-sys"]

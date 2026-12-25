@@ -46,6 +46,10 @@ fn preflight_skill(dir: &Path) -> io::Result<bool> {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(e),
     };
+    #[cfg(windows)]
+    if reparse_point(&metadata) {
+        return Err(collision(dir));
+    }
     if !metadata.is_dir() {
         return Err(collision(dir));
     }
@@ -72,9 +76,24 @@ fn collision(path: &Path) -> io::Error {
     )
 }
 
+#[cfg(windows)]
+fn reparse_point(metadata: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt as _;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
 fn preflight_link(path: &Path, canonical: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.is_symlink() && fs::read_link(path)? == canonical => Ok(()),
+        #[cfg(windows)]
+        Ok(meta)
+            if meta.is_dir()
+                && reparse_point(&meta)
+                && junction::get_target(path)? == canonical =>
+        {
+            Ok(())
+        }
         Ok(_) => Err(collision(path)),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e),
@@ -95,7 +114,7 @@ fn link_dir(source: &Path, target: &Path) -> io::Result<()> {
 
 #[cfg(windows)]
 fn link_dir(source: &Path, target: &Path) -> io::Result<()> {
-    std::os::windows::fs::symlink_dir(source, target)
+    junction::create(source, target)
 }
 
 fn publish(source: &Path, target: &Path, reinstall: bool) -> io::Result<()> {
@@ -114,8 +133,12 @@ fn publish_new(source: &Path, target: &Path) -> io::Result<()> {
 
 #[cfg(windows)]
 fn publish_new(source: &Path, target: &Path) -> io::Result<()> {
-    // MoveFileExW cannot replace a directory with another directory.
-    fs::rename(source, target)
+    // A rename can replace an empty directory created since preflight.
+    fs::create_dir(target)?;
+    fs::hard_link(source.join(FILE), target.join(FILE)).inspect_err(|_| {
+        // Only our empty directory can be removed, never a competing install.
+        let _ = fs::remove_dir(target);
+    })
 }
 
 struct Files;

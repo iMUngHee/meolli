@@ -177,8 +177,13 @@ pub(crate) fn write_private(file: &Path, contents: &[u8]) -> io::Result<()> {
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
+    #[cfg(windows)]
+    private_dir(dir)?;
+    #[cfg(not(windows))]
     fs::create_dir_all(dir)?;
     let mut draft = tempfile::NamedTempFile::new_in(dir)?;
+    #[cfg(windows)]
+    check_private(draft.as_file(), "the temporary file")?;
     draft.write_all(contents)?;
     draft.as_file().sync_all()?;
     draft.persist(file)?;
@@ -207,6 +212,8 @@ pub(crate) fn read_private(path: &Path, what: &str) -> Result<String, Box<dyn Er
             return Err(format!("{what} should be readable only by its owner").into());
         }
     }
+    #[cfg(windows)]
+    check_private(&file, what)?;
     let mut text = String::new();
     file.take(4097)
         .read_to_string(&mut text)
@@ -215,4 +222,142 @@ pub(crate) fn read_private(path: &Path, what: &str) -> Result<String, Box<dyn Er
         return Err(format!("{what} is not a small file").into());
     }
     Ok(text)
+}
+
+/// Only set permissions on a directory we just created. A configured path
+/// may already contain unrelated data.
+#[cfg(windows)]
+pub(crate) fn private_dir(dir: &Path) -> io::Result<()> {
+    use std::os::windows::fs::{MetadataExt as _, OpenOptionsExt as _};
+    use windows_permissions::constants::{SeObjectType, SecurityInformation};
+    use windows_permissions::{LocalBox, SecurityDescriptor, utilities, wrappers};
+
+    const READ_CONTROL: u32 = 0x20000;
+    const WRITE_DAC: u32 = 0x40000;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    if let Some(parent) = dir.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let created = match fs::create_dir(dir) {
+        Ok(()) => true,
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => false,
+        Err(error) => return Err(error),
+    };
+    let mut handle = fs::OpenOptions::new()
+        .access_mode(if created {
+            READ_CONTROL | WRITE_DAC
+        } else {
+            READ_CONTROL
+        })
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(dir)?;
+    let meta = handle.metadata()?;
+    if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(io::Error::other(
+            "expected a private directory, not a link or file",
+        ));
+    }
+    if created {
+        let user = utilities::current_process_sid()?;
+        let sd: LocalBox<SecurityDescriptor> = format!("D:P(A;OICI;FA;;;{})", *user).parse()?;
+        wrappers::SetSecurityInfo(
+            &mut handle,
+            SeObjectType::SE_FILE_OBJECT,
+            SecurityInformation::Dacl | SecurityInformation::ProtectedDacl,
+            None,
+            None,
+            sd.dacl(),
+            None,
+        )?;
+    }
+    check_private(&handle, "the meolli directory")
+}
+
+/// Check the open handle so a path replacement cannot substitute another ACL.
+#[cfg(windows)]
+pub(crate) fn check_private(file: &fs::File, what: &str) -> io::Result<()> {
+    use windows_permissions::constants::{AceType, SeObjectType, SecurityInformation};
+    use windows_permissions::{LocalBox, Sid, utilities, wrappers};
+
+    let denied = || {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("{what} should be accessible only by its owner"),
+        )
+    };
+    let user = utilities::current_process_sid()?;
+    let sd = wrappers::GetSecurityInfo(
+        file,
+        SeObjectType::SE_FILE_OBJECT,
+        SecurityInformation::Owner | SecurityInformation::Dacl,
+    )?;
+    // windows-permissions 0.2 panics on a present but null DACL, which grants everyone access.
+    if sd.owner() != Some(&*user) || !sd.as_sddl()?.to_string_lossy().contains('(') {
+        return Err(denied());
+    }
+    let acl = sd.dacl().ok_or_else(denied)?;
+    // Windows normally grants both of these principals access to user profiles.
+    let system: LocalBox<Sid> = "S-1-5-18".parse()?;
+    let admins: LocalBox<Sid> = "S-1-5-32-544".parse()?;
+    for index in 0..acl.len() {
+        let ace = acl.get_ace(index).ok_or_else(denied)?;
+        if ace.ace_type() == AceType::ACCESS_DENIED_ACE_TYPE {
+            continue;
+        }
+        if ace.ace_type() != AceType::ACCESS_ALLOWED_ACE_TYPE
+            || ![&*user, &*system, &*admins].contains(&ace.sid().ok_or_else(denied)?)
+        {
+            return Err(denied());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use std::os::windows::fs::OpenOptionsExt as _;
+    use windows_permissions::constants::{SeObjectType, SecurityInformation};
+    use windows_permissions::{LocalBox, SecurityDescriptor, utilities, wrappers};
+
+    #[test]
+    fn private_files_and_locks_refuse_a_second_reader() {
+        const READ_CONTROL_WRITE_DAC: u32 = 0x60000;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("private/sample");
+        write_private(&path, b"first").unwrap();
+        assert_eq!(read_token(&path).unwrap(), "first");
+        drop(crate::runtime::lock_state(&path).unwrap());
+        let user = utilities::current_process_sid().unwrap();
+        let sd: LocalBox<SecurityDescriptor> = format!("D:P(A;;FA;;;{})(A;;FR;;;WD)", *user)
+            .parse()
+            .unwrap();
+        let state = dir.path().join("state");
+        private_dir(&state).unwrap();
+        for item in [&path, &path.with_extension("lock"), &state] {
+            let mut handle = fs::OpenOptions::new()
+                .custom_flags(0x0200_0000)
+                .access_mode(READ_CONTROL_WRITE_DAC)
+                .open(item)
+                .unwrap();
+            wrappers::SetSecurityInfo(
+                &mut handle,
+                SeObjectType::SE_FILE_OBJECT,
+                SecurityInformation::Dacl | SecurityInformation::ProtectedDacl,
+                None,
+                None,
+                sd.dacl(),
+                None,
+            )
+            .unwrap();
+        }
+        private_dir(&state).unwrap_err();
+        let err = read_token(&path).unwrap_err().to_string();
+        assert!(err.contains("only by its owner"), "{err}");
+        crate::runtime::lock_state(&path).unwrap_err();
+        write_private(&path, b"replacement").unwrap();
+        assert_eq!(read_token(&path).unwrap(), "replacement");
+    }
 }

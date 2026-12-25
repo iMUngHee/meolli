@@ -494,19 +494,19 @@ pub(crate) fn state_file() -> Result<PathBuf> {
 pub(crate) fn state_path() -> Result<PathBuf> {
     let state = state_file()?;
     let dir = state.parent().ok_or("the state directory has no path")?;
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
-        builder.mode(0o700);
-        builder.create(dir)?;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)?;
         if std::fs::metadata(dir)?.permissions().mode() & 0o077 != 0 {
             return Err("the meolli state directory must be accessible only by its owner".into());
         }
     }
-    #[cfg(not(unix))]
-    builder.create(dir)?;
+    #[cfg(windows)]
+    crate::live::private_dir(dir)?;
     Ok(state)
 }
 
@@ -519,6 +519,8 @@ pub(crate) fn lock_state(path: &Path) -> Result<std::fs::File> {
         options.mode(0o600)
     };
     let file = options.open(path.with_extension("lock"))?;
+    #[cfg(windows)]
+    crate::live::check_private(&file, "the meolli lock file")?;
     file.try_lock().map_err(|error| {
         format!(
             "another meolli process, perhaps the meolli service, uses {}: {error}",
