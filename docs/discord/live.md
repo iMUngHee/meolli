@@ -65,6 +65,22 @@ which runs `meolli discord serve`, starts at login and restarts after a
 failure. `journalctl --user -u meolli` shows its messages, and `systemctl --user
 disable --now meolli` turns it off. The unit names the program that ran setup,
 so run setup again after moving it. `--no-service` leaves the service out.
+
+On Windows, setup registers the task `meolli-<your SID>` in Task Scheduler,
+which does the same through `meolli-service.exe`. That program must be in the
+folder of `meolli.exe`; `cargo install --locked --path crates/meolli` puts both
+there. Messages go to `service.log` beside the [state](#durable-connection-smoke).
+In PowerShell, this turns the service off:
+
+```powershell
+$task = "meolli-$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)"
+Stop-ScheduledTask $task
+Disable-ScheduledTask $task
+```
+
+Windows does not replace a program that runs, so stop the task before
+installing another version, then run setup again.
+
 Elsewhere start the connection with `meolli discord serve`.
 
 On a configured machine, `meolli discord setup` checks and restores the setup
@@ -118,7 +134,9 @@ may have accepted the message. Inspect the test channel before issuing another c
 
 If `meolli discord setup` installed the service, run
 `systemctl --user stop meolli` first and `systemctl --user start meolli`
-afterwards. Otherwise both processes act on the same Discord events.
+afterwards. On Windows, use `Stop-ScheduledTask $task` and `Start-ScheduledTask
+$task` with the name [from setup](#first-setup). Otherwise both processes act on
+the same Discord events.
 
 Use the same configuration and an empty, private state directory for each
 independent test. Start the service and look for `Discord Gateway ready`.

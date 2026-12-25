@@ -40,7 +40,7 @@ Once per person, with a Cloudflare account; the free plan is enough. Each person
    ```
 
    On Linux with bubblewrap, `./deploy.sh deploy --var LINK_PUBLIC:<public key>` does the last step without letting the tool see anything of the home directory but this one.
-4. Restart the service: `systemctl --user restart meolli`.
+4. Restart the service: `systemctl --user restart meolli`, or on Windows [stop and start its task](live.md#durable-connection-smoke).
 
 A domain of your own hides the subdomain of the account. It has to be active in the same Cloudflare account. Save its host name in step 2, such as `meolli.example.com`, and add `--domain meolli.example.com` to the command of step 3. Cloudflare then makes the DNS record and the certificate, and the Worker is no longer at `workers.dev`.
 

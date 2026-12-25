@@ -48,6 +48,12 @@ Run once per machine, then once per clone where noted.
 | pinned sources | the commits in `docs/sources.yaml` | `python3 scripts/sources.py fetch` (network, about 1 GB in `~/.cache/meolli/sources`) |
 | pre-push hook, per clone | — | `git config core.hooksPath .githooks` |
 
+On Windows, run the scripts in Git Bash:
+
+- Rust needs a linker: the MSVC Build Tools, or MSYS2's `mingw64` GCC with `RUSTUP_TOOLCHAIN=1.100.0-x86_64-pc-windows-gnu`. Put `mingw64/bin` at the end of PATH, because it can hold a `python` without PyYAML.
+- Where `python3` only opens the Microsoft Store, the gate uses `python`. Do the same in the commands of this file, with `PYTHONUTF8=1` set.
+- `crate structure`, in the full tier, does not run: gosanja v0.6.0 does not handle Windows paths. Run the full tier on Linux or macOS before merging a change to the crates or their dependencies.
+
 The fast tier runs the conformance harness against the pinned A2UI checkout, so the source cache must exist (`python3 scripts/sources.py fetch a2ui discord-openapi`). To run the harness alone: `MEOLLI_A2UI=$(python3 scripts/sources.py path a2ui) cargo nextest run -p meolli-a2ui --test conformance`.
 
 Network: the fast tier needs none once `cargo fetch --locked` and the source fetch have run. The full tier needs it the first time (the source cache, uv's and `web/`'s packages, cargo-deny's advisory database) and afterwards only to refresh the advisory database.
