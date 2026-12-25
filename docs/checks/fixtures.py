@@ -51,7 +51,7 @@ def walk(node, suite):
 
 
 for suite in sorted(suites):
-    walk(yaml.safe_load(open(suite)), os.path.relpath(suite, root))
+    walk(yaml.safe_load(open(suite)), os.path.relpath(suite, root).replace(os.sep, '/'))
 real_root = os.path.realpath(root)
 
 

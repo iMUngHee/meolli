@@ -1,0 +1,4 @@
+# Scripts, schemas and golden files are compared or run byte for byte, so Git must not give
+# them CRLF where core.autocrlf is on, as it is by default on Windows.
+* text=auto eol=lf
+*.png binary

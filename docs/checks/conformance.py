@@ -53,7 +53,7 @@ for d in ('a2ui/core.md', 'a2ui/agent.md', 'discord/renderer.md'):
         m = re.match(r'^\| (F-[A-Z]+-\d+) \| (Include|Later|Exclude) \|', l)
         if m: dec[m.group(1)] = m.group(2)
 man = json.load(open(os.path.join(conf, 'manifest_corpora.json')))
-suites = sorted({os.path.relpath(p, conf) for spec in man.values() for pat in spec['include'] for p in glob.glob(os.path.join(conf, pat), recursive=True)})
+suites = sorted({os.path.relpath(p, conf).replace(os.sep, '/') for spec in man.values() for pat in spec['include'] for p in glob.glob(os.path.join(conf, pat), recursive=True)})
 def norm(v): return v.lstrip('v') if isinstance(v, str) else None
 def version(it, doc):
     for src in (it, it.get('args') if isinstance(it.get('args'), dict) else {}, it.get('catalog') if isinstance(it.get('catalog'), dict) else {}, doc if isinstance(doc, dict) else {}):
@@ -149,7 +149,7 @@ failed = (unmatched or any(v > 1 for v in seen.values()) or table_mismatch or un
           or nofollow or malformed or bad_decisions or not counted)
 for path, entries in ((selection_path, selection), (agent_selection_path, agent_selection)):
     if path:
-        with open(path, 'w') as f:
+        with open(path, 'w', newline='\n') as f:
             json.dump(sorted(entries, key=lambda e: (e['suite'], e['case'])), f, indent=1, ensure_ascii=False)
             f.write('\n')
 sys.exit(1 if failed else 0)

@@ -11,7 +11,8 @@ tree into a fresh snapshot with the base and syntax layers, validates it, runs
 - a Rust source in the working tree (tracked or not) that lies outside every workspace
   package, outside the policy scope, or that the snapshot does not contain, unless
   scripts/check-data/unindexed.tsv lists it; that file may list only files under a
-  package's tests/ directory, each with a reason.
+  package's tests/ directory and modules named windows.rs, which no build on Linux or macOS
+  contains, each with a reason.
 """
 import json
 import os
@@ -47,7 +48,8 @@ def main():
     errors = []
     meta = json.loads(run('cargo', 'metadata', '--no-deps', '--locked', '--offline',
                           '--format-version', '1', check=True).stdout)
-    packages = [os.path.relpath(os.path.dirname(p['manifest_path']), ROOT) + '/' for p in meta['packages']]
+    packages = [os.path.relpath(os.path.dirname(p['manifest_path']), ROOT).replace(os.sep, '/') + '/'
+                for p in meta['packages']]
     policy = tomllib.load(open(os.path.join(ROOT, 'gosanja.toml'), 'rb'))
     include, exclude = policy['scope'].get('include', []), policy['scope'].get('exclude', [])
 
@@ -59,9 +61,9 @@ def main():
             path, _, reason = line.rstrip('\n').partition('\t')
             if not reason.strip():
                 errors.append(f'{UNINDEXED}:{n}: give a reason after a tab')
-            elif not any(path.startswith(pkg + 'tests/') for pkg in packages):
-                errors.append(f'{UNINDEXED}:{n}: {path} is not under a package tests/ directory; '
-                              'only test support files may stay out of the snapshot')
+            elif not (any(path.startswith(pkg + 'tests/') for pkg in packages) or path.endswith('/windows.rs')):
+                errors.append(f'{UNINDEXED}:{n}: {path} is neither under a package tests/ directory nor a '
+                              'windows.rs; only test support files and Windows modules may stay out of the snapshot')
             else:
                 exceptions[path] = reason
 
@@ -116,7 +118,7 @@ def main():
             errors.append(f'{path} is outside the gosanja.toml scope; keep [scope] covering every crate')
         elif path not in indexed and path not in exceptions:
             errors.append(f'{path} is not in the snapshot; reach it through the module tree, or list a tests/ '
-                          'support file in scripts/check-data/unindexed.tsv with its reason')
+                          'support file or a windows.rs in scripts/check-data/unindexed.tsv with its reason')
     for e in errors:
         print(f'check-structure: {e}', file=sys.stderr)
     if errors:

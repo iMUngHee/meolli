@@ -1,2 +1,3 @@
 crates/relay/tests/fixtures/pager.rs	Compiled as a standalone fake pager executable by the subprocess tests.
 crates/meolli/tests/fixtures/pager.rs	Compiled as a standalone fake pager executable by the runtime tests.
+crates/meolli/src/service/windows.rs	Compiled only on Windows; its crate dependencies are still checked by "crate dependencies".

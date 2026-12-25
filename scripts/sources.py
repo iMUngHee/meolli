@@ -11,8 +11,9 @@ ${MEOLLI_SOURCES:-${XDG_CACHE_HOME:-$HOME/.cache}/meolli/sources}/<name>. Each e
 clone with an `origin` remote, so docs/checks/upstream.py can compare the pin with upstream.
 
 `path` prints a checkout only when HEAD is the pinned commit, `git status` shows nothing,
-ignored files included, and no index flag (assume-unchanged, skip-worktree) or sparse
-checkout can hide a change. Tests and the docs checks read sources through it. Needs PyYAML.
+ignored files included, no index flag (assume-unchanged, skip-worktree) or sparse checkout
+can hide a change, and Git leaves line endings as they are. Tests and the docs checks read
+sources through it. Needs PyYAML.
 """
 import os
 import re
@@ -61,6 +62,9 @@ def fetch(names):
         else:
             git(repo, 'fetch', '--quiet', '--tags', 'origin')
         git(repo, 'remote', 'set-head', 'origin', '--auto')
+        # Git for Windows writes CRLF otherwise, and the checks compare the sources byte for byte.
+        git(repo, 'config', 'core.autocrlf', 'false')
+        git(repo, 'config', 'core.eol', 'lf')
         if git(repo, 'config', '--get', 'core.sparseCheckout', check=False).stdout.strip() == 'true':
             git(repo, 'sparse-checkout', 'disable')
         git(repo, '-c', 'advice.detachedHead=false', 'checkout', '--quiet', '--force', meta['commit'])
@@ -90,6 +94,10 @@ def problems(name, meta, repo):
     sparse = git(repo, 'config', '--get', 'core.sparseCheckout', check=False).stdout.strip()
     if sparse == 'true':
         out.append(f'sparse checkout is on; run `git -C {repo} sparse-checkout disable`, then {fix}')
+    autocrlf = git(repo, 'config', '--type=bool', '--get', 'core.autocrlf', check=False).stdout.strip()
+    eol = git(repo, 'config', '--get', 'core.eol', check=False).stdout.strip()
+    if autocrlf == 'true' or (os.linesep != '\n' and eol != 'lf'):
+        out.append(f'Git converts line endings here; {fix}')
     return out
 
 

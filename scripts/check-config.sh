@@ -2,6 +2,11 @@
 # The repository's checks for scripts/check.sh. Each check names the failure it prevents in
 # CONVENTIONS.md, which tags the rule with the check's name.
 
+# Python on Windows reads files in the system's code page unless this is set.
+export PYTHONUTF8=1
+# There, python3 may be missing or only offer to open the Microsoft Store.
+python3 -c '' 2>/dev/null || python3() { python "$@"; }
+
 tool_versions() {
 	rustc --version
 	cargo nextest --version | head -n 1
@@ -45,8 +50,9 @@ scope_catalog() {
 	local a2ui discord
 	a2ui=$(source_path a2ui) || return 1
 	discord=$(source_path discord) || return 1
+	# Python ignores PYTHONUTF8 under -I.
 	uv run --no-project --quiet --with 'jsonschema==4.26.0' --with 'referencing==0.37.0' \
-		python -I "$PWD/docs/checks/catalog.py" "$a2ui" "$discord" "$PWD/docs/discord/catalog.md" "$PWD/crates/discord-render/catalog/discord.json"
+		python -I -X utf8 "$PWD/docs/checks/catalog.py" "$a2ui" "$discord" "$PWD/docs/discord/catalog.md" "$PWD/crates/discord-render/catalog/discord.json"
 }
 
 # The conformance harness reads the pinned A2UI checkout named by MEOLLI_A2UI.

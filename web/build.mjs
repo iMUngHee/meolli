@@ -1,8 +1,9 @@
 // Builds the page and the test sky. An app is one document, because its frame has no network.
 import { build } from "esbuild";
 import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 
-const here = (path) => new URL(path, import.meta.url).pathname;
+const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 const options = { bundle: true, minify: true, target: "es2022", legalComments: "none" };
 
 for (const dist of ["page/dist", "sky/dist"]) {
