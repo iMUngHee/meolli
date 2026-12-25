@@ -105,6 +105,20 @@ pub(crate) fn serve(
         pager: relay::installed(),
         web: crate::web_settings::read()?,
     };
+    #[cfg(windows)]
+    if std::env::var_os("MEOLLI_SERVICE_STDIN").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        use std::io::Read as _;
+        let (done, stopped) = oneshot::channel();
+        std::thread::Builder::new()
+            .name("meolli-launcher".into())
+            .spawn(move || {
+                let _ = std::io::stdin().read_exact(&mut [0]);
+                let _ = done.send(());
+            })?;
+        return run(endpoints, seed, async {
+            let _ = stopped.await;
+        });
+    }
     run(endpoints, seed, async {
         let _ = tokio::signal::ctrl_c().await;
     })

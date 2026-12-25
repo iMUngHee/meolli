@@ -1,5 +1,6 @@
 [package]
 name = "meolli"
+default-run = "meolli"
 description = "Lets people and agents talk over Discord, rendering A2UI surfaces as Discord components."
 version.workspace = true
 edition.workspace = true

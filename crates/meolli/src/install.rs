@@ -46,10 +46,6 @@ fn preflight_skill(dir: &Path) -> io::Result<bool> {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(e),
     };
-    #[cfg(windows)]
-    if reparse_point(&metadata) {
-        return Err(collision(dir));
-    }
     if !metadata.is_dir() {
         return Err(collision(dir));
     }
@@ -76,24 +72,9 @@ fn collision(path: &Path) -> io::Error {
     )
 }
 
-#[cfg(windows)]
-fn reparse_point(metadata: &fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt as _;
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-    metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-}
-
 fn preflight_link(path: &Path, canonical: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.is_symlink() && fs::read_link(path)? == canonical => Ok(()),
-        #[cfg(windows)]
-        Ok(meta)
-            if meta.is_dir()
-                && reparse_point(&meta)
-                && junction::get_target(path)? == canonical =>
-        {
-            Ok(())
-        }
         Ok(_) => Err(collision(path)),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e),

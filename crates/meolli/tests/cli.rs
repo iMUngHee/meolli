@@ -36,6 +36,38 @@ fn run(home: &Path, args: &[&str], input: &str) -> Output {
     process.wait_with_output().unwrap()
 }
 
+#[cfg(windows)]
+#[test]
+fn the_service_retries_a_failed_launch_and_logs_it_in_the_state_directory() {
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("service.json"), "[]").unwrap();
+    let launcher = dir.path().join("meolli-service.exe");
+    std::fs::copy(env!("CARGO_BIN_EXE_meolli-service"), &launcher).unwrap();
+    // The sibling meolli.exe is missing, so no Discord connection is possible.
+    let mut child = Command::new(launcher)
+        .current_dir(dir.path())
+        .spawn()
+        .unwrap();
+    let started = Instant::now();
+    let log = dir.path().join("service.log");
+    let retried = loop {
+        if std::fs::read_to_string(&log)
+            .is_ok_and(|text| text.matches("could not launch").count() >= 2)
+        {
+            break true;
+        }
+        if started.elapsed() > Duration::from_secs(12) || child.try_wait().unwrap().is_some() {
+            break false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(retried);
+    assert!(started.elapsed() >= Duration::from_secs(5));
+}
+
 fn tagged(value: &Value) -> String {
     format!("<a2ui-json>{value}</a2ui-json>")
 }

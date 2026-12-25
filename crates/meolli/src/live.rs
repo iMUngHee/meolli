@@ -293,21 +293,24 @@ pub(crate) fn check_private(file: &fs::File, what: &str) -> io::Result<()> {
         SeObjectType::SE_FILE_OBJECT,
         SecurityInformation::Owner | SecurityInformation::Dacl,
     )?;
-    // windows-permissions 0.2 panics on a present but null DACL, which grants everyone access.
-    if sd.owner() != Some(&*user) || !sd.as_sddl()?.to_string_lossy().contains('(') {
-        return Err(denied());
-    }
-    let acl = sd.dacl().ok_or_else(denied)?;
     // Windows normally grants both of these principals access to user profiles.
     let system: LocalBox<Sid> = "S-1-5-18".parse()?;
     let admins: LocalBox<Sid> = "S-1-5-32-544".parse()?;
+    let trusted = [&*user, &*system, &*admins];
+    // windows-permissions 0.2 panics on a present but null DACL, which grants everyone access.
+    if !trusted.contains(&sd.owner().ok_or_else(denied)?)
+        || !sd.as_sddl()?.to_string_lossy().contains('(')
+    {
+        return Err(denied());
+    }
+    let acl = sd.dacl().ok_or_else(denied)?;
     for index in 0..acl.len() {
         let ace = acl.get_ace(index).ok_or_else(denied)?;
         if ace.ace_type() == AceType::ACCESS_DENIED_ACE_TYPE {
             continue;
         }
         if ace.ace_type() != AceType::ACCESS_ALLOWED_ACE_TYPE
-            || ![&*user, &*system, &*admins].contains(&ace.sid().ok_or_else(denied)?)
+            || !trusted.contains(&ace.sid().ok_or_else(denied)?)
         {
             return Err(denied());
         }
