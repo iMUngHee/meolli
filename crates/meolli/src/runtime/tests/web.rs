@@ -410,6 +410,9 @@ fn two_views_of_one_surface_wait_for_the_same_answer() {
     let place = json!({"input": {"name": "place", "values": {"row": 9}, "state": view["state"]}});
     link.send(&json!({"from": {"client": 2, "frame": place}}));
     assert_eq!(link.told_to(2, "refused")["reason"], "busy");
+    harness.until("the session has the input", || {
+        harness.mails("meolli web input") == 1
+    });
     harness.delivered(harness.mail(AGENT, "home", &change("/answered", &json!(1))));
     assert_eq!(link.told_to(1, "view")["waiting"], false);
     assert_eq!(link.told_to(2, "view")["waiting"], false);
