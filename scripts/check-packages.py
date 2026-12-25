@@ -8,7 +8,7 @@ Reads `cargo metadata --locked --offline --all-features` and fails when:
   optional or not, for any target) is not allowed by the `crate-layering` rule.
 
 An allowed entry without `scope` permits every kind; `scope = "test"` permits dev
-dependencies only. These are the only forms gosanja v0.6.0 accepts, and any other scope
+dependencies only. These are the only forms gosanja v0.8.0 accepts, and any other scope
 fails here too. gosanja itself sees source references, not manifests, so this check is
 what stops a dependency that is declared but not yet used.
 """

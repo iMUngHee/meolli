@@ -55,7 +55,7 @@ The allowed directions are data in [gosanja.toml](gosanja.toml), the only copy. 
 | `meolli-a2ui` | none; `meolli-conformance` as a dev dependency only |
 | `meolli-conformance` | none |
 
-Two checks read the policy ([CONVENTIONS.md](CONVENTIONS.md)): `crate dependencies` compares it with the dependencies the manifests declare, and `crate structure` compares it with the references gosanja v0.6.0 finds in the source. A `#[path]` attribute or `include!()` could compile one crate's file inside another without either check seeing a dependency, so both are banned ([scripts/check-data/banned-patterns.tsv](scripts/check-data/banned-patterns.tsv)).
+Two checks read the policy ([CONVENTIONS.md](CONVENTIONS.md)): `crate dependencies` compares it with the dependencies the manifests declare, and `crate structure` compares it with the references gosanja v0.8.0 finds in the source. A `#[path]` attribute or `include!()` could compile one crate's file inside another without either check seeing a dependency, so both are banned ([scripts/check-data/banned-patterns.tsv](scripts/check-data/banned-patterns.tsv)).
 
 ## Boundaries
 
@@ -84,7 +84,7 @@ Two checks read the policy ([CONVENTIONS.md](CONVENTIONS.md)): `crate dependenci
 | Decision | Reason |
 |---|---|
 | One crate per component, each added at the stage that builds it | Cargo then enforces the direction of every edge, and no empty crate has to be maintained before its stage. gosanja holds judgments on modules with no files, so the policy declares only crates that exist. |
-| `gosanja.toml` is the only dependency policy, checked by gosanja v0.6.0 in the full tier and against declared dependencies in the fast tier | The owner chose to keep structure with gosanja. Its source-reference view misses dependencies declared but unused, which the manifest check covers from the same file. |
+| `gosanja.toml` is the only dependency policy, checked by gosanja v0.8.0 in the full tier and against declared dependencies in the fast tier | The owner chose to keep structure with gosanja. Its source-reference view misses dependencies declared but unused, which the manifest check covers from the same file. |
 | Pinned sources are fetched into a cache outside the repository by [scripts/sources.py](scripts/sources.py), not vendored | Every worktree shares one cache, the repository stays small, and nothing is redistributed, so the Apache-2.0 notice condition does not arise for test fixtures. The cache is accepted only at the pinned commit with a clean tree. |
 | Safe structured runtime diagnostics use `tracing` with local CLI output | Gateway and REST operations report state, status, code and timing. Tokens and remote payloads stay outside diagnostics. |
 | SQLite through `rusqlite` with its bundled feature, from stage 4 | The scope requires several records to change in one transaction; SQL transactions give that directly, and `sqlite3` can inspect the file. Bundled SQLite avoids depending on the system library. |

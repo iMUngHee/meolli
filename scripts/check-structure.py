@@ -2,7 +2,7 @@
 
 Usage: python3 scripts/check-structure.py
 
-Needs gosanja v0.6.0 and its Rust adapter on PATH (AGENTS.md, "Setup"). Indexes the working
+Needs gosanja v0.8.0 and its Rust adapter on PATH (AGENTS.md, "Setup"). Indexes the working
 tree into a fresh snapshot with the base and syntax layers, validates it, runs
 `gosanja structure check`, and fails on:
 - a violation (exit 1) or an indeterminate result (exit 4), whatever its cause;
@@ -11,8 +11,8 @@ tree into a fresh snapshot with the base and syntax layers, validates it, runs
 - a Rust source in the working tree (tracked or not) that lies outside every workspace
   package, outside the policy scope, or that the snapshot does not contain, unless
   scripts/check-data/unindexed.tsv lists it; that file may list only files under a
-  package's tests/ directory and modules named windows.rs, which no build on Linux or macOS
-  contains, each with a reason.
+  package's tests/ directory and the modules of ONE_PLATFORM, each with a reason. Such a
+  module may be missing only where it is not compiled.
 """
 import json
 import os
@@ -24,13 +24,15 @@ import tomllib
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 UNINDEXED = os.path.join(ROOT, 'scripts', 'check-data', 'unindexed.tsv')
 LAYERS = ('base', 'syntax')
+# File names of modules that one platform compiles, and whether this one leaves them out.
+ONE_PLATFORM = {'windows.rs': os.name != 'nt', 'systemd.rs': os.name == 'nt'}
 
 
 def run(*args, **kw):
     try:
         return subprocess.run(args, cwd=ROOT, capture_output=True, text=True, **kw)
     except FileNotFoundError:
-        sys.exit(f'check-structure: {args[0]} is not on PATH; install gosanja v0.6.0 and its Rust adapter '
+        sys.exit(f'check-structure: {args[0]} is not on PATH; install gosanja v0.8.0 and its Rust adapter '
                  '(AGENTS.md, "Setup")')
 
 
@@ -59,19 +61,23 @@ def main():
             if not line.strip() or line.startswith('#'):
                 continue
             path, _, reason = line.rstrip('\n').partition('\t')
+            in_tests = any(path.startswith(pkg + 'tests/') for pkg in packages)
+            name = path.rsplit('/', 1)[-1]
             if not reason.strip():
                 errors.append(f'{UNINDEXED}:{n}: give a reason after a tab')
-            elif not (any(path.startswith(pkg + 'tests/') for pkg in packages) or path.endswith('/windows.rs')):
-                errors.append(f'{UNINDEXED}:{n}: {path} is neither under a package tests/ directory nor a '
-                              'windows.rs; only test support files and Windows modules may stay out of the snapshot')
-            else:
+            elif not in_tests and name not in ONE_PLATFORM:
+                errors.append(f'{UNINDEXED}:{n}: {path} is neither under a package tests/ directory nor one of '
+                              f'{", ".join(ONE_PLATFORM)}; only test support files and modules of one platform '
+                              'may stay out of the snapshot')
+            elif in_tests or ONE_PLATFORM[name]:
                 exceptions[path] = reason
 
     with tempfile.TemporaryDirectory() as tmp:
         snap = os.path.join(tmp, 'snapshot')
-        r = run('gosanja', 'index', '--root', ROOT, '--out', snap, '--layers', ','.join(LAYERS))
+        r = run('gosanja', 'index', '--root', ROOT, '--out', snap, '--layers', ','.join(LAYERS),
+                '--without-sources', '--without-structure-report')
         if r.returncode:
-            sys.exit(f'check-structure: gosanja index failed (exit {r.returncode}); is gosanja v0.6.0 with its '
+            sys.exit(f'check-structure: gosanja index failed (exit {r.returncode}); is gosanja v0.8.0 with its '
                      f'Rust adapter installed (AGENTS.md, "Setup")?\n{r.stdout[-2000:]}{r.stderr[-2000:]}')
         r = run('gosanja', 'validate', snap, '--root', ROOT)
         if r.returncode:
@@ -118,7 +124,8 @@ def main():
             errors.append(f'{path} is outside the gosanja.toml scope; keep [scope] covering every crate')
         elif path not in indexed and path not in exceptions:
             errors.append(f'{path} is not in the snapshot; reach it through the module tree, or list a tests/ '
-                          'support file or a windows.rs in scripts/check-data/unindexed.tsv with its reason')
+                          'support file or a module another platform compiles in '
+                          'scripts/check-data/unindexed.tsv with its reason')
     for e in errors:
         print(f'check-structure: {e}', file=sys.stderr)
     if errors:
