@@ -34,17 +34,13 @@ impl Service {
     fn task(&self, operation: &str) -> Result<bool> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let root = std::env::var_os("SystemRoot").ok_or("missing SystemRoot")?;
-        let mut command = Command::new(
-            PathBuf::from(root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
-        );
-        Command::env(&mut command, "MEOLLI_OPERATION", operation);
-        Command::env(&mut command, "MEOLLI_LAUNCHER", &self.program);
-        Command::env(
-            &mut command,
-            "MEOLLI_DIRECTORY",
-            self.state.parent().ok_or("missing state directory")?,
-        );
-        let output = command
+        let powershell =
+            PathBuf::from(root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+        let directory = self.state.parent().ok_or("missing state directory")?;
+        let output = Command::new(powershell)
+            .env("MEOLLI_OPERATION", operation)
+            .env("MEOLLI_LAUNCHER", &self.program)
+            .env("MEOLLI_DIRECTORY", directory)
             .creation_flags(CREATE_NO_WINDOW)
             .args([
                 "-NoProfile",

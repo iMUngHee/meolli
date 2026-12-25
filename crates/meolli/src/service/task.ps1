@@ -37,6 +37,7 @@ switch ($env:MEOLLI_OPERATION) {
         $action.WorkingDirectory = $env:MEOLLI_DIRECTORY
         $definition.Settings.MultipleInstances = 2 # ignore new
         $definition.Settings.ExecutionTimeLimit = 'PT0S'
+        $definition.Settings.Priority = 5 # normal, where the default runs below other programs
         $definition.Settings.DisallowStartIfOnBatteries = $false
         $definition.Settings.StopIfGoingOnBatteries = $false
         $flags = if ($task) { 4 } else { 2 } # update or create, never overwrite an unexpected task

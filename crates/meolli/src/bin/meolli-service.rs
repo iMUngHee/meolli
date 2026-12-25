@@ -24,21 +24,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut delay = INITIAL;
     loop {
         if fs::metadata("service.log").is_ok_and(|meta| meta.len() > 8 * 1024 * 1024) {
-            fs::rename("service.log", "service.log.old")?;
+            // Another program may hold the log open. A long log is better than no service.
+            let _ = fs::rename("service.log", "service.log.old");
         }
         let mut log = OpenOptions::new()
             .create(true)
             .append(true)
             .open("service.log")?;
         let started = Instant::now();
-        let mut command = Command::new(&program);
-        Command::envs(
-            &mut command,
-            settings.iter().map(|(key, value)| (key, value)),
-        );
-        Command::env(&mut command, "MEOLLI_SERVICE_STDIN", "1");
-        let child = command
+        let child = Command::new(&program)
             .args(["discord", "serve"])
+            .envs(settings.iter().map(|(key, value)| (key, value)))
+            .env("MEOLLI_SERVICE_STDIN", "1")
             .creation_flags(CREATE_NO_WINDOW)
             .stdin(Stdio::piped())
             .stdout(log.try_clone()?)
