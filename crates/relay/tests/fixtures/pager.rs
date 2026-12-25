@@ -167,6 +167,12 @@ fn main() {
     let argv: Vec<_> = env::args().skip(1).collect();
     let argv: Vec<_> = argv.iter().map(String::as_str).collect();
     match argv.as_slice() {
+        #[cfg(windows)]
+        ["relay", "id"] if mode == "own-console" => {
+            let changed = process::Command::new("chcp.com").arg("855").output();
+            assert!(changed.unwrap().status.success());
+            println!("{PAGER}");
+        }
         ["relay", "id"] => println!("{PAGER}"),
         ["peer", ..] => peer(&argv, &db),
         ["relay", "out", "--peer", "discord", "--limit", limit] => print_out(mode, limit),

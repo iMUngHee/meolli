@@ -18,6 +18,9 @@ use crate::wire::MAX_LINE;
 const BOM: &[u8] = b"\xef\xbb\xbf";
 const MAX_MARKS: usize = 4;
 const CLOSE_GRACE: Duration = Duration::from_millis(250);
+/// Without it, every call from a service that has no console opens a window.
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 pub(crate) enum Input<'a> {
     Finite(&'a [u8]),
@@ -66,6 +69,8 @@ pub(crate) fn run(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    #[cfg(windows)]
+    command.creation_flags(CREATE_NO_WINDOW);
     if let Some(path) = database {
         command.env("PAGER_DB", path);
     }

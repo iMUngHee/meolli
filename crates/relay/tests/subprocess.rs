@@ -124,6 +124,23 @@ fn pairs_an_exact_store_and_requires_explicit_rebind() {
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn starts_pager_in_a_console_of_its_own() {
+    // A code page belongs to a console, so the change made by this pager shows in a shared one.
+    let code_page = |set: &[&str]| {
+        let shown = Command::new("chcp.com").args(set).output().unwrap();
+        let shown = String::from_utf8_lossy(&shown.stdout).into_owned();
+        shown.replace(|c: char| !c.is_ascii_digit(), "")
+    };
+    let before = code_page(&[]);
+    let fixture = Fixture::new();
+    fixture.pager("own-console").id().unwrap();
+    let after = code_page(&[]);
+    code_page(&[&before]);
+    assert_eq!(after, before);
+}
+
 #[test]
 fn validates_outbound_positions_and_retains_only_complete_records() {
     let fixture = Fixture::new();
