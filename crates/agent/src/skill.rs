@@ -423,6 +423,11 @@ mod tests {
         changes: Vec<String>,
     }
 
+    /// A path as these tests write it, also where the separator is a backslash.
+    fn shown(path: &Path) -> String {
+        path.display().to_string().replace('\\', "/")
+    }
+
     impl SkillFiles for FakeFiles {
         fn exists(&self, path: &Path) -> bool {
             self.present.contains(path) || self.links.contains_key(path)
@@ -442,7 +447,7 @@ mod tests {
         }
 
         fn remove(&mut self, path: &Path) -> std::io::Result<()> {
-            self.changes.push(format!("remove {}", path.display()));
+            self.changes.push(format!("remove {}", shown(path)));
             self.links.remove(path);
             self.present.remove(path);
             Ok(())
@@ -450,14 +455,14 @@ mod tests {
 
         fn create_dirs(&mut self, path: &Path) -> std::io::Result<()> {
             if path != Path::new("/out") {
-                self.changes.push(format!("mkdir {}", path.display()));
+                self.changes.push(format!("mkdir {}", shown(path)));
             }
             self.present.insert(path.to_path_buf());
             Ok(())
         }
 
         fn write(&mut self, path: &Path, _: &str) -> std::io::Result<()> {
-            self.changes.push(format!("write {}", path.display()));
+            self.changes.push(format!("write {}", shown(path)));
             self.present.insert(path.to_path_buf());
             Ok(())
         }

@@ -35,7 +35,7 @@ impl Server {
         settle(
             &self.discord,
             &wanted,
-            &self.dir.path().join("channels.json"),
+            &self.dir.path().join("state/channels.json"),
         )
     }
 

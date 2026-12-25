@@ -314,6 +314,25 @@ fn each_refused_version_is_reported() {
     harness.until("the update is reported", || errors() == 2);
 }
 
+/// A directory opened so that its date can be set.
+#[cfg(not(windows))]
+fn opened(directory: &std::path::Path) -> std::fs::File {
+    std::fs::File::open(directory).unwrap()
+}
+
+#[cfg(windows)]
+fn opened(directory: &std::path::Path) -> std::fs::File {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
+    // Windows opens a directory only with this flag.
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    std::fs::OpenOptions::new()
+        .access_mode(FILE_WRITE_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(directory)
+        .unwrap()
+}
+
 #[test]
 fn the_file_of_a_screen_that_may_come_back_is_kept() {
     let mut harness = Harness::started();
@@ -336,7 +355,7 @@ fn the_file_of_a_screen_that_may_come_back_is_kept() {
     harness.stop();
     let old = std::time::SystemTime::now() - Duration::from_hours(8 * 24);
     for copy in std::fs::read_dir(harness.path("files")).unwrap() {
-        let copy = std::fs::File::open(copy.unwrap().path()).unwrap();
+        let copy = opened(&copy.unwrap().path());
         copy.set_modified(old).unwrap();
     }
     harness.start();
@@ -374,7 +393,7 @@ fn only_files_that_no_tab_shows_are_deleted() {
     harness.stop();
     let old = std::time::SystemTime::now() - Duration::from_hours(8 * 24);
     for copy in &copies {
-        let copy = std::fs::File::open(copy).unwrap();
+        let copy = opened(copy);
         copy.set_modified(old).unwrap();
     }
     harness.start();
