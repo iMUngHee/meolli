@@ -32,7 +32,7 @@ pub(super) fn mentions<'a>(text: &'a str, known: &[&str]) -> Vec<&'a str> {
         }
         if c != '@'
             || fence != 0
-            || text[..at].ends_with(|c: char| !c.is_whitespace() && !"([{（".contains(c))
+            || text[..at].ends_with(|c: char| !c.is_whitespace() && !"([{（,·*".contains(c))
         {
             continue;
         }
@@ -74,5 +74,17 @@ mod tests {
             mentions("also @helper봄에게 @달아, @helper봄", &known),
             ["helper봄", "달"]
         );
+    }
+
+    #[test]
+    fn names_can_be_listed_without_spaces_or_set_in_bold() {
+        let known = ["agent", "helper"];
+        for text in [
+            "@agent,@helper look",
+            "@agent·@helper",
+            "**@agent** **@helper**",
+        ] {
+            assert_eq!(mentions(text, &known), known, "{text}");
+        }
     }
 }
