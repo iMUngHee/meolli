@@ -19,7 +19,7 @@ use std::process::{Command, ExitCode};
 use clap::{Parser, Subcommand};
 use files::Files;
 use meolli_a2ui::A2uiError;
-use meolli_agent::{check_body, error_notice, local_error};
+use meolli_agent::{check_body, discord_schema, error_notice, local_error};
 use streams::Streams;
 
 const MAX_BODY: usize = 64 * 1024;
@@ -40,6 +40,13 @@ enum App {
         address: String,
         #[arg(allow_hyphen_values = true)]
         body: Option<String>,
+    },
+    /// Print the JSON schema of components, such as `Container Modal Label`.
+    ///
+    /// The last part of a `$ref` in a printed schema is a name too, such as `Action`.
+    Schema {
+        #[arg(required = true)]
+        names: Vec<String>,
     },
     /// Copy files for a surface to show, and print the address of each.
     ///
@@ -149,6 +156,7 @@ fn run(app: App) -> Result<(), Box<dyn Error>> {
         App::Check { file } => {
             check(&read_body(file.as_deref())?)?;
         }
+        App::Schema { names } => print!("{}", discord_schema(&names)?),
         App::Attach { files } => {
             let copies = Files::beside(&runtime::state_path()?);
             for file in files {

@@ -139,10 +139,17 @@ def evaluate_group(args, task_book, skill, model, replicate, start_task):
         json_file(record_path, record)
 
 
+def component_schemas(meolli):
+    """The schemas a session looks up with `meolli schema`; the models here have no tools."""
+    catalog = Path(__file__).parents[2] / "crates/discord-render/catalog/discord.json"
+    names = json.loads(catalog.read_text())["components"]
+    return "\n" + subprocess.check_output([meolli, "schema", *names], text=True)
+
+
 def generate(args):
     task_file = Path(__file__).with_name("compose-tasks.json")
     book = json.loads(task_file.read_text())
-    skill = args.skill.read_text()
+    skill = args.skill.read_text() + component_schemas(args.meolli)
     args.run.mkdir(parents=True, mode=0o700, exist_ok=True)
     fingerprint = {p: hashlib.sha256(f.read_bytes()).hexdigest() for p, f in
                    (("skill", args.skill), ("tasks", task_file), ("meolli", args.meolli))}

@@ -192,6 +192,28 @@ fn send_keeps_the_body_positional_and_validates_before_running_pager() {
 }
 
 #[test]
+fn schema_prints_what_was_named_and_refuses_an_unknown_name() {
+    let home = tempfile::tempdir().unwrap();
+    let out = run(home.path(), &["schema", "Container", "Label"], "");
+    assert!(out.status.success(), "{}", diagnostic(&out));
+    let printed = String::from_utf8(out.stdout).unwrap();
+    let schemas: Vec<Value> = printed
+        .lines()
+        .filter(|line| !line.starts_with("### "))
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(schemas.len(), 2);
+    assert!(schemas[0]["properties"]["accentColor"].is_object());
+    assert_eq!(schemas[1]["allowedParents"], json!(["Modal"]));
+
+    let unknown = run(home.path(), &["schema", "Container", "Box"], "");
+    assert!(!unknown.status.success());
+    assert_eq!(unknown.stdout, b"");
+    assert!(diagnostic(&unknown).starts_with("meolli error"));
+    assert!(diagnostic(&unknown).contains("'Box'"));
+}
+
+#[test]
 fn skill_installs_and_reinstalls_without_discord_configuration() {
     let home = tempfile::tempdir().unwrap();
     let canonical = home.path().join(".local/share/meolli/skills/meolli");
@@ -203,8 +225,8 @@ fn skill_installs_and_reinstalls_without_discord_configuration() {
     assert!(skill.contains("### Examples:"));
     assert!(skill.contains("The report is ready for review."));
     assert!(skill.contains("meolli send <address>"));
-    assert!(skill.contains("letters, digits and underscores"));
-    assert!(skill.contains("\"File\":"));
+    assert!(skill.contains("digits and underscores"));
+    assert!(skill.contains("- File: "));
     for relative in [".claude/skills/meolli", ".agents/skills/meolli"] {
         #[cfg(windows)]
         assert!(junction::exists(home.path().join(relative)).unwrap());

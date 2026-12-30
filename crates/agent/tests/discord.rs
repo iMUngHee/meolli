@@ -1,7 +1,7 @@
 //! The Discord catalog through the agent tooling: the prompt names every component and the
-//! function a control may call, the same each time.
+//! function a control may call, the same each time, and the skill leaves the schemas to a lookup.
 
-use meolli_agent::prompt_snippet;
+use meolli_agent::{discord_schema, discord_skill, prompt_snippet};
 use meolli_discord_render::catalog;
 
 #[test]
@@ -13,6 +13,51 @@ fn the_discord_prompt_is_complete_and_stable() {
     }
     assert!(snippet.contains(r#""setValue":{"#));
     assert_eq!(snippet, prompt_snippet(&[catalog], &[], None).unwrap());
+}
+
+#[test]
+fn the_skill_keeps_its_rules_through_a_compaction() {
+    let catalog = catalog();
+    let skill = discord_skill().unwrap();
+    let text = skill.content();
+    let at = |heading: &str| text.find(heading).unwrap_or_else(|| panic!("{heading}"));
+    let order = [
+        "## Sending and receiving",
+        "## When your user leaves the terminal",
+        "## Composing a surface",
+        "## The server's channels",
+        "### Examples:",
+    ];
+    assert!(order.is_sorted_by_key(|heading| at(heading)));
+    // Claude Code keeps the first 5,000 tokens of a skill. This text takes one for every three
+    // bytes (measured on Claude Opus 5.6), so 14,800 bytes stay within them. Only the examples
+    // may lie beyond.
+    assert!(at("### Examples:") < 14_800, "{}", at("### Examples:"));
+    for name in catalog.components().keys() {
+        assert!(text.contains(&format!("\n- {name}: ")), "{name}");
+    }
+    assert!(text.contains(&format!("`{}`", catalog.id())));
+    assert!(!text.contains("\"allowedParents\""));
+}
+
+#[test]
+fn every_schema_and_every_type_it_refers_to_is_found_by_name() {
+    let catalog = catalog();
+    let names: Vec<String> = catalog.components().keys().cloned().collect();
+    let schemas = discord_schema(&names).unwrap();
+    assert_eq!(schemas.matches("### ").count(), names.len());
+    let shared: Vec<String> = schemas
+        .split("/$defs/")
+        .skip(1)
+        .map(|rest| rest.split('"').next().unwrap().to_owned())
+        .collect();
+    assert!(shared.contains(&"Action".to_owned()));
+    discord_schema(&shared).unwrap();
+    discord_schema(&["setValue".to_owned(), "CreateSurfaceMessage".to_owned()]).unwrap();
+
+    let error = discord_schema(&["Button".to_owned(), "Buton".to_owned()]).unwrap_err();
+    assert!(error.message().contains("'Buton'"), "{error}");
+    assert!(error.message().contains("CheckboxGroup"), "{error}");
 }
 
 #[test]

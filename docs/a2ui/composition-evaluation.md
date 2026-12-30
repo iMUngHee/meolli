@@ -56,7 +56,9 @@ Build the CLI and offline example with
 `cargo build --locked -p meolli --examples --bins`. Use a private working
 directory for the evaluated skill and run. The generated skill is available
 from `meolli skill install`. The runner passes the exact skill text on the
-first turn and takes the returned body from each model client.
+first turn, followed by the schema of every component, because the models
+have no tools here to look one up with `meolli schema`. It takes the returned
+body from each model client.
 
 ```sh
 python3 docs/checks/compose.py generate --run "$RUN_DIR" --skill "$SKILL_FILE" --meolli target/debug/meolli

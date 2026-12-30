@@ -13,7 +13,7 @@ The documents in this directory record what meolli implements and why. They were
 | Discord renderer | Turns a resolved surface into one Components V2 message, runs the Discord check before commit, maps interactions back to nodes. | [discord/renderer.md](discord/renderer.md) |
 | Discord connection | Gateway, interactions and REST for one bot in one guild. | [discord/connection.md](discord/connection.md) |
 | Web view | Opens an app that a session wrote from its button in Discord, in the browser through a Cloudflare Worker, and brings back what the person does in it. | [discord/web-view.md](discord/web-view.md) |
-| Agent tooling | The skill document, `meolli check` and `meolli send`, and the text formats sessions receive. | [a2ui/agent.md](a2ui/agent.md) |
+| Agent tooling | The skill document, `meolli schema`, `meolli check` and `meolli send`, and the text formats sessions receive. | [a2ui/agent.md](a2ui/agent.md) |
 | pager relay peer | Makes Discord a pager peer named `discord`; routes conversations to sessions; crash-safe delivery both ways. | [pager/relay-peer.md](pager/relay-peer.md) |
 
 Supporting documents: [a2ui/conformance.md](a2ui/conformance.md) (which official cases run, with the rules in [a2ui/conformance-rules.yaml](a2ui/conformance-rules.yaml)), [pager/requests.md](pager/requests.md) (changes wanted from pager, not meolli work), [roadmap.md](roadmap.md) (build order, completion conditions, composition evaluation, deferred work).
