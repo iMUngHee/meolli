@@ -166,13 +166,28 @@ fn quoted(mut body: String, text: &str) -> String {
     body
 }
 
+/// Put the responder on the first line so the pager preview distinguishes a
+/// copy without moving the room's author marker off the second line.
+#[must_use]
+pub fn conversation_copy(body: &str, responder: &str) -> String {
+    let (line, rest) = body.split_once('\n').unwrap_or((body, ""));
+    let line = line.trim_end_matches("; read in full");
+    let heading = summary(
+        &format!(
+            "meolli copy: {responder} answers by default. Reply only if addressed or asked about your work. {line}"
+        ),
+        "; read in full",
+    );
+    format!("{heading}\n{rest}")
+}
+
 /// Notes under the summary line what the session's own user did in its room: wrote a message,
 /// or pressed a control whose surface may also hold what other people entered.
 #[must_use]
 pub fn from_room(body: &str, pressed: bool) -> String {
     let (line, rest) = body.split_once('\n').unwrap_or((body, ""));
     let did = if pressed { "pressed" } else { "wrote" };
-    format!("{line}\nmeolli room: your user {did} this in the room you opened.\n{rest}")
+    format!("{line}\nmeolli room: your user {did} this in your room.\n{rest}")
 }
 
 fn redact_value(value: Value) -> Value {
@@ -229,6 +244,24 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_copy_preserves_the_room_marker_and_fits_the_preview() {
+        let original = person_message(&"긴".repeat(210), "c123", "hello", &[]);
+        let copy = conversation_copy(&from_room(&original, false), "helper");
+        let mut lines = copy.lines();
+        let first = lines.next().unwrap();
+        assert!(first.chars().count() <= 200);
+        assert!(first.starts_with("meolli copy: helper answers"));
+        assert!(first.ends_with("read in full"));
+        assert!(
+            lines
+                .next()
+                .unwrap()
+                .starts_with("meolli room: your user wrote")
+        );
+        assert_eq!(lines.next(), Some("> hello"));
+    }
 
     #[test]
     fn event_values_stay_in_tagged_json_and_human_text_is_quoted() {

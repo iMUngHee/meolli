@@ -432,6 +432,21 @@ impl World {
         id
     }
 
+    /// Replies to an existing message in this place.
+    pub fn reply(&self, place: u64, target: u64, text: &str) {
+        let id = self.id(Duration::ZERO);
+        let mut message = person_message(id, PERSON, place, text);
+        message["type"] = json!(19);
+        message["message_reference"] =
+            json!({"message_id":target.to_string(),"channel_id":place.to_string()});
+        self.state()
+            .messages
+            .entry(place)
+            .or_default()
+            .insert(id, message.clone());
+        self.dispatch("MESSAGE_CREATE", message);
+    }
+
     /// Announces a message that Discord itself writes in a person's name.
     pub fn announce(&self, place: u64, kind: u8, text: &str) {
         let id = self.id(Duration::ZERO);

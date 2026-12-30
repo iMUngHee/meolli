@@ -8,7 +8,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use meolli_discord::{
-    ChannelKind, DiscordClient, Error as DiscordError, IncomingMessage, Snowflake, is_written,
+    ChannelKind, DiscordClient, Error as DiscordError, IncomingMessage, ReplyReference, Snowflake,
+    is_written,
 };
 use meolli_store::{Checkpoint, DispatchCommit, Record, Store};
 use tokio::sync::mpsc;
@@ -191,6 +192,7 @@ impl Runtime {
                 ),
                 &message.content,
                 &attachments,
+                ReplyReference::target(message.kind, message.message_reference.as_ref()),
             )
         });
         let place = message.channel_id.to_string();

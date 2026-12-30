@@ -1,6 +1,6 @@
 use meolli_store::{
-    CallbackEffect, CallbackState, Checkpoint, DispatchCommit, Record, Store, SurfaceChange,
-    SurfaceKey,
+    CallbackEffect, CallbackState, Checkpoint, DispatchCommit, Notice, Record, Store,
+    SurfaceChange, SurfaceKey,
 };
 use serde_json::json;
 use tempfile::tempdir;
@@ -264,4 +264,85 @@ fn a_version_three_database_keeps_its_messages_and_sends() {
     // An older version did not record whether a staged send was tried, so it counts as tried.
     assert_eq!(attempted("staged"), Some(101));
     assert_eq!(attempted("reserved"), None);
+}
+
+#[test]
+fn version_seven_keeps_open_rooms_speakers_and_surfaces() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("discord.sqlite");
+    let old = rusqlite::Connection::open(&path).unwrap();
+    for schema in [
+        include_str!("../src/schema.sql"),
+        include_str!("../src/relay-schema.sql"),
+        include_str!("../src/reply-schema.sql"),
+        include_str!("../src/arrival-schema.sql"),
+        include_str!("../src/room-schema.sql"),
+        include_str!("../src/speaker-schema.sql"),
+    ] {
+        old.execute_batch(schema).unwrap();
+    }
+    old.execute_batch(
+        r#"ALTER TABLE relay_outgoing DROP COLUMN fallback;
+           INSERT INTO rooms (place, owner, origin, closed) VALUES
+             ('200','agent','room:first',1),('201','agent','room:second',0);
+           INSERT INTO surfaces (owner, place, name, body)
+             VALUES ('agent','201','board','{"open":true}');
+           INSERT INTO sends (origin, place, nonce, created_ms, message, speaker)
+             VALUES ('answer', '201','n',101,'202','agent');
+           PRAGMA user_version = 7;"#,
+    )
+    .unwrap();
+    drop(old);
+    for _ in 0..2 {
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.room_of("agent").unwrap().unwrap().place, "201");
+        assert_eq!(store.room_members("201", None).unwrap(), ["agent"]);
+        assert_eq!(
+            store.room_members("200", None).unwrap(),
+            Vec::<String>::new()
+        );
+        assert!(store.room("200").unwrap().unwrap().closed);
+        assert_eq!(
+            store.speaker_of("201", "202").unwrap().as_deref(),
+            Some("agent")
+        );
+        assert_eq!(store.speaker_of("200", "202").unwrap(), None);
+        let surfaces = store.surfaces().unwrap();
+        assert_eq!(surfaces[0].0.owner, "agent");
+        assert_eq!(surfaces[0].1["open"], true);
+    }
+}
+
+#[test]
+fn a_rejoining_session_cannot_receive_earlier_queued_messages() {
+    let dir = tempdir().unwrap();
+    let mut store = Store::open(&dir.path().join("discord.sqlite")).unwrap();
+    store.open_room("14", "agent", "open").unwrap();
+    for id in ["first", "again"] {
+        store
+            .commit_dispatch(DispatchCommit {
+                record: Some(&record(id)),
+                ..DispatchCommit::default()
+            })
+            .unwrap();
+        let notice = Notice {
+            origin: format!("notice:{id}"),
+            place: "14".into(),
+            text: "joined".into(),
+        };
+        let address = record(&format!("address:{id}"));
+        assert!(store.join_room("helper", &notice, &address).unwrap());
+        assert_eq!(store.room_members("14", Some(id)).unwrap(), ["agent"]);
+        assert_eq!(
+            store.room_members("14", Some(&address.origin)).unwrap(),
+            ["agent", "helper"]
+        );
+        if id == "first" {
+            store.leave_room("14", "helper").unwrap();
+        }
+    }
+    assert_eq!(
+        store.room_members("14", Some("address:first")).unwrap(),
+        ["agent"]
+    );
 }

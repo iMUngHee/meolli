@@ -244,6 +244,20 @@ impl Harness {
         assert_eq!(self.status(seq).as_deref(), Some("imported"));
     }
 
+    fn recipients(&self, text: &str) -> Vec<String> {
+        self.inbox()
+            .iter()
+            .filter(|mail| {
+                mail["body"]
+                    .as_str()
+                    .unwrap()
+                    .lines()
+                    .any(|line| line == format!("> {text}"))
+            })
+            .map(|mail| mail["to"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
     fn shows(&self, place: u64, text: &str) -> bool {
         self.find(place, text).is_some()
     }
@@ -624,12 +638,12 @@ fn an_unconfirmed_surface_is_reported_to_its_owner() {
 }
 
 #[test]
-fn a_word_before_a_colon_is_an_alias_only_when_it_exists() {
+fn a_channel_routes_an_at_mention_and_keeps_a_url_as_text() {
     let harness = Harness::started();
     harness.world.say(HOME, "https://example.com is down");
-    harness.world.say(HOME, "helper: please look");
+    harness.world.say(HOME, "@helper please look");
     harness.until("both messages arrive", || {
-        harness.received("> https://example.com") && harness.received("> helper: please look")
+        harness.received("> https://example.com") && harness.received("> @helper please look")
     });
     let to = |text: &str| {
         harness
@@ -640,7 +654,7 @@ fn a_word_before_a_colon_is_an_alias_only_when_it_exists() {
             .clone()
     };
     assert_eq!(to("https://example.com"), AGENT);
-    assert_eq!(to("helper: please look"), HELPER);
+    assert_eq!(to("@helper please look"), HELPER);
 }
 
 #[test]

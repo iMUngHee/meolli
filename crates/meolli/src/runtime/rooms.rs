@@ -1,10 +1,10 @@
-//! Rooms: the thread in which a session's user talks with it while away from the terminal.
+//! Rooms: threads where a user away from the terminal talks to one or more sessions.
 
 use meolli_agent::{RawPart, unwrap};
 use meolli_discord::{DiscordClient, Error as DiscordError, Snowflake};
 use meolli_discord_render::{SendMarker, render_plain_text};
 use meolli_relay::{Pager, RelayError};
-use meolli_store::{DispatchCommit, IncomingPosition, Record, Room, Store};
+use meolli_store::{DispatchCommit, IncomingPosition, Notice, Record, Room, Store};
 use serde_json::{Value, json};
 
 use super::relay::{is_alias, project, thread_title, thread_under};
@@ -21,9 +21,9 @@ const NO_CARD: &str =
 /// Where a mail goes, or why it goes nowhere.
 pub(super) enum Destination {
     Place(Snowflake),
-    /// The place is a room that closes behind the mail.
+    /// The sender leaves after this mail. The last departure closes the room.
     Closing(Snowflake),
-    /// This mail has closed its room already.
+    /// The sender has already left.
     Done,
     Refused(String),
 }
@@ -38,10 +38,20 @@ pub(super) fn destination(
 ) -> Result<Destination> {
     let refused = |reason: String| Ok(Destination::Refused(reason));
     if let Some(channel) = to.strip_prefix("away") {
+        // The first sentence is what the user's phone shows.
+        if !matches!(unwrap(body).first(), Some(RawPart::Text(_))) {
+            return refused("Begin with a sentence for your user.".into());
+        }
+        let Some(owner) = from.filter(|from| is_alias(from)) else {
+            return refused("A session needs a pager alias to open or join a room.".into());
+        };
         let channel = match channel.strip_prefix('-') {
             None if channel.is_empty() => None,
             Some(address) if address.starts_with('c') => {
                 let channel = resolve_place(discord, address)?;
+                if let Some(room) = store.room(&channel.to_string())? {
+                    return join(store, position, owner, &room, channel);
+                }
                 if !discord.starts_threads(channel)? {
                     return refused("A room needs a text or announcement channel.".into());
                 }
@@ -49,29 +59,23 @@ pub(super) fn destination(
             }
             _ => return refused("unknown Discord destination".into()),
         };
-        // The first sentence is what the user's phone shows.
-        if !matches!(unwrap(body).first(), Some(RawPart::Text(_))) {
-            return refused("Begin with a sentence for your user.".into());
-        }
-        return match from.filter(|from| is_alias(from)) {
-            Some(owner) => enter(pager, store, discord, position, owner, channel),
-            None => refused("A session needs a pager alias to open a room.".into()),
-        };
+        return enter(pager, store, discord, position, owner, channel);
     }
     let (closing, address) = to
         .strip_prefix("back-")
         .map_or((false, to), |address| (true, address));
     if let Some(id) = address.strip_prefix('c')
-        && let Some(room) = store.room(id)?
+        && let Ok(place) = id.parse::<Snowflake>()
+        && let Some(room) = store.room(&place.to_string())?
     {
-        if from != Some(room.owner.as_str()) {
-            return refused(format!("This room belongs to {}.", room.owner));
-        }
-        if room.closed {
+        let members = store.room_members(&room.place, None)?;
+        if !members.iter().any(|name| Some(name.as_str()) == from) {
             return if closing && store.relay_part_done(position, 1)? {
                 Ok(Destination::Done)
-            } else {
+            } else if room.closed {
                 refused(CLOSED.into())
+            } else {
+                refused("You are not in this room.".into())
             };
         }
         let place = match resolve_place(discord, address) {
@@ -94,6 +98,52 @@ pub(super) fn destination(
         return refused("unknown Discord destination".into());
     }
     Ok(Destination::Place(resolve_place(discord, to)?))
+}
+
+/// Joins only an existing room. Ordinary mail to its thread never opts the sender in.
+fn join(
+    store: &mut Store,
+    position: &IncomingPosition,
+    alias: &str,
+    room: &Room,
+    place: Snowflake,
+) -> Result<Destination> {
+    if room.closed {
+        return Ok(Destination::Refused(CLOSED.into()));
+    }
+    if let Some(current) = store.room_of(alias)? {
+        return Ok(if current.place == room.place {
+            Destination::Place(place)
+        } else {
+            Destination::Refused(format!(
+                "Leave your current room with back-c{}@discord first.",
+                current.place
+            ))
+        });
+    }
+    let origin = opening(position);
+    let notice = Notice {
+        origin: format!("{origin}:joined"),
+        place: room.place.clone(),
+        text: format!("-# {alias} joined this room."),
+    };
+    let address = confirmation(&origin, place, alias);
+    if store.join_room(alias, &notice, &address)? {
+        Ok(Destination::Place(place))
+    } else {
+        Ok(Destination::Refused(CLOSED.into()))
+    }
+}
+
+fn confirmation(origin: &str, place: Snowflake, alias: &str) -> Record {
+    Record {
+        origin: format!("{origin}:address"),
+        place: place.to_string(),
+        body: json!({"to":alias,"body":format!(
+            "meolli room: open at c{place}@discord. Send answers for your user there. \
+             Leave with back-c{place}@discord when they are back."
+        )}),
+    }
 }
 
 /// Whether a place stopped being served, as when only the home channel is left.
@@ -163,7 +213,7 @@ fn enter(
             }
             Ok(_) => {
                 return Ok(Destination::Refused(format!(
-                    "Your room is open at c{place}@discord, in another channel. Close it with \
+                    "Your room is open at c{place}@discord, in another channel. Leave it with \
                      back-c{place}@discord first."
                 )));
             }
@@ -189,8 +239,8 @@ fn enter(
     let channel = channel.unwrap_or_else(|| discord.home_channel());
     // Discord shows this message at the top of the thread too.
     let card = format!(
-        "**{title}**\nWrite in the thread. {owner} gets everything there until you are back \
-         and say so in its terminal."
+        "**{title}**\nWrite in the thread. Reply to a post or use @name to address a session. \
+         Otherwise everyone in the room receives it."
     );
     let Some(card) = send_text(discord, store, channel, &origin, &card)? else {
         return Ok(Destination::Refused(NO_CARD.into()));
@@ -216,18 +266,40 @@ fn enter(
             followed => followed?,
         }
     }
-    let record = Record {
-        origin: format!("{origin}:address"),
-        place: place.to_string(),
-        body: json!({"to":owner,"body":format!(
-            "meolli room: open at c{place}@discord. Send every answer for your user there. \
-             Close it with back-c{place}@discord when they are back."
-        )}),
-    };
+    let record = confirmation(&origin, place, owner);
     store.commit_dispatch(DispatchCommit {
         record: Some(&record),
         ..DispatchCommit::default()
     })?;
     store.open_room(&place.to_string(), owner, &origin)?;
     Ok(Destination::Place(place))
+}
+
+/// Remove only sessions pager knows have ended. An unknown presence can recover.
+/// Returns the last session's name if no one remains.
+pub(super) fn prune(
+    pager: &Pager,
+    store: &mut Store,
+    discord: &DiscordClient,
+    surfaces: &super::surface::Surfaces,
+    room: &Room,
+) -> Result<Option<String>> {
+    let sessions = pager.sessions()?;
+    let members = store.room_members(&room.place, None)?;
+    let mut remaining = members.len();
+    for name in members {
+        if sessions
+            .iter()
+            .any(|s| s.name == name && s.presence == meolli_relay::Presence::Gone)
+        {
+            surfaces.end_place(store, discord, room.place.parse()?, Some(&name))?;
+            if remaining == 1 {
+                close(store, discord, room)?;
+                return Ok(Some(name));
+            }
+            store.leave_room(&room.place, &name)?;
+            remaining -= 1;
+        }
+    }
+    Ok(None)
 }

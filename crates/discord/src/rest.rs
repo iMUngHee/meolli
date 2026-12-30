@@ -40,6 +40,7 @@ pub struct GatewayLimit {
 
 #[derive(Debug, Deserialize)]
 pub struct IncomingMessage {
+    pub message_reference: Option<crate::ReplyReference>,
     pub id: Snowflake,
     pub channel_id: Snowflake,
     pub author: MessageAuthor,

@@ -4,6 +4,7 @@ mod access;
 mod backoff;
 mod history;
 mod outbound;
+mod recipients;
 pub(crate) mod relay;
 mod relay_delivery;
 mod rooms;
@@ -18,7 +19,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use meolli_discord::gateway::{self, Dispatch, Event, GatewayConfig, ResumeCheckpoint, Work};
-use meolli_discord::{DiscordClient, Snowflake, is_written};
+use meolli_discord::{DiscordClient, ReplyReference, Snowflake, is_written};
 use meolli_relay::Pager;
 use meolli_store::{Checkpoint, DispatchCommit, Record, Store};
 use meolli_web::LinkConfig;
@@ -400,6 +401,7 @@ impl Runtime {
                         (message.author.id, &message.author.display_name()),
                         &message.content,
                         &attachments,
+                        ReplyReference::target(message.kind, message.message_reference.as_ref()),
                     )
                 });
                 match arrival {
@@ -471,13 +473,14 @@ fn person_record(
     (author_id, author): (Snowflake, &str),
     text: &str,
     attachments: &[String],
+    reply: Option<Snowflake>,
 ) -> Record {
     Record {
         origin: id.to_string(),
         place: place.to_string(),
         body: json!({
             "author": author, "author_id": author_id.to_string(), "text": text,
-            "attachments": attachments,
+            "attachments": attachments, "reply": reply.map(|id| id.to_string()),
         }),
     }
 }

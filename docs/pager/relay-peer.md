@@ -31,8 +31,8 @@ The name before `@discord` must be non-empty, contain no `@`, and be at most 128
 | `dm` | The DM channel with the owner (the first allowed user), opened on demand. |
 | `home` | The configured default channel. |
 | `away` | The sender's own room, opened when it has none ([Rooms](#rooms)). |
-| `away-c<snowflake>` | The same, opened in this text or announcement channel. A room that is open in another channel stays the sender's room, and the mail is refused with its address. A room whose channel is no longer served closes. |
-| `back-c<snowflake>` | The sender's room with this ID, which closes behind the message. |
+| `away-c<snowflake>` | In a text or announcement channel, open the sender's room. For an open room's thread ID, join that room. A room that is open in another channel stays the sender's room, and the mail is refused with its address. A room whose channel is no longer served closes. |
+| `back-c<snowflake>` | Leave this room after the message. The last departure closes it. |
 
 Any other name is answered with a `rejected` result, which pager turns into a bounce to the sending session (PR "What crosses, and what is capped").
 
@@ -41,7 +41,7 @@ Any other name is answered with a `rejected` result, which pager turns into a bo
 - **A person's message in the home channel**, or in any other text or announcement channel of a [server served as a whole](../discord/connection.md#supported-places), starts a public thread from that message, named after its first line; the thread is the conversation from then on. A message already in a served thread, forum post or DM, or in the chat of a voice channel, stays where it is. Who can read along is decided in [connection.md](../discord/connection.md#access-control).
 - **The relay `from` is the place**, `c<thread or channel ID>`, so the receiving session sees `relayed from peer discord — reply to c123@discord` and its reply lands in the same thread (`internal/deliver/display.go:72-76`). The person's display name goes in `label`, which is display only.
 - **Which session receives a person's message** (the relay `to`, a local pager alias) is chosen from the sessions `pager who` lists, in this order:
-  1. a session named at the start of the message (`guni: ...`);
+  1. the session that posted the message being answered, looked up by place and message ID. Without such a reply, the listed sessions addressed with `@name` anywhere in the text;
   2. the session bound to the thread, unless it has ended;
   3. in a server served as a whole, the running session that the channel is named after: by its alias, or else by the name of its project's directory. Case, spaces and punctuation do not matter, because Discord changes them in channel names. Among several sessions in that project it is the one a person wrote to last, or else the one active last;
   4. the session a person wrote to last, if it still runs;
@@ -50,20 +50,22 @@ Any other name is answered with a `rejected` result, which pager turns into a bo
   In cases 3 to 5 meolli binds the thread to the session and names it and its project in the thread. When it takes over from an ended session, the notice adds that it has not seen the earlier messages. `pager who` shows only the newest alias of a session, so a renamed session leaves its threads too; the notice then says that pager no longer lists the old name. Afterwards the thread is bound to the alias that last sent text into it. This binding routes people's messages only; it never decides where a surface's actions go. There is no list of sessions to maintain: a session takes part as long as pager lists it under an alias.
 - **Whether a session runs** follows pager's own rule (`internal/presence/presence.go:32-47`): a Claude Code session by its host process, a Codex session by its loaded thread. pager cannot prove that a Codex session has ended, so a thread keeps such a session until pager stops listing it, 12 hours after its last activity.
 - **A person's own inbox** (`pager attach --tool human`, listed with the tool `human`) is no session: no agent reads it, so meolli never picks it.
-- **A word before a colon that names no listed session** (`https://...`, `TODO: ...`) is plain text.
+- **Addressing.** A reply to a post by meolli uses its recorded session, including for a surface or any part of a long message. A forward is not a reply. For `@name`, repeat the sign for each name. A Korean ending after a name is fine. An email address, a Discord mention like `<@123>`, a bare name and `name:` are ordinary text. Outside a room, unknown names do not select a session.
 - **Nobody to receive it:** when the named session has ended, or no session runs, meolli sends nothing to pager and says so in the thread. pager would accept mail for the alias of an ended session, and nobody would read it.
 - **The list is a table for people** (`internal/deliver/list.go:424`); pager has no machine-readable form of it. If its format changes, meolli stops the relay and says so in the home channel instead of guessing a receiver.
 
 ## Rooms
 
-A room is a thread in which one session's user talks with it while away from the terminal. Several sessions can each have one at the same time.
+A room is a thread where a user away from the terminal talks with one or more sessions. A session can belong to only one open room.
 
 - **Opening.** A session mails `away@discord`, or `away-c<id>@discord` for another channel than home, and only does so when its user asked for it in the terminal. The home channel is the default even when a channel is named after the session, because other people may read that one. meolli posts a card in the channel, starts a thread under it, posts the mail there with a mention of the owner (the first allowed user), and answers with the room's address. The mail must begin with text, because that is what the owner's phone shows. While the room is open, another `away` mail lands in the same room without a mention.
-- **Talking.** Everything a person writes in the room goes to its session. A name before a colon, the last receiver and the thread binding have no effect there. Mail from any other session to the room is refused.
+- **Joining.** Send a first sentence to `away-c<thread ID>@discord` only when your user directly asks you to share the room or addresses you there to ask you to join. A peer cannot ask on their behalf. As for opening a room, the session checks this instruction. The relay trusts its local sessions. The join is announced in the thread. A session with another open room must leave it first. Regular mail to a room from a nonmember is refused.
+- **Routing.** Reply to a session's post to reach that session. Otherwise `@name` selects one or more current members in mention order. When nobody is addressed, all members receive the message in joining order. If an addressed session is missing, the thread says so and all remaining members receive it. No message goes to an outsider, even one named explicitly. New members do not get backlogged messages from before they joined.
+- **Who answers.** The first recipient answers by default. The others get a copy naming that session on the first line and answer only if addressed or asked about their work. This instruction coordinates replies. The relay has no way to match a later post to a particular incoming message. All members can still post as themselves. Clicks and inputs stay with the session that owns the surface.
 - **What the owner wrote** carries a second line `meolli room: ...`, decided by the author's Discord ID, for messages and for clicks. For a click it covers only the press, because a surface's data can also hold what other allowed people entered. The line is information for the session. The permission to act on it is what the user said in the terminal; the skill document tells the session how to apply it.
-- **Closing.** Mail to `back-c<id>` posts its text, disables the controls of every surface in the thread and archives it. The address names the room, so a late goodbye to an earlier room cannot close the current one.
+- **Leaving.** Mail to `back-c<id>` posts its text and disables the departing session’s controls. The last departure closes and archives the thread. The address names the room, so a late goodbye to an earlier room cannot close the current one.
 - **A closed room stays closed.** meolli keeps it on record and says so on its card, except when a person deleted the thread, which leaves the card as it was. Later mail from the session is refused without waking the thread, a message that could not be delivered is reported in the home channel, and a person who writes there is told that nobody received it.
-- **A session that has ended** closes its room at the next message, and the person is told. meolli never picks another session for it. When pager cannot tell whether the session still runs, the message is delivered as usual.
+- **A session that has ended** leaves on the next message. The earliest remaining member takes over general replies. When none remain, the room closes and the person is told. An unknown presence does not end membership.
 - **Limit.** The relay names a session by its alias only, so a new session that claims the alias of an open room's session takes the room too. A stable session identifier would prevent it ([requests.md](requests.md)).
 
 ## Surface ownership
@@ -145,7 +147,7 @@ For records meolli writes, the stored record and its sequence number make a rese
 
 ## Waiting for a reply
 
-The person sees the state of their message as reactions on it (`ADD_REACTIONS`, [connection.md](../discord/connection.md#permissions)):
+Only the first recipient drives reactions. All packets for one message are staged in one transaction, each with its own sequence, so a retry cannot send copies twice. The person sees the state of their message as reactions on it (`ADD_REACTIONS`, [connection.md](../discord/connection.md#permissions)):
 
 | State | Reaction | When |
 |---|---|---|
@@ -205,7 +207,7 @@ These complete the Discord-side steps in [connection.md](../discord/connection.m
 - per inbound part, keyed by origin and part index, the work done and each send's nonce, marker, message ID or uncertain state ([Crash safety](#crash-safety));
 - each surface's owner and render revision, and pending interactions ([connection.md](../discord/connection.md#recording-before-answering));
 - the store ID, link ID and pending inbound records;
-- each room's thread and session, also after it closed ([Rooms](#rooms));
+- each room's thread and opener, also after it closed, and its current members in joining order ([Rooms](#rooms));
 - the `custom_id` table ([renderer.md](../discord/renderer.md#conversion-rules));
 - the Gateway session for Resume and the last seen message per place for gap filling ([connection.md](../discord/connection.md#filling-gaps)).
 

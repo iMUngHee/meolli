@@ -226,6 +226,20 @@ pub struct Receipt {
     pub files: BTreeMap<String, Snowflake>,
 }
 
+/// The message a Discord reply points to. A forward is not a reply.
+#[derive(Debug, serde::Deserialize)]
+pub struct ReplyReference {
+    pub message_id: Option<Snowflake>,
+}
+
+impl ReplyReference {
+    /// Only a reply identifies a recipient. Other messages can reference posts too.
+    #[must_use]
+    pub fn target(kind: u8, reference: Option<&Self>) -> Option<Snowflake> {
+        reference.filter(|_| kind == 19).and_then(|r| r.message_id)
+    }
+}
+
 /// A previously posted Discord message confirmed to belong to this bot.
 #[derive(Debug)]
 pub struct EditableMessage {

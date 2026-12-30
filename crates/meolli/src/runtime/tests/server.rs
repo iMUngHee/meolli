@@ -130,8 +130,8 @@ fn a_channel_finds_the_session_it_is_named_after() {
     // Two sessions share this project, and the third is the one spoken to last.
     harness.world.say(PROJECT + 2, "for one of them");
     assert_eq!(received(&harness, "for one of them").0, "third");
-    harness.world.say(PROJECT, "agent: for you");
-    assert_eq!(received(&harness, "agent: for you").0, AGENT);
+    harness.world.say(PROJECT, "@agent for you");
+    assert_eq!(received(&harness, "@agent for you").0, AGENT);
     harness.world.say(PROJECT + 2, "for the other one");
     assert_eq!(received(&harness, "for the other one").0, AGENT);
 }

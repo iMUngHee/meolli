@@ -94,7 +94,7 @@ impl Store {
         let transaction = connection.transaction()?;
         let version: u32 =
             transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if version > 7 {
+        if version > 8 {
             return Err(Error::Schema(version));
         }
         if version == 0 {
@@ -117,7 +117,10 @@ impl Store {
         }
         if version < 7 {
             transaction.execute_batch(include_str!("speaker-schema.sql"))?;
-            transaction.pragma_update(None, "user_version", 7)?;
+        }
+        if version < 8 {
+            transaction.execute_batch(include_str!("membership-schema.sql"))?;
+            transaction.pragma_update(None, "user_version", 8)?;
         }
         transaction.commit()?;
         Ok(Self { connection })

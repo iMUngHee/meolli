@@ -279,3 +279,51 @@ fn a_handover_binds_the_thread_together_with_the_mail() {
     );
     assert_eq!(store.notices(&[], 10).unwrap().len(), 1);
 }
+
+#[test]
+fn copies_survive_restart_without_creating_more_reactions() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("discord.sqlite");
+    let mut store = Store::open(&path).unwrap();
+    let identity = RelayIdentity {
+        local_store: "local".into(),
+        pager_store: "remote".into(),
+        link: "link".into(),
+    };
+    store.install_relay(&identity).unwrap();
+    store
+        .commit_dispatch(DispatchCommit {
+            record: Some(&Record {
+                origin: "321".into(),
+                place: "123".into(),
+                body: json!({"text":"hello"}),
+            }),
+            ..DispatchCommit::default()
+        })
+        .unwrap();
+    let mail = RelayMail {
+        origin: "321",
+        from: "c123",
+        to: "first",
+        label: "Owner",
+        body: "answer",
+        handover: None,
+    };
+    let copies = [("second", "copy"), ("third", "copy")];
+    assert!(store.stage_conversation(&identity, &mail, &copies).unwrap());
+    let batch = store.relay_mail(4).unwrap();
+    assert_eq!(batch.len(), 3);
+    drop(store);
+    let mut store = Store::open(&path).unwrap();
+    assert!(!store.stage_conversation(&identity, &mail, &copies).unwrap());
+    assert_eq!(store.relay_mail(4).unwrap(), batch);
+    for seq in 1..=3 {
+        store.finish_relay_mail(seq, "sent", 100, None).unwrap();
+    }
+    store.advance_replies("c123", "third").unwrap();
+    let states = store.pending_replies(101, 4).unwrap();
+    assert_eq!(states.len(), 1);
+    assert_eq!(states[0].desired, "sent");
+    store.advance_replies("c123", "first").unwrap();
+    assert_eq!(store.pending_replies(101, 4).unwrap()[0].desired, "active");
+}

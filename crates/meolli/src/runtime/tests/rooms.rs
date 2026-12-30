@@ -1,4 +1,4 @@
-//! Rooms: a session's own thread while its user is away.
+//! Rooms: shared threads while the user is away.
 
 use std::time::Duration;
 
@@ -314,4 +314,191 @@ fn a_worktree_goes_by_its_project() {
     for root in ["/src/api", "/src/api/", "/src/api/.agents/worktrees/fix"] {
         assert_eq!(project(root), "api");
     }
+}
+
+#[test]
+fn a_shared_room_has_one_responder_and_private_addresses() {
+    let mut harness = Harness::started();
+    let room = harness.room(AGENT, "opening words");
+    harness.delivered(harness.mail(HELPER, &format!("away-c{room}"), "I joined."));
+    harness.delivered(harness.mail(HELPER, &format!("c{room}"), "A second update."));
+    assert!(harness.shows(room, "A second update."));
+    let speakers = harness.world.speakers(room);
+    for member in [AGENT, HELPER] {
+        assert!(speakers.iter().any(|name| name == member));
+    }
+    harness.stop();
+    harness.start();
+    harness.settle();
+    harness.world.say(room, "tell me what changed");
+    harness.world.say(room, "your part @helper야?");
+    harness.quoted("your part @helper야?");
+    harness.settle();
+    assert_eq!(harness.recipients("tell me what changed"), [AGENT, HELPER]);
+    assert_eq!(harness.recipients("your part @helper야?"), [HELPER]);
+    for mail in harness.inbox() {
+        let body = mail["body"].as_str().unwrap();
+        if body.contains("> tell me what changed") {
+            assert!(body.contains(MARK));
+            assert_eq!(
+                body.starts_with("meolli copy: agent answers by default."),
+                mail["to"] == HELPER
+            );
+        }
+    }
+}
+
+#[test]
+fn an_outsider_cannot_post_or_receive_the_users_words() {
+    let harness = Harness::started();
+    let room = harness.room(AGENT, "opening words");
+    harness.refused(harness.mail(HELPER, &format!("c{room}"), "Can I write?"));
+    harness.world.say(room, "still private @helper");
+    harness.quoted("still private @helper");
+    harness.settle();
+    assert_eq!(harness.recipients("still private @helper"), [AGENT]);
+    assert!(harness.shows(room, "not in this room"));
+}
+
+#[test]
+fn three_sessions_share_until_the_last_one_leaves() {
+    let mut harness = Harness::new();
+    std::fs::write(harness.path("agents"), "agent\nhelper\nthird\n").unwrap();
+    harness.start();
+    harness.settle();
+    let room = harness.room(AGENT, "opening words");
+    for name in [HELPER, "third"] {
+        harness.delivered(harness.mail(name, &format!("away-c{room}"), "Joining you."));
+    }
+    harness.world.say(room, "hello @helper @third");
+    harness
+        .world
+        .say(room, "ask helper about mail@third.com and <@123>");
+    harness.quoted("ask helper about mail@third.com and <@123>");
+    harness.settle();
+    assert_eq!(
+        harness.recipients("hello @helper @third"),
+        [HELPER, "third"]
+    );
+    assert_eq!(
+        harness.recipients("ask helper about mail@third.com and <@123>"),
+        [AGENT, HELPER, "third"]
+    );
+    let back = format!("back-c{room}");
+    harness.delivered(harness.mail(AGENT, &back, "Done here."));
+    assert!(!harness.world.archived().contains(&room));
+    harness.refused(harness.mail(AGENT, &format!("c{room}"), "late note"));
+    harness.roster("helper gone\nthird live\nagent live");
+    harness.world.say(room, "who is left?");
+    assert_eq!(harness.quoted("who is left?")["to"], "third");
+    harness.delivered(harness.mail("third", &back, "Done too."));
+    assert!(harness.world.archived().contains(&room));
+    harness.refused(harness.mail(HELPER, &format!("away-c{room}"), "back again"));
+}
+
+#[test]
+fn replies_find_the_speaker_of_a_surface_and_each_part_of_a_long_message() {
+    let harness = Harness::started();
+    let room = harness.room(AGENT, "opening words");
+    let address = format!("c{room}");
+    harness.delivered(harness.mail(HELPER, &format!("away-{address}"), "I joined."));
+    harness.delivered(harness.mail(HELPER, &address, &create("board")));
+    harness.delivered(harness.mail(
+        HELPER,
+        &address,
+        &format!("start {} finish", "a".repeat(6000)),
+    ));
+    for target in ["board is open", "start ", " finish"] {
+        let id = harness.find(room, target).unwrap();
+        let answer = format!("reply to {id}");
+        harness.world.reply(room, id, &answer);
+        assert_eq!(harness.quoted(&answer)["to"], HELPER);
+        harness.settle();
+        assert_eq!(harness.recipients(&answer), [HELPER]);
+    }
+}
+
+#[test]
+fn a_reply_finds_its_session_even_when_the_bot_posted_for_it() {
+    let harness = Harness::started();
+    harness.world.fault(Fault::refuse(
+        "GET",
+        format!("/channels/{HOME}/webhooks"),
+        403,
+        50_013,
+    ));
+    let room = harness.room(AGENT, "opening words");
+    harness.delivered(harness.mail(
+        HELPER,
+        &format!("away-c{room}"),
+        "A post without a webhook.",
+    ));
+    let post = harness.find(room, "A post without a webhook.").unwrap();
+    harness.world.reply(room, post, "this one");
+    assert_eq!(harness.quoted("this one")["to"], HELPER);
+}
+
+#[test]
+fn leaving_keeps_other_members_and_their_surfaces() {
+    let mut harness = Harness::new();
+    harness.people.push(OTHER);
+    harness.start();
+    harness.settle();
+    let room = harness.room(AGENT, "opening words");
+    let address = format!("c{room}");
+    let join = format!("away-{address}");
+    harness.delivered(harness.mail(HELPER, &join, "Joining you."));
+    harness.until("joining is visible", || {
+        harness.shows(room, "helper joined this room")
+    });
+    harness.delivered(harness.mail(HELPER, &join, "Another word."));
+    harness
+        .world
+        .say_as(OTHER, room, "from a different account");
+    harness.delivered(harness.mail(AGENT, &address, &create("first")));
+    harness.delivered(harness.mail(HELPER, &address, &create("second")));
+    let first = harness.find(room, "first is open").unwrap();
+    let second = harness.find(room, "second is open").unwrap();
+    harness.delivered(harness.mail(AGENT, &format!("back-{address}"), "All done."));
+    assert!(!harness.world.archived().contains(&room));
+    let posts = harness.world.posts(room);
+    let controls =
+        |id| &posts.iter().find(|(key, _)| *key == id).unwrap().1[1]["components"][0]["disabled"];
+    assert_eq!(controls(first), true);
+    assert_ne!(controls(second), true);
+    harness
+        .world
+        .click(room, second, &harness.control_in(room, second));
+    harness.until("the member still gets presses", || {
+        harness.inbox().iter().any(|mail| {
+            mail["to"] == HELPER && mail["body"].as_str().unwrap().contains("your user pressed")
+        })
+    });
+    assert_eq!(
+        harness.recipients("from a different account"),
+        [AGENT, HELPER]
+    );
+    assert!(harness.inbox().iter().all(|mail| {
+        let text = mail["body"].as_str().unwrap();
+        !text.contains("> from a different account") || !text.contains(MARK)
+    }));
+    harness.world.say(room, "still here");
+    assert_eq!(harness.quoted("still here")["to"], HELPER);
+}
+
+#[test]
+fn a_session_cannot_join_two_rooms_or_leave_another_sessions_room() {
+    let harness = Harness::started();
+    let first = harness.room(AGENT, "first room");
+    let second = harness.room(HELPER, "second room");
+    harness.refused(harness.mail(HELPER, &format!("away-c{first}"), "May I join?"));
+    harness.refused(harness.mail(HELPER, &format!("back-c{first}"), "Goodbye"));
+    harness.world.say(first, "hello there");
+    assert_eq!(harness.quoted("hello there")["to"], AGENT);
+    harness.delivered(harness.mail(HELPER, &format!("back-c{second}"), "Leaving now"));
+    harness.delivered(harness.mail(HELPER, &format!("away-c{first}"), "Now I can join."));
+    harness.world.say(first, "hello again");
+    harness.quoted("hello again");
+    harness.settle();
+    assert_eq!(harness.recipients("hello again"), [AGENT, HELPER]);
 }

@@ -20,6 +20,17 @@ pub struct PendingSend {
 }
 
 impl Store {
+    /// The session that posted the message being answered, in this place only.
+    ///
+    /// # Errors
+    /// A SQLite read failure.
+    pub fn speaker_of(&self, place: &str, message: &str) -> Result<Option<String>, Error> {
+        Ok(self.connection.query_row(
+            "SELECT COALESCE(speaker, fallback_speaker) FROM sends WHERE place = ?1 AND message = ?2 AND (speaker IS NOT NULL OR fallback_speaker IS NOT NULL)",
+            params![place, message], |row| row.get(0),
+        ).optional()?)
+    }
+
     /// Reads an existing reserved send.
     ///
     /// # Errors
@@ -116,7 +127,7 @@ impl Store {
     /// A SQLite write failure.
     pub fn drop_speaker(&self, marker: u32) -> Result<(), Error> {
         self.connection.execute(
-            "UPDATE sends SET speaker = NULL, attempted_ms = NULL
+            "UPDATE sends SET fallback_speaker = COALESCE(speaker, fallback_speaker), speaker = NULL, attempted_ms = NULL
              WHERE marker = ?1 AND message IS NULL",
             [marker],
         )?;

@@ -99,6 +99,20 @@ impl Store {
         identity: &RelayIdentity,
         mail: &RelayMail<'_>,
     ) -> Result<bool, Error> {
+        self.stage_conversation(identity, mail, &[])
+    }
+
+    /// Gives each recipient a durable sequence in one transaction. Only the first
+    /// packet uses the source's origin, so it alone drives the reply reaction.
+    ///
+    /// # Errors
+    /// A SQLite or serialization failure.
+    pub fn stage_conversation(
+        &mut self,
+        identity: &RelayIdentity,
+        mail: &RelayMail<'_>,
+        copies: &[(&str, &str)],
+    ) -> Result<bool, Error> {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -110,18 +124,28 @@ impl Store {
         if exists {
             return Ok(false);
         }
-        let sequence = next_sequence(&transaction)?;
-        let packet = json!({
-            "v":1, "kind":"msg",
-            "link":{"store":identity.local_store,"id":identity.link,"seq":sequence},
-            "origin":{"store":identity.local_store,"id":sequence},
-            "dst_store":identity.pager_store,"from":mail.from,"to":mail.to,
-            "label":mail.label,"body":mail.body,"hop":0,
-        });
-        transaction.execute(
-            "INSERT INTO relay_outgoing (origin, sequence, packet) VALUES (?1, ?2, ?3)",
-            params![mail.origin, sequence, serde_json::to_string(&packet)?],
-        )?;
+        for (index, (to, body)) in std::iter::once((mail.to, mail.body))
+            .chain(copies.iter().copied())
+            .enumerate()
+        {
+            let origin = if index == 0 {
+                mail.origin.to_owned()
+            } else {
+                format!("copy:{index}:{}", mail.origin)
+            };
+            let sequence = next_sequence(&transaction)?;
+            let packet = json!({
+                "v":1, "kind":"msg",
+                "link":{"store":identity.local_store,"id":identity.link,"seq":sequence},
+                "origin":{"store":identity.local_store,"id":sequence},
+                "dst_store":identity.pager_store,"from":mail.from,"to":to,
+                "label":mail.label,"body":body,"hop":0,
+            });
+            transaction.execute(
+                "INSERT INTO relay_outgoing (origin, sequence, packet) VALUES (?1, ?2, ?3)",
+                params![origin, sequence, serde_json::to_string(&packet)?],
+            )?;
+        }
         if let Some(notice) = mail.handover {
             put_notice(&transaction, notice)?;
             put_binding(&transaction, &notice.place, mail.to)?;

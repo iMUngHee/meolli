@@ -439,18 +439,19 @@ impl Surfaces {
         Ok(())
     }
 
-    /// Ends every surface in a place and shows that at once.
+    /// Ends a departing member's surfaces, or every surface when the room closes.
     pub(super) fn end_place(
         &self,
         store: &mut Store,
         discord: &DiscordClient,
         place: Snowflake,
+        owner: Option<&str>,
     ) -> Result<()> {
         let place = place.to_string();
         let scopes: Vec<_> = self
             .board()
             .keys()
-            .filter(|scope| scope.place == place)
+            .filter(|scope| scope.place == place && owner.is_none_or(|name| name == scope.owner))
             .cloned()
             .collect();
         for scope in scopes {

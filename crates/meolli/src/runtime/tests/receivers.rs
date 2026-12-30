@@ -37,8 +37,8 @@ fn a_new_conversation_goes_to_the_session_that_was_active_last() {
 #[test]
 fn a_new_conversation_stays_with_the_session_a_person_wrote_to_last() {
     let harness = Harness::started();
-    harness.world.say(HOME, "helper: a request");
-    received_by(&harness, "helper: a request", HELPER);
+    harness.world.say(HOME, "@helper a request");
+    received_by(&harness, "@helper a request", HELPER);
     harness.world.say(HOME, "another topic");
     received_by(&harness, "another topic", HELPER);
     harness.roster("agent live\nhelper gone");
@@ -47,12 +47,32 @@ fn a_new_conversation_stays_with_the_session_a_person_wrote_to_last() {
 }
 
 #[test]
+fn an_ordinary_thread_uses_replies_before_mentions_and_treats_a_colon_as_text() {
+    let harness = Harness::started();
+    let thread = harness.world.say(HOME, "a topic");
+    received_by(&harness, "a topic", AGENT);
+    harness.world.say(thread, "helper: plain text");
+    received_by(&harness, "helper: plain text", AGENT);
+    harness.delivered(harness.mail(HELPER, &format!("c{thread}"), "my part"));
+    let post = harness.find(thread, "my part").unwrap();
+    harness.world.reply(thread, post, "tell @agent later");
+    received_by(&harness, "tell @agent later", HELPER);
+    harness.world.say(thread, "both @agent @helper");
+    harness.until("both recipients", || {
+        harness.recipients("both @agent @helper").len() == 2
+    });
+    harness.settle();
+    assert_eq!(harness.recipients("tell @agent later"), [HELPER]);
+    assert_eq!(harness.recipients("both @agent @helper"), [AGENT, HELPER]);
+}
+
+#[test]
 fn a_thread_keeps_its_session_until_that_ends() {
     let harness = Harness::started();
     let thread = harness.world.say(HOME, "a topic");
     received_by(&harness, "a topic", AGENT);
-    harness.world.say(HOME, "helper: something else");
-    received_by(&harness, "helper: something else", HELPER);
+    harness.world.say(HOME, "@helper something else");
+    received_by(&harness, "@helper something else", HELPER);
     harness.roster("helper live\nagent unknown");
     harness.world.say(thread, "more on the topic");
     received_by(&harness, "more on the topic", AGENT);
@@ -120,12 +140,12 @@ fn a_person_learns_that_no_session_is_running() {
 fn a_message_for_an_ended_session_goes_to_nobody_else() {
     let harness = Harness::started();
     harness.roster("agent live\nhelper gone");
-    let thread = harness.world.say(HOME, "helper: only you know this");
+    let thread = harness.world.say(HOME, "@helper only you know this");
     harness.until("the thread says so", || {
         harness.shows(thread, "helper has ended, so nobody received this.")
     });
     harness.settle();
-    assert_eq!(receiver(&harness, "helper: only you know this"), None);
+    assert_eq!(receiver(&harness, "@helper only you know this"), None);
 }
 
 #[test]

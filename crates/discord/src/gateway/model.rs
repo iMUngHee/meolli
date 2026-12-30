@@ -64,6 +64,7 @@ impl fmt::Debug for MessageNonce {
 /// A newly received message.
 #[derive(Deserialize)]
 pub struct MessageCreate {
+    pub message_reference: Option<crate::ReplyReference>,
     pub id: Snowflake,
     pub channel_id: Snowflake,
     pub guild_id: Option<Snowflake>,

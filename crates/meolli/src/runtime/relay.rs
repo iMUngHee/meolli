@@ -21,6 +21,7 @@ use sha2::{Digest, Sha256};
 
 use super::backoff::Backoff;
 use super::outbound::{Nudge, Places};
+use super::recipients::{mentions, replied_to};
 use super::relay_delivery::{Delivery, deliver, show_replies};
 use super::rooms::{self, Destination, called, destination};
 use super::surface::Surfaces;
@@ -52,6 +53,7 @@ pub(crate) struct Bridge {
 /// Who receives what a person wrote, and what the place shows about it.
 enum Choice {
     Known(String),
+    Group(Vec<String>),
     Changed(String, String),
     Nobody(String),
 }
@@ -247,7 +249,7 @@ impl Bridge {
             place: address.to_string(),
             text,
         };
-        let (receiver, handover) = if let Some(owner) = queued.body["to"].as_str() {
+        let (receivers, handover) = if let Some(owner) = queued.body["to"].as_str() {
             if let Some(name) = queued.body["surface"].as_str()
                 && self.ended(owner)?
             {
@@ -255,16 +257,19 @@ impl Bridge {
                 store.refuse_record(&queued.origin, &owner_gone(queued))?;
                 return Ok(());
             }
-            (owner.to_owned(), None)
+            (vec![owner.to_owned()], None)
         } else {
             let choice = match &room {
-                Some(room) => self.occupant(store, discord, room)?,
-                None => self.receiver(store, discord, place, address, text)?,
+                Some(room) => self.occupants(store, discord, surfaces, room, queued)?,
+                None => self.receiver(store, discord, place, address, queued)?,
             };
             match choice {
-                Choice::Known(receiver) => (receiver, None),
+                Choice::Known(receiver) => (vec![receiver], None),
+                Choice::Group(names) => (names, None),
                 // Smaller than what the session itself says.
-                Choice::Changed(receiver, text) => (receiver, Some(notice(format!("-# {text}")))),
+                Choice::Changed(receiver, text) => {
+                    (vec![receiver], Some(notice(format!("-# {text}"))))
+                }
                 Choice::Nobody(text) => {
                     store.refuse_record(&queued.origin, &notice(text))?;
                     return Ok(());
@@ -282,23 +287,44 @@ impl Bridge {
             ),
         };
         body.push_str(remark);
-        let owner = discord.dm_owner().map(|owner| owner.to_string());
-        if queued.body["author_id"].as_str() == owner.as_deref()
-            && owner.is_some()
-            && room.is_some_and(|room| !room.closed && room.owner == receiver)
-        {
-            body = from_room(&body, queued.body["to"].is_string());
+        let Some((receiver, others)) = receivers.split_first() else {
+            return Err("a delivery needs a recipient".into());
+        };
+        if let Some(room) = &room {
+            let members = store.room_members(&room.place, Some(&queued.origin))?;
+            if !receivers.iter().all(|name| members.contains(name)) {
+                store.refuse_record(
+                    &queued.origin,
+                    &notice("The session has left this room.".into()),
+                )?;
+                return Ok(());
+            }
+            if let Some(owner) = discord.dm_owner()
+                && queued.body["author_id"].as_str() == Some(&owner.to_string())
+            {
+                body = from_room(&body, queued.body["to"].is_string());
+            }
         }
-        store.stage_relay_mail(
+        let copy = if others.is_empty() {
+            String::new()
+        } else {
+            meolli_agent::conversation_copy(&body, receiver)
+        };
+        let copies: Vec<_> = others
+            .iter()
+            .map(|name| (name.as_str(), copy.as_str()))
+            .collect();
+        store.stage_conversation(
             &self.identity,
             &RelayMail {
                 origin: &queued.origin,
                 from: &format!("c{address}"),
-                to: &receiver,
+                to: receiver,
                 label: &format!("{author} (Discord)"),
                 body: &body,
                 handover: handover.as_ref(),
             },
+            &copies,
         )?;
         Ok(())
     }
@@ -312,22 +338,60 @@ impl Bridge {
             .any(|session| session.name == name && session.presence == Presence::Gone))
     }
 
-    /// The session of a room receives everything in it, and nobody takes its place.
-    fn occupant(&self, store: &mut Store, discord: &DiscordClient, room: &Room) -> Result<Choice> {
-        let owner = &room.owner;
+    fn occupants(
+        &self,
+        store: &mut Store,
+        discord: &DiscordClient,
+        surfaces: &Surfaces,
+        room: &Room,
+        queued: &Queued,
+    ) -> Result<Choice> {
         if room.closed {
             return Ok(Choice::Nobody(
                 "This room is closed, so nobody received this. Write in the channel above it instead."
                     .into(),
             ));
         }
-        if self.ended(owner)? {
-            rooms::close(store, discord, room)?;
+        if let Some(last) = rooms::prune(&self.pager, store, discord, surfaces, room)? {
             return Ok(Choice::Nobody(format!(
-                "{owner} has ended, so nobody received this. This room is closed."
+                "{last} has ended, so nobody received this. This room is closed."
             )));
         }
-        Ok(Choice::Known(owner.clone()))
+        let members = store.room_members(&room.place, Some(&queued.origin))?;
+        if members.is_empty() {
+            return Ok(Choice::Nobody(
+                "Nobody in this room could receive the earlier message.".into(),
+            ));
+        }
+        let names: Vec<_> = members.iter().map(String::as_str).collect();
+        let reply = replied_to(store, queued)?;
+        let targets = if let Some(speaker) = &reply {
+            vec![speaker.as_str()]
+        } else {
+            mentions(queued.body["text"].as_str().unwrap_or_default(), &names)
+        };
+        let missing: Vec<_> = targets
+            .iter()
+            .copied()
+            .filter(|name| !names.contains(name))
+            .collect();
+        if !missing.is_empty() {
+            store.post_notice(&Notice {
+                origin: format!("missing:{}", queued.origin),
+                place: room.place.clone(),
+                text: format!(
+                    "-# {} not in this room. Everyone here received the message.",
+                    missing.join(", ")
+                ),
+            })?;
+        }
+        Ok(Choice::Group(
+            if targets.is_empty() || !missing.is_empty() {
+                members
+            } else {
+                targets.into_iter().map(str::to_owned).collect()
+            },
+        ))
     }
 
     /// Chooses the session that receives what a person wrote in a place.
@@ -339,21 +403,31 @@ impl Bridge {
         discord: &DiscordClient,
         place: Snowflake,
         address: Snowflake,
-        text: &str,
+        queued: &Queued,
     ) -> Result<Choice> {
         let mut sessions = self.pager.sessions()?;
         sessions.retain(|session| is_alias(&session.name));
         let find = |name: &str| sessions.iter().find(|session| session.name == name);
-        // Any word before a colon looks like an alias.
-        if let Some(named) = text.split_once(':').and_then(|(name, _)| find(name)) {
-            return Ok(if named.presence == Presence::Gone {
-                Choice::Nobody(format!(
-                    "{} has ended, so nobody received this.",
-                    named.name
-                ))
-            } else {
-                Choice::Known(named.name.clone())
-            });
+        let names: Vec<_> = sessions.iter().map(|s| s.name.as_str()).collect();
+        let reply = replied_to(store, queued)?;
+        let targets = match &reply {
+            Some(alias) => vec![alias.as_str()],
+            None => mentions(queued.body["text"].as_str().unwrap_or_default(), &names),
+        };
+        let mut selected = Vec::new();
+        for target in targets {
+            if let Some(named) = find(target) {
+                if named.presence == Presence::Gone {
+                    return Ok(Choice::Nobody(format!(
+                        "{} has ended, so nobody received this.",
+                        named.name
+                    )));
+                }
+                selected.push(named.name.clone());
+            }
+        }
+        if !selected.is_empty() {
+            return Ok(Choice::Group(selected));
         }
         let bound = store.thread_receiver(&address.to_string())?;
         let listed = bound.as_deref().and_then(find);
@@ -592,8 +666,21 @@ fn deliver_one(
             store.advance_replies(&format!("c{place}"), sender)?;
         }
         if closing {
+            let address = place.to_string();
+            if let (Some(sender), Some(room)) = (&record.from, store.room(&address)?) {
+                rooms::prune(pager, store, discord, surfaces, &room)?;
+                let members = store.room_members(&address, None)?;
+                if members.iter().any(|name| name != sender) {
+                    surfaces.end_place(store, discord, place, Some(sender))?;
+                    store.leave_room(&address, sender)?;
+                    return Ok(Terminal {
+                        status: Status::Imported,
+                        reason: None,
+                    });
+                }
+            }
             // Anything posted or edited after the archiving would bring the thread back.
-            surfaces.end_place(store, discord, place)?;
+            surfaces.end_place(store, discord, place, None)?;
             show_replies(store, discord)?;
             discord.archive_thread(place)?;
             if let Some(room) = store.room(&place.to_string())? {

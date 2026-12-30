@@ -119,7 +119,7 @@ The document covers:
 - how to read the action and error formats below;
 - how to attach files ([renderer.md](../discord/renderer.md#files));
 - how to build a screen that a person moves in without the session ([catalog.md](../discord/catalog.md#controls-that-need-no-answer)), with a second example;
-- when to open and close a room, that every answer goes there while it is open, and what a message from the user in it means ([relay-peer.md](../pager/relay-peer.md#rooms));
+- when to open, join or leave a room, who answers, and how to recognize the user’s messages ([relay-peer.md](../pager/relay-peer.md#rooms));
 - conventions for surface IDs (unique within the session's own surfaces in one conversation; meolli scopes them by owner and place, [relay-peer.md](../pager/relay-peer.md#surface-ownership)) and for reusing a surface instead of creating a new one when updating status;
 - that pager may show only the first 280 characters of a message (marked truncated), and that the full message must be read with `msg_list` before acting on an action or error;
 - that a `FileUpload` value must be read by its `Modal.action` context or the surface must set `sendDataModel`, and that attachment URLs expire, so files are fetched promptly and a person is asked to upload again if a URL has expired.
@@ -185,8 +185,10 @@ Attachment: https://cdn.discordapp.com/attachments/.../report.txt
 A message or action that the session's own user wrote in the session's open room ([relay-peer.md](../pager/relay-peer.md#rooms)) has a second line:
 
 ```text
-meolli room: your user wrote this in the room you opened.
+meolli room: your user wrote this in your room.
 ```
+
+When several sessions receive one message, copies start with `meolli copy: <alias> answers by default.` on the first line. Other recipients answer only when addressed or asked about their work.
 
 For an action the line says `pressed` instead of `wrote`, because the values in it may come from other people.
 
