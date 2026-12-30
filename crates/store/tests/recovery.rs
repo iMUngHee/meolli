@@ -295,7 +295,7 @@ fn version_seven_keeps_open_rooms_speakers_and_surfaces() {
     drop(old);
     for _ in 0..2 {
         let store = Store::open(&path).unwrap();
-        assert_eq!(store.room_of("agent").unwrap().unwrap().place, "201");
+        assert_eq!(store.room_of("agent", None).unwrap().unwrap().place, "201");
         assert_eq!(store.room_members("201", None).unwrap(), ["agent"]);
         assert_eq!(
             store.room_members("200", None).unwrap(),
@@ -317,7 +317,7 @@ fn version_seven_keeps_open_rooms_speakers_and_surfaces() {
 fn a_rejoining_session_cannot_receive_earlier_queued_messages() {
     let dir = tempdir().unwrap();
     let mut store = Store::open(&dir.path().join("discord.sqlite")).unwrap();
-    store.open_room("14", "agent", "open").unwrap();
+    store.open_room("14", "agent", "open", None).unwrap();
     for id in ["first", "again"] {
         store
             .commit_dispatch(DispatchCommit {
@@ -331,10 +331,16 @@ fn a_rejoining_session_cannot_receive_earlier_queued_messages() {
             text: "joined".into(),
         };
         let address = record(&format!("address:{id}"));
-        assert!(store.join_room("helper", &notice, &address).unwrap());
-        assert_eq!(store.room_members("14", Some(id)).unwrap(), ["agent"]);
+        assert!(
+            store
+                .join_room("helper", None, 10, &notice, &address)
+                .unwrap()
+        );
+        assert_eq!(store.room_members("14", Some((id, 11))).unwrap(), ["agent"]);
         assert_eq!(
-            store.room_members("14", Some(&address.origin)).unwrap(),
+            store
+                .room_members("14", Some((&address.origin, 11)))
+                .unwrap(),
             ["agent", "helper"]
         );
         if id == "first" {
@@ -342,7 +348,9 @@ fn a_rejoining_session_cannot_receive_earlier_queued_messages() {
         }
     }
     assert_eq!(
-        store.room_members("14", Some("address:first")).unwrap(),
+        store
+            .room_members("14", Some(("address:first", 11)))
+            .unwrap(),
         ["agent"]
     );
 }

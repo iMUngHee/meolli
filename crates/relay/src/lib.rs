@@ -145,6 +145,24 @@ impl Pager {
     ///
     /// The process failed or its table has an unknown format.
     pub fn sessions(&self) -> Result<Vec<Session>, RelayError> {
+        let mut sessions = None;
+        let execution = self.finite(&["who", "--json"], &[], |line| {
+            if sessions.is_some() {
+                return Err(());
+            }
+            sessions = Some(roster::from_json(line)?);
+            Ok(())
+        })?;
+        // The pinned pager rejects --json with status 1 and no stdout.
+        // Never reinterpret malformed JSON as a legacy roster.
+        if !matches!(
+            (execution.exit, execution.read),
+            (Exit::Code(Some(1)), ReadEnd::Clean)
+        ) || sessions.is_some()
+        {
+            execution.require_complete()?;
+            return sessions.ok_or(RelayError::Protocol);
+        }
         let mut table = roster::Table::default();
         let execution = self.finite(&["who"], &[], |line| table.read(line))?;
         execution.require_complete()?;

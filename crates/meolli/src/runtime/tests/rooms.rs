@@ -294,7 +294,7 @@ fn a_late_failure_does_not_wake_a_closed_room() {
     harness.world.add_thread(500);
     harness.world.archive_thread(500);
     let mut store = Store::open(&harness.path("rooms.sqlite")).unwrap();
-    store.open_room("500", AGENT, "opening").unwrap();
+    store.open_room("500", AGENT, "opening", None).unwrap();
     store.close_room("500").unwrap();
     let state = ReplyState {
         origin: "501".into(),
@@ -501,4 +501,144 @@ fn a_session_cannot_join_two_rooms_or_leave_another_sessions_room() {
     harness.quoted("hello again");
     harness.settle();
     assert_eq!(harness.recipients("hello again"), [AGENT, HELPER]);
+}
+
+#[test]
+fn goodbye_errors_still_reach_the_departing_session() {
+    let harness = Harness::started();
+    let room = harness.room(AGENT, "opening words");
+    harness.delivered(harness.mail(
+        AGENT,
+        &format!("back-c{room}"),
+        "goodbye\n<a2ui-json>{bad}</a2ui-json>",
+    ));
+    harness.settle();
+    assert!(harness.inbox().iter().any(|mail| {
+        let body = mail["body"].as_str().unwrap();
+        mail["to"] == AGENT && body.starts_with("meolli error") && !body.contains(MARK)
+    }));
+}
+
+#[test]
+fn goodbye_does_not_require_a_working_roster() {
+    let harness = Harness::started();
+    let room = harness.room(AGENT, "opening words");
+    harness.roster("agent invalid");
+    let bye = harness.mail(AGENT, &format!("back-c{room}"), "goodbye");
+    let next = harness.mail(HELPER, "home", "another delivery");
+    harness.delivered(bye);
+    harness.delivered(next);
+    assert!(harness.world.archived().contains(&room));
+    assert!(harness.shows(HOME, "another delivery"));
+}
+
+#[test]
+fn shared_routing_prefers_a_listed_responder() {
+    let harness = Harness::started();
+    let room = harness.room(AGENT, "opening words");
+    harness.delivered(harness.mail(HELPER, &format!("away-c{room}"), "joining"));
+    harness.roster("helper live");
+    harness.world.say(room, "who answers?");
+    assert_eq!(harness.quoted("who answers?")["to"], HELPER);
+    harness.settle();
+    assert_eq!(harness.recipients("who answers?"), [HELPER, AGENT]);
+}
+
+#[test]
+fn shared_routing_checks_when_the_person_wrote_before_each_join() {
+    let harness = Harness::started();
+    let room = harness.room(AGENT, "opening words");
+    for text in ["before joining", "while absent"] {
+        let id = harness.world.id(Duration::ZERO);
+        harness.delivered(harness.mail(HELPER, &format!("away-c{room}"), "joining"));
+        harness.world.dispatch(
+            "MESSAGE_CREATE",
+            json!({
+                "id":id.to_string(), "channel_id":room.to_string(),
+                "guild_id":meolli_discord_fake::world::GUILD.to_string(),
+                "author":{"id":PERSON.to_string(),"username":"person"}, "content":text
+            }),
+        );
+        assert!(harness.marked(text));
+        harness.settle();
+        assert_eq!(harness.recipients(text), [AGENT]);
+        harness.delivered(harness.mail(HELPER, &format!("back-c{room}"), "bye"));
+    }
+}
+
+#[test]
+fn shared_routing_counts_a_renamed_member_once() {
+    let harness = Harness::started();
+    harness.roster("agent live /work/project one");
+    let room = harness.room(AGENT, "opening words");
+    std::fs::write(harness.path("agents"), "agent\nrenamed\n").unwrap();
+    harness.roster("renamed live /work/project one");
+    harness.delivered(harness.mail("renamed", &format!("away-c{room}"), "new name"));
+    harness.world.say(room, "only once");
+    harness.quoted("only once");
+    harness.settle();
+    assert_eq!(harness.recipients("only once"), ["renamed"]);
+    harness.delivered(harness.mail("renamed", &format!("back-c{room}"), "bye"));
+    assert!(harness.world.archived().contains(&room));
+}
+
+#[test]
+fn shared_routing_skips_links_code_and_package_names() {
+    let harness = Harness::started();
+    let room = harness.room(AGENT, "opening words");
+    harness.delivered(harness.mail(HELPER, &format!("away-c{room}"), "joining"));
+    let plain = [
+        "https://medium.com/@helper/post",
+        "https://www.youtube.com/@mkbhd",
+        "try `@helper` and `call @helper now`",
+        "example:\n```sh\ncall @helper\n```",
+    ];
+    for text in plain {
+        harness.world.say(room, text);
+    }
+    let request = "(@helper) npm i @types/node";
+    harness.world.say(room, request);
+    harness.quoted(request);
+    harness.settle();
+    for text in plain {
+        assert_eq!(
+            harness.recipients(text.lines().next().unwrap()),
+            [AGENT, HELPER]
+        );
+    }
+    assert_eq!(harness.recipients(request), [HELPER]);
+    assert!(!harness.shows(room, "not in this room"));
+    let mixed = "@missing @helper";
+    harness.world.say(room, mixed);
+    harness.quoted(mixed);
+    harness.settle();
+    assert_eq!(harness.recipients(mixed), [HELPER]);
+    harness.until("missing name is shown", || {
+        harness.shows(room, "missing not in this room")
+    });
+}
+
+#[test]
+fn shared_routing_uses_the_longest_name_outside_the_room_too() {
+    let harness = Harness::started();
+    harness.roster("agent live\nhelper live\nhelper봄 live");
+    let room = harness.room(AGENT, "opening words");
+    harness.delivered(harness.mail(HELPER, &format!("away-c{room}"), "joining"));
+    harness.world.say(room, "tell @helper봄");
+    harness.quoted("tell @helper봄");
+    harness.settle();
+    assert_eq!(harness.recipients("tell @helper봄"), [AGENT, HELPER]);
+    harness.until("longer name is shown", || {
+        harness.shows(room, "helper봄 not in this room")
+    });
+}
+
+#[test]
+fn shared_routing_keeps_table_only_pager_compatible() {
+    let harness = Harness::started();
+    std::fs::write(harness.path("table-only"), "").unwrap();
+    let room = harness.room(AGENT, "opening words");
+    harness.delivered(harness.mail(HELPER, &format!("away-c{room}"), "joining"));
+    harness.world.say(room, "@helper answer");
+    assert_eq!(harness.quoted("@helper answer")["to"], HELPER);
 }

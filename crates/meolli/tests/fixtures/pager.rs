@@ -76,12 +76,27 @@ fn import(dir: &Path) {
     }
 }
 
-fn who(dir: &Path) {
+fn who(dir: &Path, json: bool) {
     let mut sessions = load(dir, "roster");
     if sessions.is_empty() {
         for alias in load(dir, "agents").lines() {
             sessions.push_str(&format!("{alias} live\n"));
         }
+    }
+    if json {
+        let rows: Vec<_> = sessions.lines().map(|line| {
+            let mut fields = line.split(' ');
+            let name = fields.next().unwrap();
+            let presence = match fields.next().unwrap() {
+                "live" => "available",
+                other => other,
+            };
+            let root = fields.next().unwrap_or("/work/project");
+            let id = fields.next().unwrap_or(name);
+            format!(r#"{{"name":{name:?},"tool":"claude","session":{id:?},"root":{root:?},"presence":{presence:?}}}"#)
+        }).collect();
+        println!(r#"{{"sessions":[{}]}}"#, rows.join(","));
+        return;
     }
     let wide = sessions.lines().map(|line| line.len()).max().unwrap_or(0) + 2;
     if sessions.is_empty() {
@@ -124,7 +139,9 @@ fn main() {
     let args: Vec<_> = env::args().skip(1).collect();
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
-        ["who"] => who(dir),
+        ["who"] => who(dir, false),
+        ["who", "--json"] if dir.join("table-only").exists() => process::exit(1),
+        ["who", "--json"] => who(dir, true),
         ["relay", "id"] => println!("{PAGER}"),
         ["peer", "ls"] => match load(dir, "peer").as_str() {
             "" => println!("no peers — register one with: pager peer add <name> --store <id>"),

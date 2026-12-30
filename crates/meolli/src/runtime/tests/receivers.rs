@@ -170,3 +170,36 @@ fn an_unknown_session_list_stops_the_relay_visibly() {
         harness.shows(HOME, "Update meolli or pager")
     });
 }
+
+#[test]
+fn shared_routing_keeps_live_addressees_when_another_has_ended() {
+    let harness = Harness::started();
+    harness.roster("agent live\nhelper gone");
+    let text = "@agent @helper a request";
+    let thread = harness.world.say(HOME, text);
+    harness.settle();
+    assert_eq!(harness.recipients(text), [AGENT]);
+    harness.until("mentions the ended session", || {
+        harness.shows(thread, "helper has ended")
+    });
+}
+
+#[test]
+fn shared_routing_never_reassigns_a_reply_to_a_missing_writer() {
+    let harness = Harness::started();
+    let thread = harness.conversation("a topic");
+    harness.delivered(harness.mail(HELPER, &format!("c{thread}"), "my post"));
+    let post = harness.find(thread, "my post").unwrap();
+    harness.roster("agent live\nrenamed live");
+    harness.world.reply(thread, post, "for the author");
+    harness.settle();
+    assert!(
+        !harness
+            .recipients("for the author")
+            .iter()
+            .any(|s| s == AGENT)
+    );
+    harness.until("notice about missing author", || {
+        harness.shows(thread, "helper is no longer listed")
+    });
+}

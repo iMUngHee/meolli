@@ -3,7 +3,7 @@
 use meolli_agent::{RawPart, unwrap};
 use meolli_discord::{DiscordClient, Error as DiscordError, Snowflake};
 use meolli_discord_render::{SendMarker, render_plain_text};
-use meolli_relay::{Pager, RelayError};
+use meolli_relay::{Pager, RelayError, Session};
 use meolli_store::{DispatchCommit, IncomingPosition, Notice, Record, Room, Store};
 use serde_json::{Value, json};
 
@@ -45,12 +45,27 @@ pub(super) fn destination(
         let Some(owner) = from.filter(|from| is_alias(from)) else {
             return refused("A session needs a pager alias to open or join a room.".into());
         };
+        let sessions = match pager.sessions() {
+            Err(RelayError::Protocol) => {
+                return refused("pager lists its sessions in an unknown format.".into());
+            }
+            sessions => sessions?,
+        };
+
+        let session = sessions.iter().find(|s| s.name == owner);
         let channel = match channel.strip_prefix('-') {
             None if channel.is_empty() => None,
             Some(address) if address.starts_with('c') => {
                 let channel = resolve_place(discord, address)?;
                 if let Some(room) = store.room(&channel.to_string())? {
-                    return join(store, position, owner, &room, channel);
+                    return join(
+                        store,
+                        position,
+                        owner,
+                        session.and_then(|s| s.id.as_deref()),
+                        &room,
+                        channel,
+                    );
                 }
                 if !discord.starts_threads(channel)? {
                     return refused("A room needs a text or announcement channel.".into());
@@ -59,7 +74,7 @@ pub(super) fn destination(
             }
             _ => return refused("unknown Discord destination".into()),
         };
-        return enter(pager, store, discord, position, owner, channel);
+        return enter(session, store, discord, position, owner, channel);
     }
     let (closing, address) = to
         .strip_prefix("back-")
@@ -105,21 +120,24 @@ fn join(
     store: &mut Store,
     position: &IncomingPosition,
     alias: &str,
+    session: Option<&str>,
     room: &Room,
     place: Snowflake,
 ) -> Result<Destination> {
     if room.closed {
         return Ok(Destination::Refused(CLOSED.into()));
     }
-    if let Some(current) = store.room_of(alias)? {
-        return Ok(if current.place == room.place {
-            Destination::Place(place)
-        } else {
-            Destination::Refused(format!(
+    if let Some(current) = store.room_of(alias, session)? {
+        if current.place != room.place {
+            return Ok(Destination::Refused(format!(
                 "Leave your current room with back-c{}@discord first.",
                 current.place
-            ))
-        });
+            )));
+        }
+        if store.room_of(alias, None)?.is_some() {
+            return Ok(Destination::Place(place));
+        }
+        // The same session is explicitly rejoining under its new alias.
     }
     let origin = opening(position);
     let notice = Notice {
@@ -128,7 +146,7 @@ fn join(
         text: format!("-# {alias} joined this room."),
     };
     let address = confirmation(&origin, place, alias);
-    if store.join_room(alias, &notice, &address)? {
+    if store.join_room(alias, session, now_ms()?, &notice, &address)? {
         Ok(Destination::Place(place))
     } else {
         Ok(Destination::Refused(CLOSED.into()))
@@ -195,14 +213,21 @@ fn opening(position: &IncomingPosition) -> String {
 /// Finds the session's open room or opens one, telling both sides about it. Without a channel
 /// it opens in the home channel.
 fn enter(
-    pager: &Pager,
+    session: Option<&Session>,
     store: &mut Store,
     discord: &DiscordClient,
     position: &IncomingPosition,
     owner: &str,
     channel: Option<Snowflake>,
 ) -> Result<Destination> {
-    if let Some(room) = store.room_of(owner)? {
+    let id = session.and_then(|s| s.id.as_deref());
+    if let Some(room) = store.room_of(owner, id)? {
+        if store.room_of(owner, None)?.is_none() {
+            return Ok(Destination::Refused(format!(
+                "Rejoin your room with away-c{}@discord under your new name.",
+                room.place
+            )));
+        }
         let place = room.place.parse()?;
         match discord.verify_again(place) {
             Ok(_)
@@ -221,20 +246,10 @@ fn enter(
             Err(error) => return Err(error.into()),
         }
     }
-    let sessions = match pager.sessions() {
-        Err(RelayError::Protocol) => {
-            return Ok(Destination::Refused(
-                "pager lists its sessions in an unknown format.".into(),
-            ));
-        }
-        sessions => sessions?,
-    };
-    let title = thread_title(
-        &match sessions.iter().find(|session| session.name == owner) {
-            Some(session) => format!("{owner} · {}", project(&session.root)),
-            None => owner.to_owned(),
-        },
-    );
+    let title = thread_title(&match session {
+        Some(session) => format!("{owner} · {}", project(&session.root)),
+        None => owner.to_owned(),
+    });
     let origin = opening(position);
     let channel = channel.unwrap_or_else(|| discord.home_channel());
     // Discord shows this message at the top of the thread too.
@@ -271,20 +286,19 @@ fn enter(
         record: Some(&record),
         ..DispatchCommit::default()
     })?;
-    store.open_room(&place.to_string(), owner, &origin)?;
+    store.open_room(&place.to_string(), owner, &origin, id)?;
     Ok(Destination::Place(place))
 }
 
 /// Remove only sessions pager knows have ended. An unknown presence can recover.
 /// Returns the last session's name if no one remains.
 pub(super) fn prune(
-    pager: &Pager,
+    sessions: &[Session],
     store: &mut Store,
     discord: &DiscordClient,
     surfaces: &super::surface::Surfaces,
     room: &Room,
 ) -> Result<Option<String>> {
-    let sessions = pager.sessions()?;
     let members = store.room_members(&room.place, None)?;
     let mut remaining = members.len();
     for name in members {

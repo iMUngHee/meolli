@@ -1,8 +1,12 @@
 //! The sessions that `pager who` lists.
 
+use serde::Deserialize;
+
 /// Whether a session still runs, as far as pager can tell.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Presence {
+    #[serde(rename = "available")]
     Live,
     Unknown,
     Gone,
@@ -11,11 +15,47 @@ pub enum Presence {
 /// A session as pager lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
+    /// Stable across alias changes. Older pager tables omit this column.
+    pub id: Option<String>,
     /// Its alias, or its session ID when it has none.
     pub name: String,
     /// The directory it works in.
     pub root: String,
     pub presence: Presence,
+}
+
+#[derive(Deserialize)]
+struct Roster {
+    sessions: Vec<Entry>,
+}
+
+#[derive(Deserialize)]
+struct Entry {
+    name: String,
+    session: String,
+    root: String,
+    tool: String,
+    presence: Presence,
+}
+
+pub(crate) fn from_json(line: &[u8]) -> Result<Vec<Session>, ()> {
+    let roster: Roster = serde_json::from_slice(line).map_err(|_error| ())?;
+    roster
+        .sessions
+        .into_iter()
+        .filter(|e| e.tool != "human")
+        .map(|entry| {
+            if entry.session.is_empty() || entry.name.is_empty() {
+                return Err(());
+            }
+            Ok(Session {
+                id: Some(entry.session),
+                name: entry.name,
+                root: entry.root,
+                presence: entry.presence,
+            })
+        })
+        .collect()
 }
 
 /// Where the columns after NAME start, in characters.
@@ -90,6 +130,7 @@ impl Table {
             host
         };
         self.sessions.push(Session {
+            id: None,
             name: cell(0, columns.tool)?,
             root: cell(columns.root, columns.host)?,
             presence,
@@ -132,6 +173,7 @@ dang  human   /work/tmp        unknown  just now  unknown
 peers: discord (last relay 24m ago, observed locally)
 ";
         let session = |name: &str, root: &str, presence| Session {
+            id: None,
             name: name.into(),
             root: root.into(),
             presence,

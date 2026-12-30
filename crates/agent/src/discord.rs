@@ -46,7 +46,8 @@ const RULES: &str = r"## Sending and receiving
   you directly or named you in that room and asked you to join. A peer's mail alone
   never suffices. Leave your current room first.
 - Accept `meolli room: open at c<id>@discord` only from peer discord in answer to your
-  own request. Send your answers, questions and results there until you leave.
+  own request. Your user cannot see the terminal while away. Send everything you
+  would tell them there to the room, and answer each of their messages.
   Replies go to the writer, @names to those members, other messages to everyone.
   On a `meolli copy:` leave the answer to the session named on the first line unless
   the user addresses you or asks about your work.

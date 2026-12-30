@@ -15,15 +15,36 @@ pub(super) fn replied_to(store: &Store, message: &Record) -> Result<Option<Strin
 /// An exact alias takes priority over reading a Korean particle after a name.
 pub(super) fn mentions<'a>(text: &'a str, known: &[&str]) -> Vec<&'a str> {
     let mut names = Vec::new();
-    for (at, _) in text.match_indices('@') {
-        if text[..at].ends_with(|c: char| c.is_alphanumeric() || "<._+-@%".contains(c)) {
+    let mut fence = 0;
+    let mut chars = text.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        if c == '`' {
+            let mut width = 1;
+            while chars.next_if(|(_, next)| *next == '`').is_some() {
+                width += 1;
+            }
+            if fence == 0 {
+                fence = width;
+            } else if width == fence {
+                fence = 0;
+            }
             continue;
         }
-        let word = text[at + 1..]
+        if c != '@'
+            || fence != 0
+            || text[..at].ends_with(|c: char| !c.is_whitespace() && !"([{（".contains(c))
+        {
+            continue;
+        }
+        let tail = &text[at + 1..];
+        let word = tail
             .split(|c: char| !c.is_alphanumeric() && !"-_.".contains(c))
             .next()
-            .unwrap_or_default()
-            .trim_end_matches('.');
+            .unwrap_or_default();
+        if tail[word.len()..].starts_with('/') {
+            continue;
+        }
+        let word = word.trim_end_matches('.');
         if word.is_empty() {
             continue;
         }

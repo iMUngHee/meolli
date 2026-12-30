@@ -18,11 +18,23 @@ impl Store {
     ///
     /// # Errors
     /// The session has an open room, or a SQLite write failure.
-    pub fn open_room(&self, place: &str, owner: &str, origin: &str) -> Result<(), Error> {
-        self.connection.execute(
+    pub fn open_room(
+        &mut self,
+        place: &str,
+        owner: &str,
+        origin: &str,
+        session: Option<&str>,
+    ) -> Result<(), Error> {
+        let tx = self.connection.transaction()?;
+        tx.execute(
             "INSERT INTO rooms (place, owner, origin) VALUES (?1, ?2, ?3)",
             params![place, owner, origin],
         )?;
+        tx.execute(
+            "INSERT INTO room_members(place, alias, session_id) VALUES (?1, ?2, ?3)",
+            params![place, owner, session],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -45,30 +57,42 @@ impl Store {
     ///
     /// # Errors
     /// A SQLite read failure.
-    pub fn room_of(&self, owner: &str) -> Result<Option<Room>, Error> {
+    pub fn room_of(&self, owner: &str, session: Option<&str>) -> Result<Option<Room>, Error> {
         Ok(self
             .connection
             .query_row(
-                "SELECT place, owner, origin, closed FROM rooms WHERE place = (SELECT place FROM room_members WHERE alias = ?1)",
-                [owner],
+                "SELECT place, owner, origin, closed FROM rooms WHERE place = (SELECT place FROM room_members WHERE alias = ?1 OR session_id = ?2)",
+                params![owner, session],
                 read_room,
             )
             .optional()?)
     }
 
     /// Lists sessions in joining order. For a queued message, exclude sessions that
-    /// joined after it was recorded, even if delivery was delayed.
+    /// joined after it was written or recorded. Discord's time covers late history,
+    /// while the ordinal also covers records queued before a clock adjustment.
     ///
     /// # Errors
     /// A SQLite read failure.
-    pub fn room_members(&self, place: &str, origin: Option<&str>) -> Result<Vec<String>, Error> {
+    pub fn room_members(
+        &self,
+        place: &str,
+        event: Option<(&str, i64)>,
+    ) -> Result<Vec<String>, Error> {
         let mut statement = self.connection.prepare(
             "SELECT alias FROM room_members WHERE place = ?1 AND
-             (?2 IS NULL OR after_record < (SELECT ordinal FROM records WHERE origin = ?2))
+             (?2 IS NULL OR (joined_ms < ?3 AND after_record < (SELECT ordinal FROM records WHERE origin = ?2)))
              ORDER BY position",
         )?;
         Ok(statement
-            .query_map(params![place, origin], |row| row.get(0))?
+            .query_map(
+                params![
+                    place,
+                    event.map(|(origin, _)| origin),
+                    event.map(|(_, ms)| ms)
+                ],
+                |row| row.get(0),
+            )?
             .collect::<Result<_, _>>()?)
     }
 
@@ -79,15 +103,19 @@ impl Store {
     pub fn join_room(
         &mut self,
         alias: &str,
+        session: Option<&str>,
+        joined_ms: i64,
         notice: &Notice,
         address: &Record,
     ) -> Result<bool, Error> {
         let tx = self.connection.transaction()?;
         let changed = tx.execute(
-            "INSERT INTO room_members(place, alias, after_record)
-             SELECT place, ?2, COALESCE((SELECT MAX(ordinal) FROM records), 0)
-             FROM rooms WHERE place = ?1 AND closed = 0",
-            params![notice.place, alias],
+            "INSERT INTO room_members(place, alias, session_id, joined_ms, after_record)
+             SELECT place, ?2, ?3, ?4, COALESCE((SELECT MAX(ordinal) FROM records), 0)
+             FROM rooms WHERE place = ?1 AND closed = 0
+             ON CONFLICT(session_id) DO UPDATE SET alias = excluded.alias
+             WHERE room_members.place = excluded.place",
+            params![notice.place, alias, session, joined_ms],
         )?;
         if changed == 0 {
             return Ok(false);
