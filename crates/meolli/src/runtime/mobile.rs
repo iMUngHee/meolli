@@ -247,6 +247,10 @@ impl Clients {
     }
 
     #[cfg(not(unix))]
+    #[expect(
+        clippy::unused_self,
+        reason = "only the Unix version has a socket to ask"
+    )]
     fn interrupt(&self, _session: &Session, _sent: i64) -> Option<StopOutcome> {
         None
     }

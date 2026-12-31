@@ -193,8 +193,8 @@ async fn turn_starts(clients: &Clients, sessions: &[Session]) -> Option<HashMap<
 }
 
 #[cfg(not(unix))]
-async fn turn_starts(_: &Clients, _: &[Session]) -> Option<HashMap<String, i64>> {
-    None
+fn turn_starts(_: &Clients, _: &[Session]) -> impl Future<Output = Option<HashMap<String, i64>>> {
+    std::future::ready(None)
 }
 
 // Metadata can contain pasted commands, links, mentions or opaque identifiers.

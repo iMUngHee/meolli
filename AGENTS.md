@@ -65,6 +65,7 @@ Network: the fast tier needs none once `cargo fetch --locked` and the source fet
 |---|---|
 | `scripts/check.sh --fast` | Before each commit; the pre-push hook runs it when the commit has not passed yet. |
 | `scripts/check.sh` | Before merging into `main`. There is no CI, so this run is the gate. |
+| `cargo clippy --locked --workspace --all-targets --target x86_64-pc-windows-gnu -- -D warnings` | After a change to code under `cfg(unix)` or `cfg(not(unix))`, on a computer with that target and `mingw64` GCC. The gate lints only for the system it runs on. |
 | `scripts/check.sh --list` | To see every check and use its name in a CONVENTIONS.md tag. |
 | `python3 scripts/sources.py fetch` | After `docs/sources.yaml` changes, or when a check says the cache is not at the pin. |
 | `python3 docs/checks/upstream.py a2ui=$(python3 scripts/sources.py path a2ui) discord=$(python3 scripts/sources.py path discord) pager=$(python3 scripts/sources.py path pager)` | When a stage plan starts, and when the owner reports an upstream change. Exits 1 when anything moved; follow "Updating the baseline" in docs/README.md. |
