@@ -1,9 +1,11 @@
-//! Local status and stop requests from the configured Discord owner.
+//! Local status, board and stop requests from the configured Discord owner.
 
+pub(super) mod board;
 pub(super) mod cards;
 #[cfg(unix)]
 mod codex;
 mod details;
+mod gaebu;
 mod list;
 
 use std::path::PathBuf;
@@ -119,6 +121,8 @@ fn visible(
 pub(super) struct Clients {
     pub(super) claude: PathBuf,
     pub(super) gaebu: PathBuf,
+    /// How long one `gaebu` waits for a change of the board.
+    pub(super) board_wait: Duration,
     pub(super) codex_home: Option<PathBuf>,
     #[cfg(unix)]
     pub(super) socket: Option<PathBuf>,
@@ -129,6 +133,7 @@ impl Clients {
         Self {
             claude: "claude".into(),
             gaebu: "gaebu".into(),
+            board_wait: Duration::from_mins(1),
             codex_home: std::env::var_os("CODEX_HOME")
                 .map(PathBuf::from)
                 .or_else(|| std::env::home_dir().map(|home| home.join(".codex"))),
@@ -149,13 +154,14 @@ impl Clients {
         let text = queued.body["text"].as_str().unwrap_or_default().trim();
         let mut words = text.split_whitespace();
         let command = words.next();
-        if !matches!(command, Some("!status" | "!stop")) || !queued.body["to"].is_null() {
+        if !matches!(command, Some("!status" | "!stop" | "!board")) || !queued.body["to"].is_null()
+        {
             return Ok(Delivery::Ordinary);
         }
         let l = Language::owner(store, discord.dm_owner())?;
         let usage = l.pick(
-            "!status 또는 !stop @이름을 입력하세요. 세션 이름은 하나만 쓸 수 있습니다.",
-            "Use !status or !stop @name with one session name.",
+            "!status, !board 또는 !stop @이름을 입력하세요. 세션 이름은 하나만 쓸 수 있습니다.",
+            "Use !status, !board or !stop @name with one session name.",
         );
         let control = Control {
             queued,
@@ -169,7 +175,7 @@ impl Clients {
             return control.reply(
                 store,
                 l.pick(
-                    "소유자만 세션을 조작할 수 있습니다.",
+                    "소유자만 세션을 보고 조작할 수 있습니다.",
                     "Session controls are only available to the owner.",
                 )
                 .into(),
@@ -181,16 +187,20 @@ impl Clients {
         {
             return control.reply(store, usage.into());
         }
-        let sessions = visible(store, room, queued, pager)?;
         let name = words.next();
-        if command == Some("!status") && name.is_none() {
+        if matches!(command, Some("!status" | "!board")) && name.is_none() {
             if room.is_some_and(|r| r.closed) {
                 store.acknowledge(&queued.origin)?;
-                return Ok(Delivery::Handled);
+            } else if command == Some("!status") {
+                let sessions = visible(store, room, queued, pager)?;
+                controls.publish(address, || {
+                    cards::post(self, store, discord, address, queued, &sessions, l)
+                })?;
+            } else if let Some(problem) =
+                board::post(&self.gaebu, store, discord, address, queued, l)?
+            {
+                return control.reply(store, problem.into());
             }
-            controls.publish(address, || {
-                cards::post(self, store, discord, address, queued, &sessions, l)
-            })?;
             return Ok(Delivery::Handled);
         }
         let Some(target) = name.and_then(|word| word.strip_prefix('@')) else {
@@ -199,6 +209,7 @@ impl Clients {
         if command != Some("!stop") || words.next().is_some() {
             return control.reply(store, usage.into());
         }
+        let sessions = visible(store, room, queued, pager)?;
         let Some(session) = sessions.iter().find(|s| s.name == target) else {
             return control.reply(
                 store,

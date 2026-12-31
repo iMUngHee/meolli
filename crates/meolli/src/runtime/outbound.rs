@@ -15,6 +15,7 @@ use meolli_store::{Record, Store};
 use super::access::Access;
 use super::backoff::Backoff;
 use super::history::Floors;
+use super::mobile::board::Boards;
 use super::relay::Bridge;
 use super::relay_delivery::{send_text, show_replies};
 use super::surface::Surfaces;
@@ -99,6 +100,7 @@ pub(super) struct Outbound {
     access: Arc<Access>,
     floors: Floors,
     relay: Bridge,
+    boards: Boards,
     checks: Backoff,
     places: Places,
     /// When old files were last looked for.
@@ -113,6 +115,7 @@ impl Outbound {
         access: Arc<Access>,
         floors: Floors,
         relay: Bridge,
+        boards: Boards,
     ) -> Self {
         Self {
             discord,
@@ -121,6 +124,7 @@ impl Outbound {
             access,
             floors,
             relay,
+            boards,
             checks: Backoff::default(),
             places: Places::default(),
             swept: None,
@@ -156,6 +160,7 @@ impl Outbound {
                 .receive(&mut self.store, &self.discord, &self.surfaces),
         );
         self.surfaces.deliver_due(&mut self.store, &self.discord);
+        retried("board", self.boards.round(&mut self.store, &self.discord));
         more |= retried("notice", self.post_notices());
         if self.swept.is_none_or(|last| last.elapsed() > SWEEP) {
             self.swept = Some(Instant::now());

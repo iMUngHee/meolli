@@ -2,11 +2,11 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
-use std::process::Stdio;
 
 use meolli_relay::{Activity, Client, Session};
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::Deserialize;
 
+use super::gaebu::{Board, read};
 use super::{Clients, bounded};
 use crate::runtime::relay::project;
 
@@ -16,44 +16,6 @@ struct Agent {
     session_id: String,
     status: String,
     name: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct Board {
-    teams: Vec<Team>,
-}
-#[derive(Deserialize)]
-struct Team {
-    bus: Vec<Unit>,
-    schedule: Option<Schedule>,
-}
-#[derive(Deserialize)]
-struct Unit {
-    members: Vec<Member>,
-}
-#[derive(Deserialize)]
-struct Member {
-    id: String,
-    alias: Option<String>,
-    binding: String,
-}
-#[derive(Deserialize)]
-struct Schedule {
-    items: Vec<Item>,
-}
-#[derive(Deserialize)]
-struct Item {
-    title: String,
-    dispatches: Vec<Dispatch>,
-}
-#[derive(Deserialize)]
-struct Dispatch {
-    status: String,
-    assignee: Assignee,
-}
-#[derive(Deserialize)]
-struct Assignee {
-    id: String,
 }
 
 fn assignments(board: Board) -> HashMap<String, String> {
@@ -99,21 +61,6 @@ fn index(home: &Path) -> Option<HashMap<String, String>> {
     )
 }
 
-async fn read<T: DeserializeOwned>(path: &Path, command: &str) -> Option<T> {
-    let output = tokio::process::Command::new(path)
-        .args([command, "--json"])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .output()
-        .await
-        .ok()?;
-    output
-        .status
-        .success()
-        .then(|| serde_json::from_slice(&output.stdout).ok())?
-}
-
 #[derive(Default)]
 pub(super) struct Details {
     tasks: HashMap<String, String>,
@@ -127,10 +74,10 @@ impl Details {
         let has_claude = sessions.iter().any(|s| s.client == Client::Claude);
         let mut result = bounded(async {
             let (board, agents, starts) = tokio::join!(
-                read(&clients.gaebu, "board"),
+                read(&clients.gaebu, "board", &[]),
                 async {
                     if has_claude {
-                        read(&clients.claude, "agents").await
+                        read(&clients.claude, "agents", &[]).await
                     } else {
                         None
                     }

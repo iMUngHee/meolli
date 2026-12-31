@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::ephemeral;
 use super::words::Words;
-use crate::visible::is_visible;
+use crate::visible::{escaped, is_visible};
 
 const LIFE: Duration = Duration::from_mins(60);
 /// Escaped, it still fits into the 4,000 characters of a Discord message.
@@ -209,18 +209,6 @@ fn summary(action: &Value) -> String {
         text.extend(["\n", name, ": ", &value]);
     }
     text
-}
-
-/// The text without formatting, mentions and links: Discord shows an escaped sign as it is.
-fn escaped(text: &str) -> String {
-    let mut shown = String::with_capacity(text.len());
-    for c in text.chars() {
-        if c.is_ascii_punctuation() {
-            shown.push('\\');
-        }
-        shown.push(c);
-    }
-    shown
 }
 
 #[cfg(test)]

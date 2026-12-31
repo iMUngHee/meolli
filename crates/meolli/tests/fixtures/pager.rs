@@ -4,6 +4,11 @@
 //! it returned and `agents` the aliases that exist. `roster` holds the sessions `who` lists,
 //! each with its state and perhaps its directory; without it, every alias is a live session.
 //! `delay` slows every command down.
+//!
+//! It stands in for `gaebu board` too, which prints the file `board`. With `--wait` it answers
+//! when that file no longer holds the token, or says `unchanged`. A file `old-gaebu` makes it
+//! refuse the options that follow the board, and `stuck-gaebu` keeps it from answering. Each
+//! such `unchanged` adds a line to `quiet`.
 
 use std::env;
 use std::fs::{self, OpenOptions};
@@ -132,10 +137,41 @@ fn wait(dir: &Path, limit: &str) {
     println!("timeout");
 }
 
+fn board(dir: &Path, options: &[String]) {
+    let option = |name| {
+        let at = options.iter().position(|o| o == name)?;
+        options.get(at + 1)
+    };
+    if !options.is_empty() && dir.join("old-gaebu").exists() {
+        process::exit(2);
+    }
+    if dir.join("stuck-gaebu").exists() {
+        thread::sleep(Duration::from_secs(60));
+    }
+    let wait = option("--wait").map_or(0, |s| s.parse().unwrap());
+    let end = Instant::now() + Duration::from_secs(wait);
+    let Some(token) = option("--since") else {
+        return println!("{}", load(dir, "board"));
+    };
+    let same = format!("\"token\":\"{token}\"");
+    loop {
+        let board = load(dir, "board");
+        if !board.contains(&same) {
+            return println!("{board}");
+        }
+        if Instant::now() >= end {
+            append(dir, "quiet", "unchanged");
+            return println!("{{\"rev\":1,{same},\"unchanged\":true}}");
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
 fn main() {
-    if env::args().skip(1).eq(["board", "--json"]) {
+    if env::args().nth(1).as_deref() == Some("board") {
         let path = env::current_exe().unwrap();
-        println!("{}", load(path.parent().unwrap(), "board"));
+        let options: Vec<_> = env::args().skip(3).collect();
+        board(path.parent().unwrap(), &options);
         return;
     }
     if env::args().skip(1).eq(["agents", "--json"]) {

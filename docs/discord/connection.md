@@ -145,7 +145,7 @@ In a server served as a whole, `meolli discord api` sends a session's own reques
 
 - Limits come from response headers (`X-RateLimit-Limit`, `-Remaining`, `-Reset-After`, `-Bucket`, and on 429 `-Global` and `-Scope`), tracked per bucket and per top-level resource (channel, guild or webhook); nothing is hard-coded (topics/rate-limits.mdx:11-45).
 - A 429 waits `retry_after` before retrying; the global limit is 50 requests per second (topics/rate-limits.mdx:49-59, 122).
-- Requests that fail with 401, 403 or 429 count toward 10,000 per 10 minutes per IP before Cloudflare blocks it (topics/rate-limits.mdx:130-142). meolli stops retrying a request that keeps failing with 401 or 403 and reports it.
+- Requests that fail with 401, 403 or 429 count toward 10,000 per 10 minutes per IP before Cloudflare blocks it (topics/rate-limits.mdx:130-142). meolli stops retrying a request that keeps failing with 401 or 403 and reports it. Only an edit of [the work board](../pager/relay-peer.md#the-work-board) goes on, at most once a minute.
 - Edits to one surface are coalesced: while an edit for a surface is in flight or waiting on a limit, later states replace the pending one, so only the newest state is sent.
 - Messages older than an hour have a separate edit budget (error 30046, topics/opcodes-and-status-codes.mdx:228). On 30046 meolli keeps the newest state pending and retries with backoff.
 - Editing in an archived thread fails (topics/threads.mdx:59; error 50083). Posting a message unarchives an unlocked thread; meolli unarchives a served thread before editing a surface in it, which takes `SEND_MESSAGES_IN_THREADS` (topics/threads.mdx:121).

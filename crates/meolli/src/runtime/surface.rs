@@ -625,7 +625,8 @@ fn report_for(scope: &SurfaceKey, (marker, revision): (u32, u64), notice: &str) 
     }
 }
 
-fn edit(
+/// Edits a message, also one in a thread that Discord has archived.
+pub(super) fn edit(
     discord: &DiscordClient,
     place: Snowflake,
     message: Snowflake,

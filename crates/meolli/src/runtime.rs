@@ -147,6 +147,7 @@ fn run(
     let access = Arc::new(Access::default());
     let floors = history::Floors::settle(&discord, &store)?;
     let (nudge, nudges) = Nudge::channel();
+    let boards = mobile::board::Boards::new(&endpoints.clients, nudge.clone());
     let relay =
         relay::Bridge::open(&store, endpoints.pager)?.connected(nudge.clone(), endpoints.clients);
     if let Some(seed) = seed {
@@ -159,6 +160,7 @@ fn run(
         Arc::clone(&access),
         floors,
         relay,
+        boards,
     );
     let (web, wakes) = Web::new(endpoints.web, Files::beside(&endpoints.state));
     let web = Arc::new(web);

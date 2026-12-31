@@ -264,7 +264,12 @@ pub(super) fn send_text(
     text: &str,
 ) -> Result<Option<Snowflake>> {
     let message = send_as(discord, store, place, origin, text, Voice::default())?;
-    // The post brought the thread back.
+    keep_closed(discord, store, place)?;
+    Ok(message)
+}
+
+/// Puts a closed room away again after a post or an edit has brought its thread back.
+pub(super) fn keep_closed(discord: &DiscordClient, store: &Store, place: Snowflake) -> Result<()> {
     if store
         .room(&place.to_string())?
         .is_some_and(|room| room.closed)
@@ -272,7 +277,7 @@ pub(super) fn send_text(
     {
         tracing::warn!(reason = %error, "Discord keeps showing a closed room");
     }
-    Ok(message)
+    Ok(())
 }
 
 /// In whose name a text appears, and whom it notifies.

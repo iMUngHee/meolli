@@ -21,6 +21,18 @@ pub(crate) fn has_gap(text: &str) -> bool {
         .any(|run| run.len() > 40 || run.matches('\n').count() > 3)
 }
 
+/// The text without formatting, mentions and links: Discord shows an escaped sign as it is.
+pub(crate) fn escaped(text: &str) -> String {
+    let mut shown = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_ascii_punctuation() {
+            shown.push('\\');
+        }
+        shown.push(c);
+    }
+    shown
+}
+
 fn is_blank(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n')
 }

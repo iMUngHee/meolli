@@ -35,14 +35,27 @@ impl Store {
             .collect::<Result<_, _>>()?)
     }
 
-    /// Keeps the exact controls Discord accepted so stale button presses can be rejected.
+    /// Lists the boards that still follow the work, newest first.
+    ///
+    /// # Errors
+    /// SQLite could not read a send.
+    pub fn boards(&self) -> Result<Vec<PendingSend>, Error> {
+        let mut query = self.connection.prepare(
+            "SELECT marker, origin, place, nonce, created_ms, attempted_ms, body, message, uncertain, speaker
+             FROM sends WHERE origin GLOB 'board:*' AND message IS NOT NULL
+             AND json_array_length(body, '$.components') > 1 ORDER BY marker DESC")?;
+        Ok(query.query_map([], read_send)?.collect::<Result<_, _>>()?)
+    }
+
+    /// Keeps what Discord accepted, so that stale button presses can be rejected and a board is
+    /// not edited without a change.
     ///
     /// # Errors
     /// A SQLite or serialization failure.
     pub fn save_panel(&self, marker: u32, body: &Value) -> Result<(), Error> {
         self.connection.execute(
             "UPDATE sends SET body=?2 WHERE marker=?1 AND message IS NOT NULL
-             AND (origin GLOB 'sessions:panel:*' OR origin GLOB 'sessions:list:*')",
+             AND (origin GLOB 'sessions:panel:*' OR origin GLOB 'sessions:list:*' OR origin GLOB 'board:*')",
             params![marker, serde_json::to_string(body)?],
         )?;
         Ok(())
