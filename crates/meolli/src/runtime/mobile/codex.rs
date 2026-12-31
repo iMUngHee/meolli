@@ -8,6 +8,8 @@ use serde_json::{Value, json};
 use tokio::net::UnixStream;
 use tokio_tungstenite::{WebSocketStream, client_async, tungstenite::Message};
 
+use super::StopOutcome;
+
 type Socket = WebSocketStream<UnixStream>;
 
 #[derive(Deserialize)]
@@ -83,7 +85,7 @@ pub(super) async fn starts(
     Some(times)
 }
 
-pub(super) async fn interrupt(path: PathBuf, thread: &str, sent_ms: i64) -> Option<&'static str> {
+pub(super) async fn interrupt(path: PathBuf, thread: &str, sent_ms: i64) -> Option<StopOutcome> {
     let mut socket = connect(&path).await?;
     let turn = latest(&mut socket, 2, thread).await?;
     // The start time has only second precision. A tie may be the next turn.
@@ -92,7 +94,7 @@ pub(super) async fn interrupt(path: PathBuf, thread: &str, sent_ms: i64) -> Opti
         || turn.started_at >= sent_ms / 1000
         || turn.id.is_empty()
     {
-        return Some("No matching active turn. Nothing interrupted.");
+        return Some(StopOutcome::NoMatch);
     }
     call(
         &mut socket,
@@ -103,8 +105,8 @@ pub(super) async fn interrupt(path: PathBuf, thread: &str, sent_ms: i64) -> Opti
     .await?;
     let next = latest(&mut socket, 4, thread).await?;
     Some(if next.id == turn.id && next.status == "interrupted" {
-        "Turn interrupted. Commands already started can keep running."
+        StopOutcome::Interrupted
     } else {
-        "Interrupt sent. Check !status for the current state."
+        StopOutcome::Sent
     })
 }

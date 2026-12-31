@@ -39,13 +39,14 @@ impl Interaction<'_> {
         Ok(Duration::from_millis(left).saturating_sub(ANSWER_TIME))
     }
 
-    fn session_press<'a>(&self, control: &'a str) -> crate::runtime::mobile::cards::Press<'a> {
+    fn session_press<'a>(&'a self, control: &'a str) -> crate::runtime::mobile::cards::Press<'a> {
         crate::runtime::mobile::cards::Press {
             place: self.place,
             user: self.user,
             message: self.event.message.as_ref().map(|m| m.id),
             id: self.event.id,
             control,
+            locale: self.event.locale.as_deref(),
             now: self.now_ms,
         }
     }

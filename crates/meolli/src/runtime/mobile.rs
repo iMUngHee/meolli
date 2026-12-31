@@ -4,6 +4,7 @@ pub(super) mod cards;
 #[cfg(unix)]
 mod codex;
 mod details;
+mod list;
 
 use std::path::PathBuf;
 
@@ -16,8 +17,43 @@ use meolli_store::{Notice, Record, Room, Store};
 use super::relay::{eligible, is_alias};
 use super::{Result, now_ms};
 
-const USAGE: &str = "Use !status or !stop @name with one session name.";
-const UNCONFIRMED: &str = "Stop not confirmed. Check !status before trying again.";
+use list::Language;
+
+enum StopOutcome {
+    #[cfg(unix)]
+    NoMatch,
+    #[cfg(unix)]
+    Interrupted,
+    #[cfg(unix)]
+    Sent,
+    Unconfirmed,
+}
+
+impl StopOutcome {
+    fn message(self, l: Language) -> &'static str {
+        match self {
+            #[cfg(unix)]
+            Self::NoMatch => l.pick(
+                "일치하는 작업이 없어 중지하지 않았습니다.",
+                "No matching active turn. Nothing interrupted.",
+            ),
+            #[cfg(unix)]
+            Self::Interrupted => l.pick(
+                "현재 작업을 중지했습니다. 이미 시작한 명령은 계속 실행될 수 있습니다.",
+                "Turn interrupted. Commands already started can keep running.",
+            ),
+            #[cfg(unix)]
+            Self::Sent => l.pick(
+                "중지 신호를 보냈습니다. !status로 확인하세요.",
+                "Interrupt sent. Check !status for the current state.",
+            ),
+            Self::Unconfirmed => l.pick(
+                "중지 여부를 확인하지 못했습니다. 다시 시도하기 전에 !status로 확인하세요.",
+                "Stop not confirmed. Check !status before trying again.",
+            ),
+        }
+    }
+}
 
 /// The relay forwards only an ordinary message or an explicit cooperative stop.
 pub(super) enum Delivery {
@@ -116,31 +152,35 @@ impl Clients {
         if !matches!(command, Some("!status" | "!stop")) || !queued.body["to"].is_null() {
             return Ok(Delivery::Ordinary);
         }
-        let notice = |text: String| Notice {
-            origin: format!("control:{}", queued.origin),
-            place: address.to_string(),
-            text,
-        };
-        let reply = |store: &mut Store, message: String| -> Result<Delivery> {
-            store.refuse_record(&queued.origin, &notice(message))?;
-            Ok(Delivery::Handled)
+        let l = cards::language(store, discord)?;
+        let usage = l.pick(
+            "!status 또는 !stop @이름을 입력하세요. 세션 이름은 하나만 쓸 수 있습니다.",
+            "Use !status or !stop @name with one session name.",
+        );
+        let control = Control {
+            queued,
+            address,
+            language: l,
         };
         if !discord
             .dm_owner()
             .is_some_and(|owner| queued.body["author_id"] == owner.to_string())
         {
-            return reply(
+            return control.reply(
                 store,
-                "Session controls are only available to the owner.".into(),
+                l.pick(
+                    "소유자만 세션을 조작할 수 있습니다.",
+                    "Session controls are only available to the owner.",
+                )
+                .into(),
             );
         }
         if queued.body["attachments"]
             .as_array()
             .is_some_and(|files| !files.is_empty())
         {
-            return reply(store, USAGE.into());
+            return control.reply(store, usage.into());
         }
-        let sent = i64::try_from(queued.origin.parse::<Snowflake>()?.timestamp_ms())?;
         let sessions = visible(store, room, queued, pager)?;
         let name = words.next();
         if command == Some("!status") && name.is_none() {
@@ -148,65 +188,30 @@ impl Clients {
                 store.acknowledge(&queued.origin)?;
                 return Ok(Delivery::Handled);
             }
-            cards::post(self, store, discord, address, queued, &sessions)?;
+            cards::post(self, store, discord, address, queued, &sessions, l)?;
             return Ok(Delivery::Handled);
         }
         let Some(target) = name.and_then(|word| word.strip_prefix('@')) else {
-            return reply(store, USAGE.into());
+            return control.reply(store, usage.into());
         };
         if command != Some("!stop") || words.next().is_some() {
-            return reply(store, USAGE.into());
+            return control.reply(store, usage.into());
         }
         let Some(session) = sessions.iter().find(|s| s.name == target) else {
-            return reply(store, "No such live session here. Check !status.".into());
-        };
-        let sent = queued.body["card_ms"]
-            .as_i64()
-            .map_or(sent, |card| card.min(sent));
-        if queued.body["session_tag"]
-            .as_str()
-            .is_some_and(|tag| tag != cards::tag(session))
-        {
-            return reply(store, "Session changed. Refresh the session list.".into());
-        }
-        if !fresh(sent, now_ms()?) {
-            return reply(store, "That stop request is stale. Check !status.".into());
-        }
-        if let Some(room) = room
-            && store.member_session(&room.place, target)?.is_none()
-        {
-            return reply(store, "This room saved only the alias. DM the bot, check !status and send !stop @name there.".into());
-        }
-        if session.client == Client::Claude {
-            return Ok(Delivery::RequestStop(
-                target.to_owned(),
-                notice(format!(
-                    "{target} · Stop queued for Claude to read. This does not interrupt a running tool."
-                )),
-            ));
-        }
-        if session.client != Client::Codex || session.activity != Activity::Active {
-            return reply(
+            return control.reply(
                 store,
-                "No confirmed active turn to interrupt. Check !status.".into(),
+                l.pick(
+                    "이름이 일치하는 세션이 없습니다. !status로 확인하세요.",
+                    "No such live session here. Check !status.",
+                )
+                .into(),
             );
-        }
-        // Settle the incoming record first. Recovery must never retry a stop against a later turn.
-        store.refuse_record(
-            &queued.origin,
-            &notice(format!("{target} · Checking the current turn.")),
-        )?;
-        let result = self.interrupt(session, sent).unwrap_or(UNCONFIRMED);
-        store.post_notice(&Notice {
-            origin: format!("stop:{}", queued.origin),
-            place: address.to_string(),
-            text: format!("{target} · {result}"),
-        })?;
-        Ok(Delivery::Handled)
+        };
+        control.stop(self, store, room, session)
     }
 
     #[cfg(unix)]
-    fn interrupt(&self, session: &Session, sent: i64) -> Option<&'static str> {
+    fn interrupt(&self, session: &Session, sent: i64) -> Option<StopOutcome> {
         bounded(codex::interrupt(
             self.socket.clone()?,
             session.id.as_deref()?,
@@ -215,8 +220,122 @@ impl Clients {
     }
 
     #[cfg(not(unix))]
-    fn interrupt(&self, _session: &Session, _sent: i64) -> Option<&'static str> {
+    fn interrupt(&self, _session: &Session, _sent: i64) -> Option<StopOutcome> {
         None
+    }
+}
+
+struct Control<'a> {
+    queued: &'a Record,
+    address: Snowflake,
+    language: Language,
+}
+
+impl Control<'_> {
+    fn notice(&self, text: String) -> Notice {
+        Notice {
+            origin: format!("control:{}", self.queued.origin),
+            place: self.address.to_string(),
+            text,
+        }
+    }
+
+    fn reply(&self, store: &mut Store, message: String) -> Result<Delivery> {
+        store.refuse_record(&self.queued.origin, &self.notice(message))?;
+        Ok(Delivery::Handled)
+    }
+
+    fn stop(
+        &self,
+        clients: &Clients,
+        store: &mut Store,
+        room: Option<&Room>,
+        session: &Session,
+    ) -> Result<Delivery> {
+        let queued = self.queued;
+        let target = &session.name;
+        let l = self.language;
+        let sent = i64::try_from(queued.origin.parse::<Snowflake>()?.timestamp_ms())?;
+        let sent = queued.body["card_ms"]
+            .as_i64()
+            .map_or(sent, |card| card.min(sent));
+        if queued.body["session_tag"]
+            .as_str()
+            .is_some_and(|tag| tag != cards::tag(session))
+        {
+            return self.reply(
+                store,
+                l.pick(
+                    "세션이 바뀌었습니다. 목록을 새로 고치세요.",
+                    "Session changed. Refresh the session list.",
+                )
+                .into(),
+            );
+        }
+        if !fresh(sent, now_ms()?) {
+            return self.reply(
+                store,
+                l.pick(
+                    "중지 요청이 만료됐습니다. !status로 확인하세요.",
+                    "That stop request is stale. Check !status.",
+                )
+                .into(),
+            );
+        }
+        if let Some(room) = room
+            && store.member_session(&room.place, target)?.is_none()
+        {
+            return self.reply(
+                store,
+                l.pick(
+                    "이 방에는 이름만 저장돼 있습니다. 봇과의 DM에서 !status로 확인한 뒤 !stop @이름을 보내세요.",
+                    "This room saved only the alias. DM the bot, check !status and send !stop @name there.",
+                ).into(),
+            );
+        }
+        if session.client == Client::Claude {
+            return Ok(Delivery::RequestStop(
+                target.to_owned(),
+                self.notice(format!(
+                    "{target} · {}",
+                    l.pick(
+                        "Claude에 중지를 요청했습니다. 실행 중인 도구는 계속 작동합니다.",
+                        "Stop queued for Claude to read. This does not interrupt a running tool."
+                    )
+                )),
+            ));
+        }
+        if session.client != Client::Codex || session.activity != Activity::Active {
+            return self.reply(
+                store,
+                l.pick(
+                    "진행 중인 작업을 확인할 수 없습니다. !status로 확인하세요.",
+                    "No confirmed active turn to interrupt. Check !status.",
+                )
+                .into(),
+            );
+        }
+        // Settle the incoming record first. Recovery must never retry a stop against a later turn.
+        store.refuse_record(
+            &queued.origin,
+            &self.notice(format!(
+                "{target} · {}",
+                l.pick(
+                    "현재 작업을 확인하고 있습니다.",
+                    "Checking the current turn."
+                )
+            )),
+        )?;
+        let result = clients
+            .interrupt(session, sent)
+            .unwrap_or(StopOutcome::Unconfirmed)
+            .message(l);
+        store.post_notice(&Notice {
+            origin: format!("stop:{}", queued.origin),
+            place: self.address.to_string(),
+            text: format!("{target} · {result}"),
+        })?;
+        Ok(Delivery::Handled)
     }
 }
 

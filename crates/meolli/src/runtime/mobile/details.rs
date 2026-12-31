@@ -16,7 +16,6 @@ struct Agent {
     session_id: String,
     status: String,
     name: Option<String>,
-    started_at: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -154,62 +153,59 @@ impl Details {
         result
     }
 
-    pub(super) fn describe(&self, session: &Session) -> String {
+    pub(super) fn entry<'a>(&self, session: &'a Session) -> EntryView<'a> {
         let id = session.id.as_deref().unwrap_or_default();
-        let (state, title, start, clock) = match session.client {
+        let (state, title, start) = match session.client {
             Client::Codex => {
                 let state = match session.activity {
-                    Activity::Active => "Codex · working",
-                    Activity::Idle => "Codex · idle",
-                    Activity::Unknown => "Codex · available",
+                    Activity::Active => State::Working,
+                    Activity::Idle => State::Idle,
+                    Activity::Unknown => State::Available,
                 };
-                (
-                    state,
-                    self.titles.get(id),
-                    self.starts.get(id).copied(),
-                    "Turn",
-                )
+                (state, self.titles.get(id), self.starts.get(id).copied())
             }
             Client::Claude => {
                 let agent = self.claude.iter().find(|a| a.session_id == id);
                 let state = match agent.map(|a| a.status.as_str()) {
-                    Some("busy") => "Claude · working",
-                    Some("idle") => "Claude · idle",
-                    Some("waiting") => "Claude · waiting",
-                    _ => "Claude · available",
+                    Some("busy") => State::Working,
+                    Some("waiting") => State::Waiting,
+                    Some("idle") => State::Idle,
+                    _ => State::Available,
                 };
-                (
-                    state,
-                    agent.and_then(|a| a.name.as_ref()),
-                    agent.and_then(|a| a.started_at).map(|ms| ms / 1000),
-                    "Session",
-                )
+                (state, agent.and_then(|a| a.name.as_ref()), None)
             }
-            Client::Unknown => ("available", None, None, "Session"),
+            Client::Unknown => (State::Available, None, None),
         };
         let task = self
             .tasks
             .get(&session.name)
             .or(title)
             .filter(|t| *t != &session.name)
-            .and_then(|t| label(t, 120))
-            .unwrap_or_else(|| "No task title".into());
-        let folder = label(project(&session.root), 42).unwrap_or_else(|| "Unknown folder".into());
-        let note = start.filter(|t| *t > 0).map_or_else(
-            || match session.client {
-                Client::Claude => "Stop request only".into(),
-                Client::Codex if session.activity == Activity::Active => {
-                    "Turn time unavailable".into()
-                }
-                _ => "No active turn".into(),
-            },
-            |t| format!("{clock} started <t:{t}:R>"),
-        );
-        format!(
-            "`@{}` · {state}\n**{folder}** · {task}\n-# {note}",
-            session.name
-        )
+            .and_then(|t| label(t, 72));
+        EntryView {
+            session,
+            state,
+            task,
+            folder: label(project(&session.root), 24),
+            start,
+        }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum State {
+    Working,
+    Waiting,
+    Available,
+    Idle,
+}
+
+pub(super) struct EntryView<'a> {
+    pub session: &'a Session,
+    pub state: State,
+    pub task: Option<String>,
+    pub folder: Option<String>,
+    pub start: Option<i64>,
 }
 
 #[cfg(unix)]

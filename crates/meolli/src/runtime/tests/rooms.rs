@@ -651,17 +651,17 @@ fn a_room_from_before_session_ids_allows_status_but_stops_need_a_direct_message(
     std::fs::remove_file(harness.path("table-only")).unwrap();
     harness.roster("agent live /work/project thread-1 codex idle");
     harness.world.say(room, "!status");
-    harness.until("status by alias", || harness.shows(room, "Codex · idle"));
+    harness.until("status by alias", || harness.shows(room, "쉬는 중 1개"));
     harness.world.say(room, "!stop @agent");
     harness.until("the old room lacks an ID", || {
-        harness.shows(room, "DM the bot")
+        harness.shows(room, "봇과의 DM")
     });
     let dm = super::direct(PERSON);
     harness.world.say(dm, "!status");
-    harness.until("direct status", || harness.shows(dm, "Codex · idle"));
+    harness.until("direct status", || harness.shows(dm, "쉬는 중 1개"));
     harness.world.say(dm, "!stop @agent");
     harness.until("the bot checks the current alias", || {
-        harness.shows(dm, "No confirmed active turn")
+        harness.shows(dm, "진행 중인 작업을 확인할 수 없습니다")
     });
     assert!(!harness.received("> !stop"));
 }
@@ -683,7 +683,7 @@ fn the_owner_can_follow_a_task_and_request_a_stop_without_leaving_the_room() {
     assert_eq!(harness.quoted("@agent check the preview")["to"], AGENT);
     harness.world.say(room, "!status");
     harness.until("only the room member is listed", || {
-        harness.shows(room, "`@agent` · Claude · waiting")
+        harness.shows(room, "`@agent` · Claude · 응답 대기")
     });
     assert!(!harness.shows(room, "@helper"));
     assert!(!harness.shows(room, "/work/project"));
@@ -692,7 +692,7 @@ fn the_owner_can_follow_a_task_and_request_a_stop_without_leaving_the_room() {
     harness.world.say(room, "!stop @agent");
     assert!(harness.marked("!stop @agent"));
     harness.until("the stop is only a request", || {
-        harness.shows(room, "does not interrupt a running tool")
+        harness.shows(room, "실행 중인 도구는 계속 작동합니다")
     });
     harness.delivered(harness.mail(AGENT, &format!("c{room}"), &create("preview")));
     let message = harness.find(room, "preview is open").unwrap();
@@ -715,20 +715,20 @@ fn session_controls_reject_another_person_another_room_and_a_reused_name() {
     let room = harness.room(AGENT, "ready");
     harness.world.say_as(OTHER, room, "!stop @agent");
     harness.until("only the owner controls sessions", || {
-        harness.shows(room, "only available to the owner")
+        harness.shows(room, "소유자만")
     });
     harness.world.say(room, "!stop @agent @helper");
     harness.until("a single target is required", || {
-        harness.shows(room, "one session name")
+        harness.shows(room, "세션 이름은 하나만")
     });
     harness.world.say(room, "!stop @helper");
     harness.until("no stop outside the room", || {
-        harness.shows(room, "No such live session")
+        harness.shows(room, "이름이 일치하는 세션")
     });
     harness.roster("agent live /work/project replacement");
     harness.world.say(room, "!status");
     harness.until("the old member left", || {
-        harness.shows(room, "No live sessions here")
+        harness.shows(room, "연결된 세션이 없습니다")
     });
     harness.world.say(room, "describe !stop @agent");
     assert_eq!(harness.quoted("describe !stop @agent")["to"], AGENT);
@@ -746,7 +746,7 @@ fn a_codex_stop_addresses_the_turn_that_was_active_when_the_owner_wrote() {
     harness.roster("agent live /work/project thread-1 codex active");
     let room = harness.room(AGENT, "working");
     harness.world.say(room, "!status");
-    harness.until("Codex is active", || harness.shows(room, "Codex · working"));
+    harness.until("Codex is active", || harness.shows(room, "Codex · 작업 중"));
     let listener = UnixListener::bind(harness.path("control.sock")).unwrap();
     let worker = std::thread::spawn(move || {
         for started in [10, i64::MAX] {
@@ -797,7 +797,7 @@ fn a_codex_stop_addresses_the_turn_that_was_active_when_the_owner_wrote() {
             }
         }
     });
-    for expected in ["Turn interrupted.", "Nothing interrupted."] {
+    for expected in ["현재 작업을 중지했습니다.", "중지하지 않았습니다."] {
         harness.world.say(room, "!stop @agent");
         harness.until(expected, || harness.shows(room, expected));
     }
@@ -819,16 +819,16 @@ impl Harness {
     }
 
     fn open_sessions(&self, room: u64) -> (u64, serde_json::Value) {
-        self.until("session button", || self.shows(room, "View sessions"));
-        let open = self.find(room, "View sessions").unwrap();
+        self.until("session button", || self.shows(room, "세션 보기"));
+        let open = self.find(room, "세션 보기").unwrap();
         let response = self.button_reply(PERSON, room, open, &self.control_in(room, open));
         assert_eq!(response["type"], 6);
-        self.until("session list", || self.shows(room, "## Sessions"));
+        self.until("session list", || self.shows(room, "## 세션"));
         let (message, components) = self
             .world
             .posts(room)
             .into_iter()
-            .find(|(_, body)| body.to_string().contains("## Sessions"))
+            .find(|(_, body)| body.to_string().contains("## 세션"))
             .unwrap();
         (message, json!(components))
     }
@@ -857,14 +857,14 @@ fn a_stop_button_is_private_confirmed_once_and_bound_to_one_session() {
             .unwrap()
             .contains("**project** · Check the preview")
     );
-    assert_eq!(rows[1]["accessory"]["label"], "Ask to stop");
+    assert_eq!(rows[1]["accessory"]["label"], "중지 요청");
     let stop = rows[1]["accessory"]["custom_id"].as_str().unwrap();
     let other = harness.button_reply(OTHER, room, message, stop);
     assert!(
         other["data"]["content"]
             .as_str()
             .unwrap()
-            .contains("only available to the owner")
+            .contains("소유자만")
     );
     let ask = harness.button_reply(PERSON, room, message, stop);
     assert_eq!(ask["data"]["flags"], 64);
@@ -905,4 +905,152 @@ fn a_stop_button_is_private_confirmed_once_and_bound_to_one_session() {
             .count(),
         1
     );
+}
+
+impl Harness {
+    fn panel(&self, room: u64, message: u64) -> serde_json::Value {
+        self.world
+            .posts(room)
+            .into_iter()
+            .find(|(id, _)| *id == message)
+            .unwrap()
+            .1
+    }
+
+    fn press_panel(&self, room: u64, message: u64, label: &str) {
+        let before = self.panel(room, message);
+        let row = before.as_array().unwrap().last().unwrap();
+        let id = row["components"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["label"] == label)
+            .unwrap()["custom_id"]
+            .as_str()
+            .unwrap();
+        let path = format!("/channels/{room}/messages/{message}");
+        let edits = self.requests("PATCH", &path);
+        let answer = self.button_reply(PERSON, room, message, id);
+        assert_eq!(answer["type"], 6);
+        self.until("the same list is updated", || {
+            self.requests("PATCH", &path) > edits
+        });
+    }
+}
+
+#[test]
+fn one_list_survives_three_refreshes_and_pages_through_twenty_sessions() {
+    let mut harness = Harness::started();
+    let dm = super::direct(PERSON);
+    let roster = (0..20)
+        .map(|i| {
+            format!(
+                "helper{i:02} live /work/studio thread-{i} codex {}",
+                if i % 2 == 0 { "idle" } else { "active" }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    harness.roster(&roster);
+    harness.world.say(dm, "!status");
+    harness.until("the first page arrives", || {
+        harness.shows(dm, "세션 20개 · 작업 중 10개")
+    });
+    let id = harness.find(dm, "## 세션").unwrap();
+    let first = harness.panel(dm, id);
+    assert!(
+        first[1]["components"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("@helper01")
+    );
+    assert!(first.to_string().contains("쉬는 중 10개"));
+    assert!(first.to_string().contains("@helper18"));
+    assert!(first.to_string().contains("1/2쪽"));
+    let stale = first[1]["accessory"]["custom_id"].as_str().unwrap();
+    let ask = harness.button_reply(PERSON, dm, id, stale);
+    let confirm = ask["data"]["components"][0]["components"][0]["custom_id"]
+        .as_str()
+        .unwrap();
+    for _ in 0..3 {
+        harness.press_panel(dm, id, "새로 고침");
+    }
+    for control in [stale, confirm] {
+        let reply = harness.button_reply(PERSON, dm, id, control);
+        assert!(
+            reply["data"]["content"]
+                .as_str()
+                .unwrap()
+                .contains("지난 목록")
+        );
+    }
+    harness.press_panel(dm, id, "다음");
+    assert!(harness.shows(dm, "2/2쪽"));
+    harness.press_panel(dm, id, "이전");
+    harness.press_panel(dm, id, "쉬는 세션 보기");
+    assert!(harness.shows(dm, "3/4쪽"));
+    assert!(harness.shows(dm, "@helper00"));
+    harness.press_panel(dm, id, "다음");
+    assert!(harness.shows(dm, "@helper18"));
+    harness.press_panel(dm, id, "접기");
+    assert_eq!(harness.world.posts(dm).len(), 1);
+    harness.stop();
+    harness.roster("");
+    harness.start();
+    harness.settle();
+    harness.roster(&roster);
+    harness.press_panel(dm, id, "새로 고침");
+    harness.world.say(dm, "!status");
+    harness.until("the earlier list retires", || {
+        harness.panel(dm, id).to_string().contains("지난 목록")
+    });
+    assert!(!harness.panel(dm, id).to_string().contains("custom_id"));
+    assert_eq!(harness.world.posts(dm).len(), 2);
+    assert_ne!(harness.find(dm, "## 세션"), Some(id));
+    assert!(!harness.received("> !stop"));
+}
+
+#[test]
+fn refresh_from_an_old_page_upgrades_the_last_message_in_place() {
+    let harness = Harness::started();
+    let dm = super::direct(PERSON);
+    let place = dm.to_string().parse().unwrap();
+    let mut store = Store::open(&harness.path("discord.sqlite")).unwrap();
+    let mut send = |origin| {
+        super::super::relay_delivery::send_body(
+            &harness.discord(),
+            &mut store,
+            (place, origin),
+            None,
+            |marker| {
+                let mut body = meolli_discord_render::render_plain_text("Sessions", marker);
+                body["components"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"type":1,"components":[
+                        {"type":2,"style":2,"custom_id":"sessions:list","label":"Refresh"}
+                    ]}));
+                body
+            },
+        )
+        .unwrap()
+        .unwrap()
+        .to_string()
+        .parse::<u64>()
+        .unwrap()
+    };
+    let first = send("sessions:list:1:0");
+    let last = send("sessions:list:1:1");
+    let reply = harness.button_reply(PERSON, dm, first, "sessions:list");
+    assert_eq!(reply["type"], 6);
+    harness.until("the new list replaces the last page", || {
+        harness.shows(dm, "## 세션")
+    });
+    assert_eq!(harness.find(dm, "## 세션"), Some(last));
+    harness.until("previous pages lose their controls", || {
+        harness.shows(dm, "지난 목록")
+    });
+    assert!(!harness.panel(dm, first).to_string().contains("custom_id"));
+    harness.press_panel(dm, last, "새로 고침");
+    assert_eq!(harness.world.posts(dm).len(), 2);
 }

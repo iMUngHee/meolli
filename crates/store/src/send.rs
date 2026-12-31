@@ -20,6 +20,45 @@ pub struct PendingSend {
 }
 
 impl Store {
+    /// Lists messages with session controls, newest first. Older versions sent one per page.
+    ///
+    /// # Errors
+    /// SQLite could not read a send.
+    pub fn session_panels(&self, place: &str) -> Result<Vec<PendingSend>, Error> {
+        let mut query = self.connection.prepare(
+            "SELECT marker, origin, place, nonce, created_ms, attempted_ms, body, message, uncertain, speaker
+             FROM sends WHERE place=?1 AND message IS NOT NULL
+             AND (origin GLOB 'sessions:panel:*' OR origin GLOB 'sessions:list:*')
+             AND json_array_length(body, '$.components') > 1 ORDER BY marker DESC")?;
+        Ok(query
+            .query_map([place], read_send)?
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// Keeps the exact controls Discord accepted so stale button presses can be rejected.
+    ///
+    /// # Errors
+    /// A SQLite or serialization failure.
+    pub fn save_panel(&self, marker: u32, body: &Value) -> Result<(), Error> {
+        self.connection.execute(
+            "UPDATE sends SET body=?2 WHERE marker=?1 AND message IS NOT NULL
+             AND (origin GLOB 'sessions:panel:*' OR origin GLOB 'sessions:list:*')",
+            params![marker, serde_json::to_string(body)?],
+        )?;
+        Ok(())
+    }
+
+    /// Discord supplies a locale on a button press but omits it on typed messages.
+    ///
+    /// # Errors
+    /// SQLite could not read the owner's last session control.
+    pub fn session_locale(&self, owner: &str) -> Result<Option<String>, Error> {
+        Ok(self.connection.query_row(
+            "SELECT json_extract(body,'$.session_locale') FROM records
+             WHERE json_extract(body,'$.session_locale') IS NOT NULL AND json_extract(body,'$.author_id')=?1
+             ORDER BY ordinal DESC LIMIT 1", [owner],|row|row.get(0)).optional()?)
+    }
+
     /// The session that posted the message being answered, in this place only.
     ///
     /// # Errors
