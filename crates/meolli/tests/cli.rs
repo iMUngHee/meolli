@@ -225,9 +225,13 @@ fn an_approval_card_shows_the_command_and_gives_the_same_letters_back() {
     let command = "git push --force ssh://git@example.com/me/site.git 'main:main' \\\n  --tags";
     let context = json!({"command": command, "target": "me/site", "folder": folder});
     let mut ids = Vec::new();
-    for (note, label) in [
-        ("- Three commits are lost.", "Run"),
-        ("커밋 세 개가 사라집니다.", "실행"),
+    for (note, label, result) in [
+        ("- Three commits are lost.", "Run", "**Run was chosen.**"),
+        (
+            "커밋 세 개가 사라집니다.",
+            "실행",
+            "**실행을 고르셨습니다.**",
+        ),
     ] {
         let sent = approve(
             home.path(),
@@ -253,6 +257,12 @@ fn an_approval_card_shows_the_command_and_gives_the_same_letters_back() {
             format!("```sh\n{command}\n```")
         );
         assert_eq!(component("note")["content"], note);
+        assert!(
+            component("allowed")["content"]
+                .as_str()
+                .unwrap()
+                .starts_with(result)
+        );
         assert!(
             component("place")["content"]
                 .as_str()
