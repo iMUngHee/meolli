@@ -252,12 +252,7 @@ fn an_approval_card_shows_the_command_and_gives_the_same_letters_back() {
             component("command")["content"],
             format!("```sh\n{command}\n```")
         );
-        assert!(
-            component("question")["content"]
-                .as_str()
-                .unwrap()
-                .ends_with(note)
-        );
+        assert_eq!(component("note")["content"], note);
         assert!(
             component("place")["content"]
                 .as_str()

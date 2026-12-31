@@ -77,6 +77,18 @@ fn an_approval_shows_its_answer_at_once_and_reaches_the_session_once() {
         "{answered}"
     );
     assert!(!answered.to_string().contains("Don't run"), "{answered}");
+    let rows = answered["data"]["components"][0]["components"]
+        .as_array()
+        .unwrap();
+    assert!(
+        rows[0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("Run was chosen.")
+    );
+    assert!(!answered.to_string().contains("Run this command once?"));
+    assert!(answered.to_string().contains(command));
+    assert!(answered.to_string().contains(request.note));
     // A second tap that was already on its way.
     let again = harness.world.click(HOME, message, &run);
     answer(&harness, again);

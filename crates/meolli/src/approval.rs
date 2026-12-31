@@ -43,8 +43,8 @@ const KOREAN: Words = Words {
     folder: "폴더",
     run: "실행",
     leave: "안 함",
-    allowed: "✅ 실행을 고르셨습니다. 세션이 확인한 뒤 한 번 실행하고 결과를 알려 드립니다.",
-    refused: "🚫 실행하지 않습니다.",
+    allowed: "**실행 선택** · 세션이 소유자의 응답인지 확인한 뒤 한 번 실행하고 결과를 알려 드립니다.",
+    refused: "**실행하지 않습니다.**",
 };
 
 const ENGLISH: Words = Words {
@@ -53,8 +53,8 @@ const ENGLISH: Words = Words {
     folder: "Folder",
     run: "Run",
     leave: "Don't run",
-    allowed: "✅ Run was chosen. If the answer is the owner's, the session runs it once and reports the result.",
-    refused: "🚫 It will not run.",
+    allowed: "**Run was chosen.** If the answer is the owner's, the session runs it once and reports the result.",
+    refused: "**It will not run.**",
 };
 
 impl Words {
@@ -121,10 +121,12 @@ impl Request<'_> {
         let components = json!([
             {"id": "root", "component": "Message", "children": ["box"]},
             {"id": "box", "component": "Container", "accentColor": RED,
-                "children": ["question", "command", "place", "open", "yes", "no"]},
-            text("question", format!("**{}**\n{note}", words.question)),
+                "children": ["pending", "yes", "no", "note", "command", "place", "open"]},
+            {"id":"pending","component":"Show","matches":{"@path":"/answer"},"children":["question"]},
+            text("question", format!("**{}**", words.question)),
+            text("note", note.to_owned()),
             text("command", format!("{FENCE}sh\n{command}\n{FENCE}")),
-            text("place", format!("{}: `{target}`\n-# {}: `{folder}`", words.target, words.folder)),
+            text("place", format!("**{}**  `{target}`\n**{}**  `{folder}`", words.target, words.folder)),
             {"id": "open", "component": "Show", "matches": {"@path": "/answer"}, "children": ["buttons"]},
             {"id": "buttons", "component": "ActionRow", "children": [YES, NO]},
             button(YES, words.run, "danger"),
