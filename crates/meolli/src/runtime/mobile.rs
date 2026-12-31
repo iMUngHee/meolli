@@ -143,8 +143,8 @@ impl Clients {
         discord: &DiscordClient,
         pager: &Pager,
         queued: &Record,
-        room: Option<&Room>,
-        address: Snowflake,
+        (address, room): (Snowflake, Option<&Room>),
+        controls: &cards::Confirmations,
     ) -> Result<Delivery> {
         let text = queued.body["text"].as_str().unwrap_or_default().trim();
         let mut words = text.split_whitespace();
@@ -188,7 +188,9 @@ impl Clients {
                 store.acknowledge(&queued.origin)?;
                 return Ok(Delivery::Handled);
             }
-            cards::post(self, store, discord, address, queued, &sessions, l)?;
+            controls.publish(address, || {
+                cards::post(self, store, discord, address, queued, &sessions, l)
+            })?;
             return Ok(Delivery::Handled);
         }
         let Some(target) = name.and_then(|word| word.strip_prefix('@')) else {

@@ -935,11 +935,55 @@ impl Harness {
         let path = format!("/channels/{room}/messages/{message}");
         let edits = self.requests("PATCH", &path);
         let answer = self.button_reply(PERSON, room, message, id);
-        assert_eq!(answer["type"], 6);
+        assert_eq!(answer["type"], 6, "{answer}");
         self.until("the same list is updated", || {
             self.requests("PATCH", &path) > edits
         });
     }
+}
+
+#[test]
+fn pressing_a_visible_list_before_discord_replies_uses_the_displayed_controls() {
+    let harness = Harness::started();
+    let dm = super::direct(PERSON);
+    for method in ["POST", "PATCH"] {
+        let mut fault = Fault::slow(method, format!("/channels/{dm}/messages"), Duration::ZERO);
+        fault.reply_delay = Duration::from_millis(240);
+        harness.world.fault(fault.times(1));
+    }
+    harness.world.say(dm, "!status");
+    harness.until("the list appears", || harness.shows(dm, "## 세션"));
+    let id = harness.find(dm, "## 세션").unwrap();
+    let first = harness.panel(dm, id);
+    harness.press_panel(dm, id, "새로 고침");
+    harness.until("the new controls appear", || harness.panel(dm, id) != first);
+    harness.press_panel(dm, id, "새로 고침");
+    assert_eq!(harness.world.posts(dm).len(), 1);
+}
+
+#[test]
+fn a_slow_list_gives_a_private_retry_before_the_interaction_deadline() {
+    let harness = Harness::started();
+    let dm = super::direct(PERSON);
+    let path = format!("/channels/{dm}/messages");
+    let mut fault = Fault::slow("POST", &path, Duration::ZERO);
+    fault.reply_delay = Duration::from_millis(2500);
+    harness.world.fault(fault.times(1));
+    harness.world.say(dm, "!status");
+    harness.until("the list appears", || harness.shows(dm, "## 세션"));
+    let id = harness.find(dm, "## 세션").unwrap();
+    let rows = harness.panel(dm, id);
+    let buttons = rows.as_array().unwrap().last().unwrap();
+    let control = buttons["components"][0]["custom_id"].as_str().unwrap();
+    let reply = harness.button_reply(PERSON, dm, id, control);
+    assert_eq!(reply["data"]["flags"], 64);
+    assert!(
+        reply["data"]["content"]
+            .as_str()
+            .unwrap()
+            .contains("다시 누르세요")
+    );
+    assert_eq!(harness.requests("PATCH", &path), 0);
 }
 
 #[test]

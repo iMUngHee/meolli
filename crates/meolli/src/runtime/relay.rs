@@ -234,7 +234,6 @@ impl Bridge {
         queued: &Queued,
     ) -> Result<()> {
         let place: Snowflake = queued.place.parse()?;
-        let text = queued.body["text"].as_str().unwrap_or_default();
         let author = queued.body["author"].as_str().unwrap_or("meolli");
         let (address, remark) = conversation(discord, place, queued)?;
         let room = store.room(&address.to_string())?;
@@ -243,9 +242,14 @@ impl Bridge {
             place: address.to_string(),
             text,
         };
-        let control =
-            self.clients
-                .handle(store, discord, &self.pager, queued, room.as_ref(), address)?;
+        let control = self.clients.handle(
+            store,
+            discord,
+            &self.pager,
+            queued,
+            (address, room.as_ref()),
+            &surfaces.controls,
+        )?;
         let (receivers, handover) =
             if let super::mobile::Delivery::RequestStop(name, notice) = control {
                 (vec![name], Some(notice))
@@ -278,16 +282,7 @@ impl Bridge {
                     }
                 }
             };
-        // Records of an earlier version hold the finished text.
-        let mut body = match queued.body["body"].as_str() {
-            Some(body) => body.to_owned(),
-            None => person_message(
-                author,
-                &format!("c{address}"),
-                text,
-                &Vec::deserialize(&queued.body["attachments"])?,
-            ),
-        };
+        let mut body = conversation_body(queued, author, address)?;
         body.push_str(remark);
         let Some((receiver, others)) = receivers.split_first() else {
             return Err("a delivery needs a recipient".into());
@@ -799,6 +794,19 @@ pub(super) fn project(root: &str) -> &str {
         .rsplit('/')
         .next()
         .unwrap_or_default()
+}
+
+fn conversation_body(queued: &Queued, author: &str, address: Snowflake) -> Result<String> {
+    // Records of an earlier version hold the finished text.
+    if let Some(body) = queued.body["body"].as_str() {
+        return Ok(body.to_owned());
+    }
+    Ok(person_message(
+        author,
+        &format!("c{address}"),
+        queued.body["text"].as_str().unwrap_or_default(),
+        &Vec::deserialize(&queued.body["attachments"])?,
+    ))
 }
 
 fn conversation(

@@ -1,6 +1,7 @@
 //! Session controls share the owner checks and delivery queue of typed commands.
 use std::collections::HashMap;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Condvar, Mutex, PoisonError};
+use std::time::Duration;
 
 use meolli_discord::{DiscordClient, Snowflake, nonce};
 use meolli_discord_render::{SendMarker, render_plain_text};
@@ -141,7 +142,11 @@ struct Pending {
 }
 
 #[derive(Default)]
-pub(in crate::runtime) struct Confirmations(Mutex<HashMap<String, Pending>>);
+pub(in crate::runtime) struct Confirmations {
+    pending: Mutex<HashMap<String, Pending>>,
+    publishing: Mutex<Option<Snowflake>>,
+    published: Condvar,
+}
 
 pub(in crate::runtime) struct Press<'a> {
     pub place: Snowflake,
@@ -197,11 +202,31 @@ fn present(sent: &PendingSend, control: &str) -> Result<bool> {
 }
 
 impl Confirmations {
+    // One delivery lane publishes lists. Discord can display the new buttons before
+    // the HTTP response arrives and their message and controls are saved.
+    pub(super) fn publish(
+        &self,
+        place: Snowflake,
+        post: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        let current = || {
+            self.publishing
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        };
+        *current() = Some(place);
+        let result = post();
+        *current() = None;
+        self.published.notify_all();
+        result
+    }
+
     pub(in crate::runtime) fn answer(
         &self,
         store: &Store,
         owner: Option<Snowflake>,
         press: &Press<'_>,
+        slack: Duration,
     ) -> Result<Answer> {
         let l = Language::of(press.locale);
         if Some(press.user) != owner {
@@ -209,6 +234,23 @@ impl Confirmations {
                 private(l.pick(
                     "소유자만 세션을 조작할 수 있습니다.",
                     "Session controls are only available to the owner.",
+                )),
+                None,
+            ));
+        }
+        let publishing = self
+            .publishing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let (publishing, _) = self
+            .published
+            .wait_timeout_while(publishing, slack, |place| *place == Some(press.place))
+            .unwrap_or_else(PoisonError::into_inner);
+        if *publishing == Some(press.place) {
+            return Ok((
+                private(l.pick(
+                    "목록을 갱신하고 있습니다. 잠시 후 다시 누르세요.",
+                    "The list is updating. Try again in a moment.",
                 )),
                 None,
             ));
@@ -272,7 +314,7 @@ impl Confirmations {
             {"type":2,"style":4,"label":confirm,"custom_id":format!("sessions:confirm:{key}")},
             {"type":2,"style":2,"label":cancel,"custom_id":format!("sessions:cancel:{key}")}
         ]}]);
-        let mut pending = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
         pending.retain(|_, p| fresh(p.at, press.now));
         pending.insert(key, p);
         Ok((reply, None))
@@ -285,7 +327,7 @@ impl Confirmations {
         key: &str,
         l: Language,
     ) -> Result<Answer> {
-        let mut pending = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(p) = pending.get(key) else {
             return Ok(expired(l));
         };

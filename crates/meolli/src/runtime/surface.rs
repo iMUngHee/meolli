@@ -75,7 +75,7 @@ struct Live {
 /// of an answer. It is never held during any other request.
 pub(super) struct Surfaces {
     pub(super) owner: Option<Snowflake>,
-    controls: super::mobile::cards::Confirmations,
+    pub(super) controls: super::mobile::cards::Confirmations,
     live: Mutex<BTreeMap<SurfaceKey, Live>>,
     edited: Condvar,
     files: Files,

@@ -46,8 +46,12 @@ impl Interaction<'_> {
         ))
     }
 
-    fn session_press<'a>(&'a self, control: &'a str) -> crate::runtime::mobile::cards::Press<'a> {
-        crate::runtime::mobile::cards::Press {
+    fn session_press(&self) -> Option<crate::runtime::mobile::cards::Press<'_>> {
+        let control = self.data["custom_id"].as_str()?;
+        if self.event.kind != 3 || !control.starts_with("sessions:") {
+            return None;
+        }
+        Some(crate::runtime::mobile::cards::Press {
             place: self.place,
             user: self.user,
             message: self.event.message.as_ref().map(|m| m.id),
@@ -55,7 +59,7 @@ impl Interaction<'_> {
             control,
             locale: self.event.locale.as_deref(),
             now: self.now_ms,
-        }
+        })
     }
 
     fn draft_press(&self) -> DraftPress<'_> {
@@ -115,13 +119,10 @@ impl Surfaces {
             send_callback(store, discord, &interaction, &reply, &nothing, checkpoint)?;
             return Ok(());
         }
-        if event.kind == 3
-            && let Some(control) = data["custom_id"]
-                .as_str()
-                .filter(|id| id.starts_with("sessions:"))
-        {
-            let press = interaction.session_press(control);
-            let (reply, record) = self.controls.answer(store, discord.dm_owner(), &press)?;
+        if let Some(press) = interaction.session_press() {
+            let (reply, record) =
+                self.controls
+                    .answer(store, discord.dm_owner(), &press, interaction.slack()?)?;
             let effect = CallbackEffect {
                 surface: None,
                 record,

@@ -66,6 +66,8 @@ pub struct Fault {
     /// Does what was asked before refusing.
     pub lost: bool,
     pub delay: Duration,
+    /// Delay the HTTP response after the result is already visible to the user.
+    pub reply_delay: Duration,
     /// How many requests it applies to. None keeps it until [`World::heal`].
     pub times: Option<usize>,
 }
@@ -80,6 +82,7 @@ impl Fault {
             refusal: Some((status, code)),
             lost: false,
             delay: Duration::ZERO,
+            reply_delay: Duration::ZERO,
             times: None,
         }
     }
@@ -93,6 +96,7 @@ impl Fault {
             refusal: None,
             lost: false,
             delay,
+            reply_delay: Duration::ZERO,
             times: None,
         }
     }
@@ -701,13 +705,14 @@ async fn http(
     if let Some(fault) = &fault {
         tokio::time::sleep(fault.delay).await;
     }
+    let reply_delay = fault.as_ref().map_or(Duration::ZERO, |f| f.reply_delay);
     let answer = {
         let mut state = lock(&state);
         state.uploads = uploads;
         let refusal = fault.as_ref().and_then(|fault| fault.refusal);
         let answer =
             |state: &mut Guild| state.answer(&method, uri.path(), uri.query().unwrap_or(""), &body);
-        let answer = match refusal {
+        match refusal {
             Some((status, code)) => {
                 if fault.is_some_and(|fault| fault.lost) {
                     answer(&mut state);
@@ -715,12 +720,14 @@ async fn http(
                 refuse(status, code)
             }
             None => answer(&mut state),
-        };
-        if let Some(seen) = state.seen.get_mut(index) {
-            seen.answered = Some(Instant::now());
         }
-        answer
     };
+    if !reply_delay.is_zero() {
+        tokio::time::sleep(reply_delay).await;
+    }
+    if let Some(seen) = lock(&state).seen.get_mut(index) {
+        seen.answered = Some(Instant::now());
+    }
     match answer.body {
         Some(body) => (answer.status, Json(body)).into_response(),
         None => answer.status.into_response(),
