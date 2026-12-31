@@ -193,7 +193,7 @@ meolli room: your user wrote this in your room.
 
 Everywhere else what the session's own user did has the second line `meolli user: your user wrote this.` Nothing a person types can stand on that line, because their text is quoted.
 
-When several sessions receive one message, copies start with `meolli copy: <alias> answers by default.` on the first line. Other recipients answer only when addressed or asked about their work.
+When several sessions receive one message, copies start with `meolli copy: <alias> answers by default.` on the first line. Other recipients answer only when named or asked about their work. `@all` in a thread makes such copies too.
 
 For an action the line says `pressed` instead of `wrote`, because the values in it may come from other people.
 

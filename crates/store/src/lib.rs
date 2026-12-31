@@ -5,7 +5,7 @@ mod relay;
 mod rooms;
 mod send;
 pub use relay::{
-    IncomingPosition, IncomingState, Projection, RelayIdentity, RelayMail, ReplyState,
+    IncomingPosition, IncomingState, MailCopy, Projection, RelayIdentity, RelayMail, ReplyState,
 };
 
 use std::path::Path;

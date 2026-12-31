@@ -13,6 +13,8 @@ use super::surface::{Surfaces, confirm, staged_body};
 use super::words::{CardIssue, Language};
 use super::{Result, now_ms, refused};
 
+/// Discord's message flag for one that sends no push or desktop notification.
+const SUPPRESS_NOTIFICATIONS: u64 = 1 << 12;
 /// How many reply states one round shows.
 const BATCH: u32 = 8;
 
@@ -23,6 +25,8 @@ pub(super) struct Delivery<'a> {
     pub place: Snowflake,
     /// The person whom the first text notifies.
     pub calls: Option<Snowflake>,
+    /// Whether its texts notify nobody. Its surfaces still do, because they may ask something.
+    pub quiet: bool,
     pub body: &'a str,
 }
 
@@ -191,6 +195,7 @@ fn deliver_text(
         let voice = Voice {
             speaker: delivery.from.filter(|from| is_alias(from)),
             calls: calls.filter(|_| index == 0),
+            quiet: delivery.quiet,
         };
         match send_as(discord, store, delivery.place, &origin, chunk, voice) {
             Ok(Some(_)) => {}
@@ -263,7 +268,12 @@ pub(super) fn send_text(
     origin: &str,
     text: &str,
 ) -> Result<Option<Snowflake>> {
-    let message = send_as(discord, store, place, origin, text, Voice::default())?;
+    // Small print goes with what the person has just written, or with a text that notifies.
+    let voice = Voice {
+        quiet: text.starts_with("-# "),
+        ..Voice::default()
+    };
+    let message = send_as(discord, store, place, origin, text, voice)?;
     keep_closed(discord, store, place)?;
     Ok(message)
 }
@@ -285,6 +295,7 @@ pub(super) fn keep_closed(discord: &DiscordClient, store: &Store, place: Snowfla
 struct Voice<'a> {
     speaker: Option<&'a str>,
     calls: Option<Snowflake>,
+    quiet: bool,
 }
 
 fn send_as(
@@ -299,6 +310,10 @@ fn send_as(
         let mut body = render_plain_text(text, marker);
         if let Some(person) = voice.calls {
             body["allowed_mentions"] = json!({"users":[person.to_string()]});
+        }
+        if voice.quiet {
+            let flags = body["flags"].as_u64().unwrap_or_default();
+            body["flags"] = json!(flags | SUPPRESS_NOTIFICATIONS);
         }
         body
     })

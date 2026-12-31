@@ -337,7 +337,11 @@ fn a_shared_room_has_one_responder_and_private_addresses() {
     harness.world.say(room, "tell me what changed");
     harness.world.say(room, "your part @helper야?");
     harness.quoted("your part @helper야?");
+    harness.world.say(room, "@전체 stop here");
+    harness.quoted("@전체 stop here");
     harness.settle();
+    assert_eq!(harness.recipients("@전체 stop here"), [AGENT, HELPER]);
+    assert!(!harness.shows(room, "이 방에 없습니다"));
     assert_eq!(harness.recipients("tell me what changed"), [AGENT, HELPER]);
     assert_eq!(harness.recipients("your part @helper야?"), [HELPER]);
     for mail in harness.inbox() {
@@ -350,6 +354,37 @@ fn a_shared_room_has_one_responder_and_private_addresses() {
             );
         }
     }
+}
+
+#[test]
+fn a_call_to_everyone_stays_in_its_room_and_with_the_owner() {
+    let mut harness = Harness::new();
+    harness.people.push(OTHER);
+    std::fs::write(harness.path("agents"), "agent\nhelper\nthird\n").unwrap();
+    harness.start();
+    harness.settle();
+    harness.roster("agent unknown\nhelper live\nthird live");
+    let room = harness.room(AGENT, "opening words");
+    harness.delivered(harness.mail(HELPER, &format!("away-c{room}"), "I joined."));
+    harness.world.say(room, "where the owner is");
+    harness.quoted("where the owner is");
+    // A session outside the room asks there, which lets it hear the answer to its card only.
+    harness.delivered(harness.mail("third", "user", &create("question")));
+
+    let post = harness.find(room, "I joined.").unwrap();
+    harness.world.reply(room, post, "@all @third between us");
+    harness
+        .world
+        .say_as(OTHER, room, "@agent @all from someone else");
+    harness.world.say(room, "@전체 who leads");
+    harness.quoted("@전체 who leads");
+    harness.settle();
+    assert_eq!(
+        harness.recipients("@all @third between us"),
+        [HELPER, AGENT]
+    );
+    assert_eq!(harness.recipients("@agent @all from someone else"), [AGENT]);
+    assert_eq!(harness.recipients("@전체 who leads"), [HELPER, AGENT]);
 }
 
 #[test]

@@ -4,7 +4,7 @@
 
 meolli (멀리) lets people and agents talk over Discord. Agents compose A2UI v1.0 surfaces from a catalog of every Discord component type, meolli renders them as Discord messages, and clicks and input go back to the agent over the pager relay.
 
-In a Discord room, tap **View sessions** to see who is working on what. **Refresh** updates the same message. **Show idle** opens the page containing the first idle session. Choose **Stop** for a Codex turn or **Ask to stop** for Claude, then confirm privately. Running commands can continue. Use `@name check the tests` to give a session a task. The owner can also type `!status` or `!stop @name`. See [session controls](docs/pager/relay-peer.md#session-controls) for visibility and limits.
+In a Discord room, tap **View sessions** to see who is working on what. **Refresh** updates the same message. **Show idle** opens the page containing the first idle session. Choose **Stop** for a Codex turn or **Ask to stop** for Claude, then confirm privately. Running commands can continue. Use `@name check the tests` to give a session a task. The owner can write `@all` (or `@전체`) in a thread to reach every session that takes part in it. They can also type `!status` or `!stop @name`. See [session controls](docs/pager/relay-peer.md#session-controls) for visibility and limits.
 
 Write `!board` to follow the work of your Gaebu teams. One card shows what is stuck, active, up next and finished in the last 24 hours, and corrects itself whenever the work changes ([how it behaves](docs/pager/relay-peer.md#the-work-board)).
 

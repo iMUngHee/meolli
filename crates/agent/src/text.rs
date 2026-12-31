@@ -173,7 +173,7 @@ pub fn conversation_copy(body: &str, responder: &str) -> String {
     let (line, rest) = body.split_once('\n').unwrap_or((body, ""));
     let heading = summary(
         &format!(
-            "meolli copy: {responder} answers by default. Reply only if addressed or asked about your work. {line}"
+            "meolli copy: {responder} answers by default. Reply only if named or asked about your work. {line}"
         ),
         "",
     );

@@ -45,6 +45,15 @@ pub struct RelayMail<'a> {
     pub handover: Option<&'a Notice>,
 }
 
+/// What a session besides the first gets of a message.
+#[derive(Debug)]
+pub struct MailCopy<'a> {
+    pub to: &'a str,
+    pub body: &'a str,
+    /// The person wrote to everyone in the conversation and did not name this session.
+    pub to_all: bool,
+}
+
 #[derive(Debug)]
 pub struct ReplyState {
     pub origin: String,
@@ -103,7 +112,8 @@ impl Store {
     }
 
     /// Gives each recipient a durable sequence in one transaction. Only the first
-    /// packet uses the source's origin, so it alone drives the reply reaction.
+    /// packet uses the source's origin, so it alone drives the reply reaction. The origin of a
+    /// copy says whether its session was meant itself or only heard a message to everyone.
     ///
     /// # Errors
     /// A SQLite or serialization failure.
@@ -111,7 +121,7 @@ impl Store {
         &mut self,
         identity: &RelayIdentity,
         mail: &RelayMail<'_>,
-        copies: &[(&str, &str)],
+        copies: &[MailCopy<'_>],
     ) -> Result<bool, Error> {
         let transaction = self
             .connection
@@ -124,15 +134,13 @@ impl Store {
         if exists {
             return Ok(false);
         }
-        for (index, (to, body)) in std::iter::once((mail.to, mail.body))
-            .chain(copies.iter().copied())
-            .enumerate()
-        {
-            let origin = if index == 0 {
-                mail.origin.to_owned()
-            } else {
-                format!("copy:{index}:{}", mail.origin)
-            };
+        let copies = copies.iter().enumerate().map(|(index, copy)| {
+            let kind = if copy.to_all { "all" } else { "copy" };
+            let origin = format!("{kind}:{}:{}", index + 1, mail.origin);
+            (origin, copy.to, copy.body)
+        });
+        let first = (mail.origin.to_owned(), mail.to, mail.body);
+        for (origin, to, body) in std::iter::once(first).chain(copies) {
             let sequence = next_sequence(&transaction)?;
             let packet = json!({
                 "v":1, "kind":"msg",
@@ -223,7 +231,55 @@ impl Store {
             .optional()?)
     }
 
-    /// Whether a person ever wrote to a session in a conversation. A press is no writing.
+    /// The sessions that wrote in a conversation or whom a person wrote to there, the latest
+    /// first. Some of them may have ended.
+    ///
+    /// # Errors
+    /// A SQLite read failure.
+    pub fn participants(&self, place: &str) -> Result<Vec<String>, Error> {
+        let mut statement = self.connection.prepare(
+            "SELECT name FROM (
+                 SELECT coalesce(speaker, fallback_speaker) AS name, CAST(message AS INTEGER) AS at
+                 FROM sends WHERE place = ?1 AND message IS NOT NULL
+                 UNION ALL
+                 SELECT json_extract(o.packet, '$.to'), CAST(r.origin AS INTEGER)
+                 FROM relay_outgoing o
+                 JOIN records r ON r.origin = CASE WHEN o.origin LIKE 'copy:%:%'
+                     THEN substr(o.origin, 6 + instr(substr(o.origin, 6), ':')) ELSE o.origin END
+                 WHERE json_extract(o.packet, '$.from') = 'c' || ?1
+                 AND json_type(r.body, '$.text') = 'text' AND o.terminal IS NOT 'rejected')
+             WHERE name IS NOT NULL GROUP BY name ORDER BY max(at) DESC",
+        )?;
+        Ok(statement
+            .query_map([place], |row| row.get(0))?
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// The message to everyone in a conversation that a session heard and has yet to answer
+    /// there. Anything else that reached it from there since ends this.
+    ///
+    /// # Errors
+    /// A SQLite read failure.
+    pub fn unanswered_call(&self, place: &str, alias: &str) -> Result<Option<String>, Error> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT r.origin FROM relay_outgoing o
+                 JOIN records r ON o.origin LIKE 'all:%:' || r.origin
+                 WHERE o.sequence = (SELECT max(sequence) FROM relay_outgoing
+                     WHERE json_extract(packet, '$.from') = 'c' || ?1
+                     AND json_extract(packet, '$.to') = ?2)
+                 AND NOT EXISTS (SELECT 1 FROM sends
+                     WHERE place = ?1 AND coalesce(speaker, fallback_speaker) = ?2
+                     AND CAST(message AS INTEGER) > CAST(r.origin AS INTEGER))",
+                [place, alias],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Whether a person ever wrote to a session itself in a conversation. A press is no
+    /// writing, and a message to everyone is meant for no session in particular.
     ///
     /// # Errors
     /// A SQLite read failure.

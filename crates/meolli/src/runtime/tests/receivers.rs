@@ -2,7 +2,7 @@
 
 use meolli_discord_fake::world::HOME;
 
-use super::{AGENT, HELPER, Harness, create};
+use super::{AGENT, HELPER, Harness, OTHER, create};
 
 /// The session that received a text, if any has.
 fn receiver(harness: &Harness, text: &str) -> Option<String> {
@@ -205,4 +205,130 @@ fn shared_routing_never_reassigns_a_reply_to_a_missing_writer() {
             "helper 세션이 더는 목록에 없어 이 답장을 아무도 받지 못했습니다.",
         )
     });
+}
+
+/// The flags of the only post in a place that holds a text.
+fn flags(harness: &Harness, place: u64, text: &str) -> u64 {
+    let route = format!("/channels/{place}/messages");
+    let hook = "/webhooks/";
+    let seen = harness.world.seen();
+    let mut posts = seen.iter().filter(|seen| {
+        seen.method == "POST"
+            && (seen.target.contains(&route) || seen.target.contains(hook))
+            && seen.body.to_string().contains(text)
+    });
+    let flags = posts.next().unwrap().body["flags"].as_u64().unwrap();
+    assert!(posts.next().is_none(), "{text} was posted twice");
+    flags
+}
+
+const SILENT: u64 = 1 << 12;
+
+#[test]
+fn the_owner_reaches_everyone_who_takes_part_in_a_thread() {
+    let harness = Harness::started();
+    std::fs::write(harness.path("agents"), "agent\nhelper\nthird\ndoubtful\n").unwrap();
+    harness
+        .roster("agent live\nhelper live\nthird live\nabsent live\nformer gone\ndoubtful unknown");
+    let thread = harness.world.say(HOME, "a topic");
+    received_by(&harness, "a topic", AGENT);
+    // Two come by with a word of their own, one is called and has not answered yet.
+    for session in [HELPER, "former", "doubtful"] {
+        let words = format!("from {session}");
+        harness.delivered(harness.mail(session, &format!("c{thread}"), &words));
+    }
+    harness.world.say(thread, "@third look");
+    received_by(&harness, "@third look", "third");
+
+    harness.world.say(thread, "@전체에게 the plan changed");
+    harness.until("the thread says who heard it", || {
+        harness.shows(
+            thread,
+            "세션에 전달했습니다. doubtful 세션은 실행 중인지 알 수 없습니다.",
+        )
+    });
+    let mut heard = harness.recipients("@전체에게 the plan changed");
+    assert_eq!(heard.remove(0), AGENT);
+    heard.sort();
+    assert_eq!(heard, ["doubtful", HELPER, "third"]);
+    let copies = |mail: &&serde_json::Value| {
+        let body = mail["body"].as_str().unwrap();
+        body.contains("the plan changed")
+            && body.starts_with("meolli copy: agent answers by default.")
+    };
+    assert_eq!(harness.inbox().iter().filter(copies).count(), 3);
+
+    // One answer notifies the owner. What a session has to say after its first word does too.
+    for (session, text) in [
+        (AGENT, "noted"),
+        (HELPER, "same here"),
+        (HELPER, "it broke"),
+    ] {
+        harness.delivered(harness.mail(session, &format!("c{thread}"), text));
+    }
+    let silent = |text| flags(&harness, thread, text) & SILENT != 0;
+    assert_eq!(
+        ["noted", "same here", "it broke"].map(silent),
+        [false, true, false]
+    );
+    assert!(silent("세션에 전달했습니다."));
+    // Nobody but the one it talks with takes the thread over.
+    harness.world.say(thread, "go on");
+    received_by(&harness, "go on", AGENT);
+}
+
+#[test]
+fn a_call_to_everyone_in_a_reply_keeps_who_it_answers_and_who_it_names() {
+    let harness = Harness::started();
+    std::fs::write(harness.path("agents"), "agent\nhelper\nthird\nfourth\n").unwrap();
+    harness.roster("agent live\nhelper live\nthird live\nfourth live");
+    let thread = harness.world.say(HOME, "a topic");
+    received_by(&harness, "a topic", AGENT);
+    for session in [HELPER, "third"] {
+        let words = format!("from {session}");
+        harness.delivered(harness.mail(session, &format!("c{thread}"), &words));
+    }
+    let post = harness.find(thread, "from helper").unwrap();
+    let text = "@all @fourth is this right?";
+    harness.world.reply(thread, post, text);
+    harness.until("everyone hears it", || harness.recipients(text).len() == 4);
+    assert_eq!(harness.recipients(text), [HELPER, "fourth", AGENT, "third"]);
+
+    // What was asked by name and what asks for a press must not come unnoticed.
+    let card = format!("just so you know {}", create("question"));
+    for (session, text) in [("fourth", "my view"), ("third", &card)] {
+        harness.delivered(harness.mail(session, &format!("c{thread}"), text));
+    }
+    let silent = |text| flags(&harness, thread, text) & SILENT != 0;
+    let seen = ["my view", "just so you know", "question is open"].map(silent);
+    assert_eq!(seen, [false, true, false]);
+}
+
+#[test]
+fn only_the_owner_calls_everyone_and_an_answer_is_never_missed() {
+    let mut harness = Harness::new();
+    harness.people.push(OTHER);
+    harness.start();
+    harness.settle();
+    let thread = harness.world.say(HOME, "a topic");
+    received_by(&harness, "a topic", AGENT);
+    harness.delivered(harness.mail(HELPER, &format!("c{thread}"), "my part"));
+    harness.world.say_as(OTHER, thread, "@all come here");
+    received_by(&harness, "@all come here", AGENT);
+
+    // Nobody knows whether the one that should answer first still runs.
+    harness.roster("agent unknown\nhelper unknown");
+    harness.world.say(thread, "@all anyone?");
+    harness.until("both hear it", || {
+        harness.recipients("@all anyone?").len() == 2
+    });
+    harness.delivered(harness.mail(HELPER, &format!("c{thread}"), "I am here"));
+    assert_eq!(flags(&harness, thread, "I am here") & SILENT, 0);
+
+    harness.roster("agent gone\nhelper gone");
+    harness.world.say(thread, "@all still there?");
+    let nobody = "실행 중인 세션이 없어 아무도 받지 못했습니다.";
+    harness.until("the thread says so", || harness.shows(thread, nobody));
+    assert_eq!(flags(&harness, thread, nobody) & SILENT, 0);
+    assert_eq!(harness.recipients("@all come here"), [AGENT]);
 }

@@ -1,6 +1,6 @@
 use meolli_store::{
-    DispatchCommit, IncomingPosition, IncomingState, Notice, Record, RelayIdentity, RelayMail,
-    Store,
+    DispatchCommit, IncomingPosition, IncomingState, MailCopy, Notice, Record, RelayIdentity,
+    RelayMail, Store,
 };
 use serde_json::json;
 use tempfile::tempdir;
@@ -309,7 +309,11 @@ fn copies_survive_restart_without_creating_more_reactions() {
         body: "answer",
         handover: None,
     };
-    let copies = [("second", "copy"), ("third", "copy")];
+    let copies = ["second", "third"].map(|to| MailCopy {
+        to,
+        body: "copy",
+        to_all: false,
+    });
     assert!(store.stage_conversation(&identity, &mail, &copies).unwrap());
     let batch = store.relay_mail(4).unwrap();
     assert_eq!(batch.len(), 3);

@@ -12,8 +12,8 @@ use meolli_relay::{
     Status, StorePair, Wait,
 };
 use meolli_store::{
-    IncomingPosition, IncomingState, Notice, Record as Queued, RelayIdentity, RelayMail, Room,
-    Store, SurfaceKey,
+    IncomingPosition, IncomingState, MailCopy, Notice, Record as Queued, RelayIdentity, RelayMail,
+    Room, Store, SurfaceKey,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -21,7 +21,7 @@ use sha2::{Digest, Sha256};
 
 use super::backoff::Backoff;
 use super::outbound::{Nudge, Places};
-use super::recipients::{mentions, replied_to};
+use super::recipients::{addressed, audience, presence, replied_to};
 use super::relay_delivery::{Delivery, deliver, show_replies};
 use super::rooms::{self, Destination, called, destination};
 use super::surface::Surfaces;
@@ -31,6 +31,8 @@ use super::{Result, now_ms, refused};
 const BATCH: u32 = 8;
 /// Discord allows 100 characters in a thread name.
 const TITLE: usize = 80;
+/// Milliseconds after which an answer to everyone's message is news and notifies again.
+const HUSH: u64 = 5 * 60 * 1000;
 /// Minutes without a message until Discord hides a conversation's thread.
 const QUIET: u32 = 1440;
 
@@ -56,6 +58,8 @@ pub(crate) struct Bridge {
 enum Choice {
     Known(String),
     Group(Vec<String>),
+    /// Everyone in the conversation, and those of them the person named.
+    Everyone(Vec<String>, Vec<String>),
     Changed(String, String),
     Nobody(String),
 }
@@ -251,6 +255,8 @@ impl Bridge {
             (address, room.as_ref()),
             &surfaces.controls,
         )?;
+        // Who a message to everyone names besides, when it is one.
+        let mut chosen = None;
         let (receivers, handover) =
             if let super::mobile::Delivery::RequestStop(name, notice) = control {
                 (vec![name], Some(notice))
@@ -274,6 +280,10 @@ impl Bridge {
                 match choice {
                     Choice::Known(receiver) => (vec![receiver], None),
                     Choice::Group(names) => (names, None),
+                    Choice::Everyone(names, singled_out) => {
+                        chosen = Some(singled_out);
+                        (names, None)
+                    }
                     // Smaller than what the session itself says.
                     Choice::Changed(receiver, text) => {
                         (vec![receiver], Some(notice(format!("-# {text}"))))
@@ -289,26 +299,18 @@ impl Bridge {
         let Some((receiver, others)) = receivers.split_first() else {
             return Err("a delivery needs a recipient".into());
         };
-        if let Some(room) = room.as_ref().filter(|_| !diagnostic(queued)) {
-            let members = eligible(store, room, queued)?;
-            // A press and a reply belong to the card's session, which may have asked from outside.
-            let has_asked = |name: &str| !room.closed && surfaces.has_live(name, &room.place);
-            if !receivers
-                .iter()
-                .all(|name| members.contains(name) || has_asked(name))
-            {
-                let lang = Language::owner(store, discord.dm_owner())?;
-                let left = lang.pick(
-                    "이 세션은 방을 나갔습니다.",
-                    "The session has left this room.",
-                );
-                store.refuse_record(&queued.origin, &notice(left.into()))?;
-                return Ok(());
-            }
-        }
-        if let Some(owner) = discord.dm_owner()
-            && queued.body["author_id"].as_str() == Some(&owner.to_string())
+        if let Some(room) = room.as_ref().filter(|_| !diagnostic(queued))
+            && !all_present(store, surfaces, room, queued, &receivers)?
         {
+            let lang = Language::owner(store, discord.dm_owner())?;
+            let left = lang.pick(
+                "이 세션은 방을 나갔습니다.",
+                "The session has left this room.",
+            );
+            store.refuse_record(&queued.origin, &notice(left.into()))?;
+            return Ok(());
+        }
+        if by_owner(discord, queued) {
             body = from_user(&body, queued.body["to"].is_string(), room.is_some());
         }
         let copy = if others.is_empty() {
@@ -318,7 +320,11 @@ impl Bridge {
         };
         let copies: Vec<_> = others
             .iter()
-            .map(|name| (name.as_str(), copy.as_str()))
+            .map(|name| MailCopy {
+                to: name,
+                body: &copy,
+                to_all: chosen.as_ref().is_some_and(|chosen| !chosen.contains(name)),
+            })
             .collect();
         store.stage_conversation(
             &self.identity,
@@ -386,19 +392,18 @@ impl Bridge {
             .chain(sessions.iter().map(|s| s.name.as_str()))
             .collect();
         let reply = replied_to(store, queued)?;
-        let targets = match &reply {
-            Some(alias) => vec![alias.as_str()],
-            None => mentions(queued.body["text"].as_str().unwrap_or_default(), &names),
-        };
+        let owner = by_owner(discord, queued);
+        let (targets, everyone) = addressed(reply.as_deref(), queued, &names, owner);
         let is_guest = |name: &str| {
             let runs = |s: &Session| s.name == name && s.presence != Presence::Gone;
             surfaces.has_live(name, &room.place) && sessions.iter().any(runs)
         };
-        let (mut selected, missing): (Vec<_>, Vec<_>) = targets
-            .into_iter()
-            .map(str::to_owned)
-            .partition(|name| members.contains(name) || (reply.is_some() && is_guest(name)));
-        let broadcast = selected.is_empty();
+        let (mut selected, missing): (Vec<_>, Vec<_>) =
+            targets.into_iter().map(str::to_owned).partition(|name| {
+                members.contains(name) || (reply.as_ref() == Some(name) && is_guest(name))
+            });
+        let chosen = selected.clone();
+        let broadcast = everyone || selected.is_empty();
         if !missing.is_empty() {
             let lang = Language::owner(store, discord.dm_owner())?;
             let names = missing.join(", ");
@@ -423,16 +428,23 @@ impl Bridge {
             })?;
         }
         if broadcast {
-            selected = members;
+            selected.extend(members.into_iter().filter(|name| !chosen.contains(name)));
         }
-        // An unlisted alias may still receive mail, but should not lead the reply.
-        if let Some(index) = selected
-            .iter()
-            .position(|name| sessions.iter().any(|s| s.name == *name))
-        {
+        // An unlisted alias may still receive mail, but should not lead the reply. The others
+        // answer a call to everyone quietly, so the one that leads it has to run.
+        let first = |fits: fn(Presence) -> bool| {
+            let fits = |name: &String| presence(&sessions, name).is_some_and(fits);
+            selected.iter().position(fits)
+        };
+        let live = first(|state| state == Presence::Live).filter(|_| everyone);
+        if let Some(index) = live.or_else(|| first(|_| true)) {
             selected[..=index].rotate_right(1);
         }
-        Ok(Choice::Group(selected))
+        Ok(if everyone {
+            to_everyone(&sessions, selected, &chosen)
+        } else {
+            Choice::Group(selected)
+        })
     }
 
     /// Chooses the session that receives what a person wrote in a place.
@@ -452,10 +464,15 @@ impl Bridge {
         let find = |name: &str| sessions.iter().find(|session| session.name == name);
         let names: Vec<_> = sessions.iter().map(|s| s.name.as_str()).collect();
         let reply = replied_to(store, queued)?;
-        let targets = match &reply {
-            Some(alias) => vec![alias.as_str()],
-            None => mentions(queued.body["text"].as_str().unwrap_or_default(), &names),
-        };
+        // Waking every session costs, so only the owner can.
+        let owner = by_owner(discord, queued);
+        let (mut targets, everyone) = addressed(reply.as_deref(), queued, &names, owner);
+        targets.retain(|name| names.contains(name) || reply.as_deref() == Some(name));
+        if everyone
+            && let Some(heard) = audience(store, &sessions, address, queued, &targets, lang)?
+        {
+            return Ok(to_everyone(&sessions, heard, &targets));
+        }
         let mut selected = Vec::new();
         let mut ended = Vec::new();
         for target in targets {
@@ -739,6 +756,10 @@ fn deliver_one(
                 from: record.from.as_deref(),
                 place,
                 calls: called(store, discord, position, place)?,
+                quiet: match &record.from {
+                    Some(from) if !closing => hushed(store, place, from)?,
+                    _ => false,
+                },
                 body: &record.body,
             },
         )?;
@@ -803,6 +824,51 @@ fn reject(
     }
     store.finish_relay_mail(sequence, "rejected", now_ms()?, result.reason.as_deref())?;
     Ok(())
+}
+
+/// Whether everyone who is to receive a message in a room still belongs there.
+fn all_present(
+    store: &Store,
+    surfaces: &Surfaces,
+    room: &Room,
+    queued: &Queued,
+    receivers: &[String],
+) -> Result<bool> {
+    let members = eligible(store, room, queued)?;
+    // A press and a reply belong to the card's session, which may have asked from outside.
+    let has_asked = |name: &str| !room.closed && surfaces.has_live(name, &room.place);
+    Ok(receivers
+        .iter()
+        .all(|name| members.contains(name) || has_asked(name)))
+}
+
+/// Whether a session's text should leave the phone alone: it is the first one after a message to
+/// everyone, which another session answers by default.
+fn hushed(store: &Store, place: Snowflake, session: &str) -> Result<bool> {
+    let Some(call) = store.unanswered_call(&place.to_string(), session)? else {
+        return Ok(false);
+    };
+    let asked = call.parse::<Snowflake>()?.timestamp_ms();
+    Ok(u64::try_from(now_ms()?)?.saturating_sub(asked) < HUSH)
+}
+
+/// Without a session that surely runs, any answer has to be noticed.
+fn to_everyone(sessions: &[Session], heard: Vec<String>, chosen: &[impl AsRef<str>]) -> Choice {
+    if presence(sessions, &heard[0]) == Some(Presence::Live) {
+        Choice::Everyone(
+            heard,
+            chosen.iter().map(|name| name.as_ref().into()).collect(),
+        )
+    } else {
+        Choice::Group(heard)
+    }
+}
+
+/// Whether the owner wrote or pressed this, as Discord identifies them.
+fn by_owner(discord: &DiscordClient, queued: &Queued) -> bool {
+    discord
+        .dm_owner()
+        .is_some_and(|owner| queued.body["author_id"].as_str() == Some(&owner.to_string()))
 }
 
 fn surface_key(owner: &str, place: &str, name: &str) -> SurfaceKey {
