@@ -804,3 +804,105 @@ fn a_codex_stop_addresses_the_turn_that_was_active_when_the_owner_wrote() {
     worker.join().unwrap();
     assert!(!harness.received("> !stop"));
 }
+
+impl Harness {
+    fn button_reply(
+        &self,
+        person: u64,
+        room: u64,
+        message: u64,
+        control: &str,
+    ) -> serde_json::Value {
+        let id = self.world.click_as(person, room, message, control);
+        self.until("button reply", || self.world.callback(id).is_some());
+        self.world.callback(id).unwrap().body
+    }
+
+    fn open_sessions(&self, room: u64) -> (u64, serde_json::Value) {
+        self.until("session button", || self.shows(room, "View sessions"));
+        let open = self.find(room, "View sessions").unwrap();
+        let response = self.button_reply(PERSON, room, open, &self.control_in(room, open));
+        assert_eq!(response["type"], 6);
+        self.until("session list", || self.shows(room, "## Sessions"));
+        let (message, components) = self
+            .world
+            .posts(room)
+            .into_iter()
+            .find(|(_, body)| body.to_string().contains("## Sessions"))
+            .unwrap();
+        (message, json!(components))
+    }
+}
+
+#[test]
+fn a_stop_button_is_private_confirmed_once_and_bound_to_one_session() {
+    let mut harness = Harness::new();
+    harness.people.push(OTHER);
+    harness.start();
+    harness.settle();
+    std::fs::write(
+        harness.path("board"),
+        json!({"teams":[{"bus":[{"members":[
+        {"id":"member","binding":"bound","alias":AGENT}]}],
+        "schedule":{"items":[{"title":"Check the preview","dispatches":[
+        {"status":"accepted","assignee":{"id":"member"}}]}]}}]})
+        .to_string(),
+    )
+    .unwrap();
+    let room = harness.room(AGENT, "working on a preview");
+    let (message, rows) = harness.open_sessions(room);
+    assert!(
+        rows[1]["components"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("**project** · Check the preview")
+    );
+    assert_eq!(rows[1]["accessory"]["label"], "Ask to stop");
+    let stop = rows[1]["accessory"]["custom_id"].as_str().unwrap();
+    let other = harness.button_reply(OTHER, room, message, stop);
+    assert!(
+        other["data"]["content"]
+            .as_str()
+            .unwrap()
+            .contains("only available to the owner")
+    );
+    let ask = harness.button_reply(PERSON, room, message, stop);
+    assert_eq!(ask["data"]["flags"], 64);
+    let buttons = &ask["data"]["components"][0]["components"];
+    let confirm = buttons[0]["custom_id"].as_str().unwrap();
+    let cancel = buttons[1]["custom_id"].as_str().unwrap();
+    assert_eq!(
+        harness.button_reply(PERSON, room, message, cancel)["type"],
+        7
+    );
+    assert_eq!(
+        harness.button_reply(PERSON, room, message, confirm)["type"],
+        4
+    );
+    assert!(!harness.received("> !stop"));
+    let ask = harness.button_reply(PERSON, room, message, stop);
+    let confirm = ask["data"]["components"][0]["components"][0]["custom_id"]
+        .as_str()
+        .unwrap();
+    assert_eq!(
+        harness.button_reply(OTHER, room, message, confirm)["type"],
+        4
+    );
+    assert_eq!(
+        harness.button_reply(PERSON, room, message, confirm)["type"],
+        7
+    );
+    assert!(harness.marked("!stop @agent"));
+    assert_eq!(
+        harness.button_reply(PERSON, room, message, confirm)["type"],
+        4
+    );
+    assert_eq!(
+        harness
+            .inbox()
+            .iter()
+            .filter(|mail| mail["body"].to_string().contains("> !stop"))
+            .count(),
+        1
+    );
+}

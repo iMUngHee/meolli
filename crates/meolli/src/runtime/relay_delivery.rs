@@ -191,6 +191,13 @@ fn deliver_text(
         && !chunks.is_empty()
     {
         store.bind_thread(&delivery.place.to_string(), from)?;
+        if let Some(room) = store.room(&delivery.place.to_string())?
+            && !room.closed
+            && let Err(error) =
+                super::mobile::cards::launcher(discord, store, delivery.place, &room.origin)
+        {
+            tracing::warn!(reason=%error,"Could not show session controls");
+        }
     }
     Ok(())
 }

@@ -39,6 +39,17 @@ impl Interaction<'_> {
         Ok(Duration::from_millis(left).saturating_sub(ANSWER_TIME))
     }
 
+    fn session_press<'a>(&self, control: &'a str) -> crate::runtime::mobile::cards::Press<'a> {
+        crate::runtime::mobile::cards::Press {
+            place: self.place,
+            user: self.user,
+            message: self.event.message.as_ref().map(|m| m.id),
+            id: self.event.id,
+            control,
+            now: self.now_ms,
+        }
+    }
+
     fn draft_press(&self) -> DraftPress<'_> {
         DraftPress {
             control: token(self.data).unwrap_or_default(),
@@ -94,6 +105,20 @@ impl Surfaces {
                 record: None,
             };
             send_callback(store, discord, &interaction, &reply, &nothing, checkpoint)?;
+            return Ok(());
+        }
+        if event.kind == 3
+            && let Some(control) = data["custom_id"]
+                .as_str()
+                .filter(|id| id.starts_with("sessions:"))
+        {
+            let press = interaction.session_press(control);
+            let (reply, record) = self.controls.answer(store, discord.dm_owner(), &press)?;
+            let effect = CallbackEffect {
+                surface: None,
+                record,
+            };
+            send_callback(store, discord, &interaction, &reply, &effect, checkpoint)?;
             return Ok(());
         }
         if let Some(press) = web.drafts.press(&interaction.draft_press()) {

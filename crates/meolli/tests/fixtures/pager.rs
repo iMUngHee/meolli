@@ -133,6 +133,11 @@ fn wait(dir: &Path, limit: &str) {
 }
 
 fn main() {
+    if env::args().skip(1).eq(["board", "--json"]) {
+        let path = env::current_exe().unwrap();
+        println!("{}", load(path.parent().unwrap(), "board"));
+        return;
+    }
     if env::args().skip(1).eq(["agents", "--json"]) {
         let path = env::current_exe().unwrap();
         println!("{}", load(path.parent().unwrap(), "activity"));

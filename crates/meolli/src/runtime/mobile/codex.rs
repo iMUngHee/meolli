@@ -53,7 +53,7 @@ async fn latest(socket: &mut Socket, id: u8, thread: &str) -> Option<Turn> {
     page.data.into_iter().next()
 }
 
-pub(super) async fn interrupt(path: PathBuf, thread: &str, sent_ms: i64) -> Option<&'static str> {
+async fn connect(path: &std::path::Path) -> Option<Socket> {
     let stream = UnixStream::connect(path).await.ok()?;
     let (mut socket, _) = client_async("ws://localhost/", stream).await.ok()?;
     let info = json!({"name":"meolli","title":"meolli","version":env!("CARGO_PKG_VERSION")});
@@ -62,6 +62,29 @@ pub(super) async fn interrupt(path: PathBuf, thread: &str, sent_ms: i64) -> Opti
         .send(Message::text(r#"{"method":"initialized"}"#))
         .await
         .ok()?;
+    Some(socket)
+}
+
+pub(super) async fn starts(
+    path: &std::path::Path,
+    threads: &[&str],
+) -> Option<std::collections::HashMap<String, i64>> {
+    let mut socket = connect(path).await?;
+    let mut times = std::collections::HashMap::new();
+    for (i, thread) in threads.iter().enumerate() {
+        if let Some(turn) = latest(&mut socket, u8::try_from(i + 2).ok()?, thread).await
+            && turn.status == "inProgress"
+            && turn.started_at > 0
+        {
+            times.insert((*thread).to_owned(), turn.started_at);
+        }
+    }
+    let _closed = socket.close(None).await;
+    Some(times)
+}
+
+pub(super) async fn interrupt(path: PathBuf, thread: &str, sent_ms: i64) -> Option<&'static str> {
+    let mut socket = connect(&path).await?;
     let turn = latest(&mut socket, 2, thread).await?;
     // The start time has only second precision. A tie may be the next turn.
     if turn.status != "inProgress"
@@ -80,7 +103,7 @@ pub(super) async fn interrupt(path: PathBuf, thread: &str, sent_ms: i64) -> Opti
     .await?;
     let next = latest(&mut socket, 4, thread).await?;
     Some(if next.id == turn.id && next.status == "interrupted" {
-        "Turn interrupted."
+        "Turn interrupted. Commands already started can keep running."
     } else {
         "Interrupt sent. Check !status for the current state."
     })

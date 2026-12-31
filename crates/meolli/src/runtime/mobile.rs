@@ -1,16 +1,17 @@
 //! Local status and stop requests from the configured Discord owner.
 
+pub(super) mod cards;
 #[cfg(unix)]
 mod codex;
+mod details;
 
-use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::path::PathBuf;
+
 use std::time::Duration;
 
 use meolli_discord::{DiscordClient, Snowflake};
 use meolli_relay::{Activity, Client, Pager, Presence, Session};
 use meolli_store::{Notice, Record, Room, Store};
-use serde::Deserialize;
 
 use super::relay::{eligible, is_alias};
 use super::{Result, now_ms};
@@ -25,13 +26,6 @@ pub(super) enum Delivery {
     RequestStop(String, Notice),
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Agent {
-    session_id: String,
-    status: String,
-}
-
 fn bounded<T>(work: impl Future<Output = Option<T>>) -> Option<T> {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -43,61 +37,6 @@ fn bounded<T>(work: impl Future<Output = Option<T>>) -> Option<T> {
                 .ok()
                 .flatten()
         })
-}
-
-async fn agents(program: &Path) -> Option<Vec<Agent>> {
-    let output = tokio::process::Command::new(program)
-        .args(["agents", "--json"])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .output()
-        .await
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    serde_json::from_slice(&output.stdout).ok()
-}
-
-fn status(sessions: &[Session], program: &Path) -> String {
-    if sessions.is_empty() {
-        return "No live sessions here.".into();
-    }
-    let claude = if sessions
-        .iter()
-        .any(|session| session.client == Client::Claude)
-    {
-        bounded(agents(program)).unwrap_or_default()
-    } else {
-        vec![]
-    };
-    let mut lines = vec!["Write @name and a task, or !stop @name to request a stop.".into()];
-    for session in sessions.iter().take(20) {
-        let state = match session.client {
-            Client::Codex => match session.activity {
-                Activity::Active => "Codex · working",
-                Activity::Idle => "Codex · idle",
-                Activity::Unknown => "Codex · available",
-            },
-            Client::Claude => match claude
-                .iter()
-                .find(|a| Some(&a.session_id) == session.id.as_ref())
-                .map(|a| a.status.as_str())
-            {
-                Some("busy") => "Claude · working",
-                Some("idle") => "Claude · idle",
-                Some("waiting") => "Claude · waiting",
-                _ => "Claude · available",
-            },
-            Client::Unknown => "available",
-        };
-        lines.push(format!("`@{}` · {state}", session.name));
-    }
-    if sessions.len() > 20 {
-        lines.push(format!("{} more live sessions.", sessions.len() - 20));
-    }
-    lines.join("\n")
 }
 
 fn fresh(sent: i64, now: i64) -> bool {
@@ -143,6 +82,8 @@ fn visible(
 #[derive(Default)]
 pub(super) struct Clients {
     pub(super) claude: PathBuf,
+    pub(super) gaebu: PathBuf,
+    pub(super) codex_home: Option<PathBuf>,
     #[cfg(unix)]
     pub(super) socket: Option<PathBuf>,
 }
@@ -151,6 +92,10 @@ impl Clients {
     pub(super) fn installed() -> Self {
         Self {
             claude: "claude".into(),
+            gaebu: "gaebu".into(),
+            codex_home: std::env::var_os("CODEX_HOME")
+                .map(PathBuf::from)
+                .or_else(|| std::env::home_dir().map(|home| home.join(".codex"))),
             #[cfg(unix)]
             socket: codex::socket_path(),
         }
@@ -199,7 +144,12 @@ impl Clients {
         let sessions = visible(store, room, queued, pager)?;
         let name = words.next();
         if command == Some("!status") && name.is_none() {
-            return reply(store, status(&sessions, &self.claude));
+            if room.is_some_and(|r| r.closed) {
+                store.acknowledge(&queued.origin)?;
+                return Ok(Delivery::Handled);
+            }
+            cards::post(self, store, discord, address, queued, &sessions)?;
+            return Ok(Delivery::Handled);
         }
         let Some(target) = name.and_then(|word| word.strip_prefix('@')) else {
             return reply(store, USAGE.into());
@@ -210,6 +160,15 @@ impl Clients {
         let Some(session) = sessions.iter().find(|s| s.name == target) else {
             return reply(store, "No such live session here. Check !status.".into());
         };
+        let sent = queued.body["card_ms"]
+            .as_i64()
+            .map_or(sent, |card| card.min(sent));
+        if queued.body["session_tag"]
+            .as_str()
+            .is_some_and(|tag| tag != cards::tag(session))
+        {
+            return reply(store, "Session changed. Refresh the session list.".into());
+        }
         if !fresh(sent, now_ms()?) {
             return reply(store, "That stop request is stale. Check !status.".into());
         }

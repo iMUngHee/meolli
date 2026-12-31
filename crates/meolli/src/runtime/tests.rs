@@ -114,6 +114,8 @@ impl Harness {
             discord: self.discord(),
             clients: super::mobile::Clients {
                 claude: self.path("pager"),
+                gaebu: self.path("pager"),
+                codex_home: Some(self.dir.path().to_path_buf()),
                 #[cfg(unix)]
                 socket: Some(self.path("control.sock")),
             },

@@ -73,6 +73,7 @@ struct Live {
 /// The lock is held while an interaction is answered, so an edit cannot start in the middle
 /// of an answer. It is never held during any other request.
 pub(super) struct Surfaces {
+    controls: super::mobile::cards::Confirmations,
     live: Mutex<BTreeMap<SurfaceKey, Live>>,
     edited: Condvar,
     files: Files,
@@ -120,6 +121,7 @@ impl Surfaces {
             live.insert(scope, Live::new(saved));
         }
         Ok(Self {
+            controls: super::mobile::cards::Confirmations::default(),
             live: Mutex::new(live),
             edited: Condvar::new(),
             files,
