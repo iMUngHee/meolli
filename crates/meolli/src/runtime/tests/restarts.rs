@@ -136,7 +136,7 @@ fn a_long_absence_is_filled_in_order_in_an_archived_thread() {
     let inbox = harness.inbox();
     let arrived: Vec<_> = inbox
         .iter()
-        .filter_map(|mail| mail["body"].as_str().unwrap().lines().nth(1))
+        .filter_map(|mail| mail["body"].as_str().unwrap().lines().nth(2))
         .filter(|line| line.starts_with("> gap "))
         .collect();
     assert_eq!(arrived, expected);

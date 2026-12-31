@@ -191,6 +191,160 @@ fn send_keeps_the_body_positional_and_validates_before_running_pager() {
     assert!(diagnostic(&refused).contains("pager send failed"));
 }
 
+/// A home whose `pager` prints what it was given.
+#[cfg(unix)]
+fn with_pager() -> tempfile::TempDir {
+    use std::os::unix::fs::PermissionsExt as _;
+    let home = tempfile::tempdir().unwrap();
+    let pager = home.path().join("pager");
+    std::fs::write(&pager, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n").unwrap();
+    std::fs::set_permissions(&pager, std::fs::Permissions::from_mode(0o700)).unwrap();
+    home
+}
+
+#[cfg(unix)]
+fn approve(home: &Path, command: &str, target: &str, folder: &str, note: &str) -> Output {
+    let args = [
+        "approve",
+        "home@discord",
+        "--target",
+        target,
+        "--folder",
+        folder,
+        "--note",
+        note,
+    ];
+    run(home, &args, command)
+}
+
+#[cfg(unix)]
+#[test]
+fn an_approval_card_shows_the_command_and_gives_the_same_letters_back() {
+    let home = with_pager();
+    let folder = home.path().to_str().unwrap();
+    let command = "git push --force ssh://git@example.com/me/site.git 'main:main' \\\n  --tags";
+    let context = json!({"command": command, "target": "me/site", "folder": folder});
+    let mut ids = Vec::new();
+    for (note, label) in [
+        ("- Three commits are lost.", "Run"),
+        ("커밋 세 개가 사라집니다.", "실행"),
+    ] {
+        let sent = approve(
+            home.path(),
+            &format!("{command}\n"),
+            "me/site",
+            folder,
+            note,
+        );
+        assert!(sent.status.success(), "{}", diagnostic(&sent));
+        let sent = String::from_utf8(sent.stdout).unwrap();
+        let body = sent
+            .strip_prefix("send\n--\nhome@discord\n<a2ui-json>\n")
+            .unwrap();
+        let messages: Value = serde_json::from_str(body.lines().next().unwrap()).unwrap();
+        let surface = &messages[0]["createSurface"];
+        ids.push(surface["surfaceId"].clone());
+        let component = |id: &str| {
+            let all = surface["components"].as_array().unwrap();
+            all.iter().find(|c| c["id"] == id).unwrap().clone()
+        };
+        assert_eq!(
+            component("command")["content"],
+            format!("```sh\n{command}\n```")
+        );
+        assert!(
+            component("question")["content"]
+                .as_str()
+                .unwrap()
+                .ends_with(note)
+        );
+        assert!(
+            component("place")["content"]
+                .as_str()
+                .unwrap()
+                .contains("`me/site`")
+        );
+        assert_eq!(component("approve")["label"], label);
+        for name in ["approve", "decline"] {
+            assert_eq!(
+                component(name)["action"]["event"],
+                json!({"name": name, "context": context})
+            );
+        }
+    }
+    assert_ne!(ids[0], ids[1]);
+
+    let here = [
+        "approve",
+        "home@discord",
+        "--target",
+        "me/site",
+        "--note",
+        "Gone.",
+    ];
+    let sent = run(home.path(), &here, "true");
+    let folder = std::env::current_dir().unwrap();
+    let shown = format!("\"folder\":\"{}\"", folder.display());
+    assert!(String::from_utf8(sent.stdout).unwrap().contains(&shown));
+}
+
+#[cfg(unix)]
+#[test]
+fn an_approval_that_would_mislead_or_reach_nobody_is_refused() {
+    let home = with_pager();
+    let folder = home.path().to_str().unwrap();
+    let long = "a".repeat(4_000);
+    let aside = format!("git status{}; rm -rf .", " ".repeat(41));
+    for command in [
+        "",
+        "rm a\u{202e}b",
+        "rm -rf ./build\u{a0}# /srv",
+        "rm -rf ./build\u{2003}# /srv",
+        "rm a\u{2800}b",
+        "git push --force origin main\u{200d}",
+        "git status\n\n\n\nrm -rf .",
+        &aside,
+        "echo '```'",
+        &long,
+    ] {
+        let refused = approve(home.path(), command, "me/site", folder, "Gone.");
+        assert!(!refused.status.success(), "{command:?}");
+        assert_eq!(refused.stdout, b"", "{command:?}");
+    }
+    let wide = format!("me/site{}other/site", " ".repeat(41));
+    for (target, folder, note, problem) in [
+        ("me/`site", folder, "Gone.", "the target holds a backtick"),
+        (&wide, folder, "Gone.", "the target is empty or holds"),
+        ("me/site", folder, " ", "the note is empty"),
+        (
+            "me/site",
+            folder,
+            "Gone.\n```sh\ntrue\n```",
+            "the note holds ```",
+        ),
+        ("me/site", ".", "Gone.", "the whole path of a folder"),
+        (
+            "me/site",
+            "/no/such/folder",
+            "Gone.",
+            "the whole path of a folder",
+        ),
+    ] {
+        let refused = approve(home.path(), "true", target, folder, note);
+        assert!(!refused.status.success(), "{problem}");
+        assert!(
+            diagnostic(&refused).contains(problem),
+            "{}",
+            diagnostic(&refused)
+        );
+    }
+    let peer = [
+        "approve", "helper", "--target", "me/site", "--note", "Gone.",
+    ];
+    let refused = run(home.path(), &peer, "true");
+    assert!(diagnostic(&refused).contains("needs a Discord address"));
+}
+
 #[test]
 fn schema_prints_what_was_named_and_refuses_an_unknown_name() {
     let home = tempfile::tempdir().unwrap();

@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use meolli_agent::{from_room, person_message};
+use meolli_agent::{from_user, person_message};
 use meolli_discord::{ChannelKind, DiscordClient, Error as DiscordError, Snowflake, same_name};
 use meolli_relay::{
     End, IncomingRecord, Pager, PairMode, Presence, Record, RelayError, RelayResult, Session,
@@ -300,11 +300,11 @@ impl Bridge {
                 )?;
                 return Ok(());
             }
-            if let Some(owner) = discord.dm_owner()
-                && queued.body["author_id"].as_str() == Some(&owner.to_string())
-            {
-                body = from_room(&body, queued.body["to"].is_string());
-            }
+        }
+        if let Some(owner) = discord.dm_owner()
+            && queued.body["author_id"].as_str() == Some(&owner.to_string())
+        {
+            body = from_user(&body, queued.body["to"].is_string(), room.is_some());
         }
         let copy = if others.is_empty() {
             String::new()

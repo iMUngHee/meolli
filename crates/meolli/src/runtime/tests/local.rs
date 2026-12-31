@@ -51,6 +51,61 @@ fn a_tab_changes_although_its_session_is_gone() {
 }
 
 #[test]
+fn an_approval_shows_its_answer_at_once_and_reaches_the_session_once() {
+    let harness = Harness::started();
+    let command = "git push --force origin main";
+    let request = crate::approval::Request {
+        command,
+        target: "me/site",
+        folder: "/work/site",
+        note: "Three commits are lost.",
+    };
+    harness.delivered(harness.mail(AGENT, "home", &request.card("approval_1").unwrap()));
+    let message = harness.find(HOME, command).unwrap();
+    let posts = harness.world.posts(HOME);
+    let (_, body) = posts.iter().find(|(id, _)| *id == message).unwrap();
+    let row = body[0]["components"].as_array().unwrap().last().unwrap();
+    let run = row["components"][0]["custom_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let click = harness.world.click(HOME, message, &run);
+    let answered = answer(&harness, click);
+    assert_eq!(answered["type"], 7);
+    assert!(
+        answered.to_string().contains("Run was chosen."),
+        "{answered}"
+    );
+    assert!(!answered.to_string().contains("Don't run"), "{answered}");
+    // A second tap that was already on its way.
+    let again = harness.world.click(HOME, message, &run);
+    answer(&harness, again);
+    harness.settle();
+    let mail = harness.inbox();
+    let bodies = mail.iter().map(|mail| mail["body"].as_str().unwrap());
+    let presses: Vec<_> = bodies
+        .filter(|body| body.starts_with("meolli action"))
+        .collect();
+    let [press] = presses[..] else {
+        panic!("one press, not {presses:?}")
+    };
+    let mut lines = press.lines();
+    assert!(
+        lines
+            .next()
+            .unwrap()
+            .starts_with("meolli action \"approve\" ")
+    );
+    assert_eq!(lines.next(), Some("meolli user: your user pressed this."));
+    assert_eq!(lines.next(), Some("<a2ui-event>"));
+    let event: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+    assert_eq!(
+        event["action"]["context"],
+        json!({"command": command, "target": "me/site", "folder": "/work/site"})
+    );
+}
+
+#[test]
 fn a_press_that_makes_the_message_too_big_is_reported_once() {
     let harness = Harness::started();
     harness.delivered(harness.mail(AGENT, "home", &tabs(41)));

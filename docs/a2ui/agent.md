@@ -117,6 +117,7 @@ The document covers:
 - how to address a reply (the pager address a person's message came from) and how to send (`meolli send`, below);
 - that text outside `<a2ui-json>` blocks is posted to Discord as a plain message;
 - how to read the action and error formats below;
+- how to ask for one command that needs the user's approval (`meolli approve`, below);
 - how to attach files ([renderer.md](../discord/renderer.md#files));
 - how to build a screen that a person moves in without the session ([catalog.md](../discord/catalog.md#controls-that-need-no-answer)), with a second example;
 - when to open, join or leave a room, who answers, and how to recognize the user’s messages ([relay-peer.md](../pager/relay-peer.md#rooms));
@@ -130,6 +131,8 @@ The skill is regenerated whenever the catalog changes, and its examples are vali
 
 - `meolli check` reads a message body from a file or standard input, splits it into text and `<a2ui-json>` parts (F-AGT-07), validates each block with the core in agent mode with strict validation and unknown surfaces assumed to exist (F-AGT-09, F-AGT-63), checks the Discord limits that need no surface state (slot rules, lengths, text parts within 5 messages), and prints any errors in the formats below. Exit status 0 means every part passed. Ownership and cross-message state are checked by the running meolli, which reports back through the same formats.
 - `meolli send <pager address> [body]` runs the same check and, only if it passes, hands the body to `pager send`. The skill tells the session to use it, so a malformed surface never leaves the session.
+
+- `meolli approve <pager address> --target <what it changes> --note <what is lost>` reads a command from standard input, builds the card that asks for it, sends it the same way and prints how to tell a yes ([relay-peer.md](../pager/relay-peer.md#approving-one-command)).
 
 ## Text formats sent to the session
 
@@ -188,6 +191,8 @@ A message or action that the session's own user wrote in the session's open room
 meolli room: your user wrote this in your room.
 ```
 
+Everywhere else what the session's own user did has the second line `meolli user: your user wrote this.` Nothing a person types can stand on that line, because their text is quoted.
+
 When several sessions receive one message, copies start with `meolli copy: <alias> answers by default.` on the first line. Other recipients answer only when addressed or asked about their work.
 
 For an action the line says `pressed` instead of `wrote`, because the values in it may come from other people.
@@ -211,7 +216,7 @@ meolli text from Owner (Discord) in the web view of surface tests, confirmed in 
 > Fix this test, please.
 ```
 
-An input declared with `confirm` arrives as an action, like a press in Discord, once it is confirmed there.
+What the session's own user confirmed has their second line here too. An input declared with `confirm` arrives as an action, like a press in Discord, once it is confirmed there.
 
 Which pager fields carry the sender and the reply address is in [relay-peer.md](../pager/relay-peer.md).
 

@@ -26,6 +26,6 @@ pub use skill::{
 };
 
 pub use text::{
-    action_notice, conversation_copy, error_notice, from_room, local_error, mail_error,
+    action_notice, conversation_copy, error_notice, from_user, local_error, mail_error,
     mail_refusal, person_message, web_input_notice, web_text,
 };

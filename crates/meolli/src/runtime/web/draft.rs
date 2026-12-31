@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use super::ephemeral;
 use super::words::Words;
+use crate::visible::is_visible;
 
 const LIFE: Duration = Duration::from_mins(60);
 /// Escaped, it still fits into the 4,000 characters of a Discord message.
@@ -167,37 +168,9 @@ impl Draft {
     }
 }
 
-/// Whether a text can be shown whole and as it is. Characters that reorder or hide text could
-/// make the thread show something else than the session gets.
+/// Whether a text can be shown whole and as it is.
 pub(super) fn is_showable(text: &str) -> bool {
-    !text.trim().is_empty()
-        && text.chars().count() <= MAX_TEXT
-        && !text.chars().any(hides_text)
-        && joins_only_what_is_seen(text)
-}
-
-/// Emoji need the variation selector 16 and the zero width joiner, one at a time behind
-/// something visible. A run of them is invisible text.
-fn joins_only_what_is_seen(text: &str) -> bool {
-    let mut before = ' ';
-    text.chars().all(|c| {
-        let fits = match c {
-            '\u{fe0f}' => !before.is_whitespace() && !matches!(before, '\u{fe0f}' | '\u{200d}'),
-            '\u{200d}' => !before.is_whitespace() && before != '\u{200d}',
-            _ => true,
-        };
-        before = c;
-        fits
-    })
-}
-
-fn hides_text(c: char) -> bool {
-    (c.is_control() && !matches!(c, '\n' | '\t'))
-        || matches!(c,
-            '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
-            | '\u{180b}'..='\u{180f}' | '\u{200b}' | '\u{200c}' | '\u{200e}' | '\u{200f}'
-            | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{feff}'
-            | '\u{fe00}'..='\u{fe0e}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
+    text.chars().count() <= MAX_TEXT && is_visible(text)
 }
 
 fn body(marker: u32, draft: &Draft, state: State) -> Value {

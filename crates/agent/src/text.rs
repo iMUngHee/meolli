@@ -167,7 +167,7 @@ fn quoted(mut body: String, text: &str) -> String {
 }
 
 /// Put the responder on the first line so the pager preview distinguishes a
-/// copy without moving the room's author marker off the second line.
+/// copy without moving the author marker off the second line.
 #[must_use]
 pub fn conversation_copy(body: &str, responder: &str) -> String {
     let (line, rest) = body.split_once('\n').unwrap_or((body, ""));
@@ -181,13 +181,20 @@ pub fn conversation_copy(body: &str, responder: &str) -> String {
     format!("{heading}\n{rest}")
 }
 
-/// Notes under the summary line what the session's own user did in its room: wrote a message,
-/// or pressed a control whose surface may also hold what other people entered.
+/// Notes under the summary line what the session's own user did: wrote a message, or pressed a
+/// control whose surface may also hold what other people entered.
+///
+/// Nothing that a person writes can stand on that line, because their text is quoted.
 #[must_use]
-pub fn from_room(body: &str, pressed: bool) -> String {
+pub fn from_user(body: &str, pressed: bool, in_room: bool) -> String {
     let (line, rest) = body.split_once('\n').unwrap_or((body, ""));
     let did = if pressed { "pressed" } else { "wrote" };
-    format!("{line}\nmeolli room: your user {did} this in your room.\n{rest}")
+    let mark = if in_room {
+        format!("meolli room: your user {did} this in your room.")
+    } else {
+        format!("meolli user: your user {did} this.")
+    };
+    format!("{line}\n{mark}\n{rest}")
 }
 
 fn redact_value(value: Value) -> Value {
@@ -248,7 +255,7 @@ mod tests {
     #[test]
     fn a_copy_preserves_the_room_marker_and_fits_the_preview() {
         let original = person_message(&"긴".repeat(210), "c123", "hello", &[]);
-        let copy = conversation_copy(&from_room(&original, false), "helper");
+        let copy = conversation_copy(&from_user(&original, false, true), "helper");
         let mut lines = copy.lines();
         let first = lines.next().unwrap();
         assert!(first.chars().count() <= 200);

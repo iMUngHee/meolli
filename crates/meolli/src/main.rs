@@ -1,5 +1,6 @@
 //! Input, configuration and transport wiring for the meolli commands.
 
+mod approval;
 mod files;
 mod install;
 mod live;
@@ -8,6 +9,7 @@ mod server;
 mod service;
 mod setup;
 mod streams;
+mod visible;
 mod web_settings;
 
 use std::error::Error;
@@ -40,6 +42,22 @@ enum App {
         address: String,
         #[arg(allow_hyphen_values = true)]
         body: Option<String>,
+    },
+    /// Ask on Discord whether one command may run, with a button for yes and one for no.
+    ///
+    /// The command comes from standard input. The card shows it letter for letter, and the press
+    /// brings the session `meolli action "approve"` or `"decline"` with the same letters.
+    Approve {
+        address: String,
+        /// What the command changes, such as `owner/repository`.
+        #[arg(long, allow_hyphen_values = true)]
+        target: String,
+        /// The folder it runs in, this one unless given.
+        #[arg(long)]
+        folder: Option<String>,
+        /// What is lost and why it is needed, in the person's language.
+        #[arg(long, allow_hyphen_values = true)]
+        note: String,
     },
     /// Print the JSON schema of components, such as `Container Modal Label`.
     ///
@@ -171,20 +189,37 @@ fn run(app: App) -> Result<(), Box<dyn Error>> {
             )?;
         }
         App::Send { address, body } => {
-            if address.is_empty() || address.starts_with('-') {
-                return Err("invalid pager address".into());
-            }
             let body = match body {
                 Some(body) => body,
                 None => read_body(None)?,
             };
-            check(bounded_body(&body)?)?;
-            let sent = Command::new("pager")
-                .args(["send", "--", &address, &body])
-                .status()?;
-            if !sent.success() {
-                return Err(format!("pager send failed ({sent})").into());
+            send(&address, &body)?;
+        }
+        App::Approve {
+            address,
+            target,
+            folder,
+            note,
+        } => {
+            if address.strip_suffix("@discord").is_none_or(str::is_empty) {
+                return Err("a card needs a Discord address, such as home@discord".into());
             }
+            let folder = match folder {
+                Some(folder) => folder,
+                None => std::env::current_dir()?.display().to_string(),
+            };
+            if !(Path::new(&folder).is_absolute() && Path::new(&folder).is_dir()) {
+                return Err("the folder must be the whole path of a folder here".into());
+            }
+            let command = read_body(None)?;
+            let request = approval::Request {
+                command: command.trim(),
+                target: &target,
+                folder: &folder,
+                note: &note,
+            };
+            send(&address, &request.card(&approval::new_id()?)?)?;
+            println!("{}", approval::NEXT);
         }
         App::Skill {
             command: Skill::Install,
@@ -238,6 +273,20 @@ fn discord(command: Discord) -> Result<(), Box<dyn Error>> {
         } => {
             live::edit(message_id, &read_body(file.as_deref())?, &previous)?;
         }
+    }
+    Ok(())
+}
+
+fn send(address: &str, body: &str) -> Result<(), Box<dyn Error>> {
+    if address.is_empty() || address.starts_with('-') {
+        return Err("invalid pager address".into());
+    }
+    check(bounded_body(body)?)?;
+    let sent = Command::new("pager")
+        .args(["send", "--", address, body])
+        .status()?;
+    if !sent.success() {
+        return Err(format!("pager send failed ({sent})").into());
     }
     Ok(())
 }
