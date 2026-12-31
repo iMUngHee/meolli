@@ -3,21 +3,24 @@
 //! The card is where `!board` was last written. A child `gaebu` waits for the next change, and
 //! only while there is a card to correct.
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use meolli_discord::{DiscordClient, Snowflake};
-use meolli_discord_render::{SendMarker, render_plain_text};
+use meolli_discord_render::{SendMarker, render_plain_text, render_text_box};
+use meolli_relay::Pager;
 use meolli_store::{PendingSend, Record, Store};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
 use super::gaebu::{Answer, Board, Finished, Item, Team, follow};
-use super::{Clients, Language, bounded};
+use super::waiting::{Asks, Look, Rows, Watch};
+use super::{Clients, Language, bounded, displayable};
 use crate::runtime::backoff::Backoff;
 use crate::runtime::outbound::Nudge;
 use crate::runtime::relay_delivery::{keep_closed, send_body};
+use crate::runtime::surface::Surfaces;
 use crate::runtime::{Result, now_ms, refused, surface};
 use crate::visible::escaped;
 
@@ -40,30 +43,48 @@ const QUESTION: usize = 500;
 /// The latest finished work. A phone shows the end of a message first, so a long list would push
 /// the open work out of sight.
 const FINISHED: usize = 5;
-/// Discord allows 40 components in a message.
-const SECTIONS: usize = 36;
+/// Discord allows 40 components in a message. The box, the title, the line below the answers and
+/// the two texts at the end take the others.
+const SECTIONS: usize = 35;
+
+/// Something waits for an answer. The first line says the same, for whoever does not see it.
+const RED: u32 = 0x00ED_4245;
+/// Work stands still, but nobody has asked anything.
+const YELLOW: u32 = 0x00F0_B232;
+const GREY: u32 = 0x0080_848E;
+
+/// The colour of a card, its parts and its title.
+const COLOUR: &str = "/components/0/accent_color";
+const PARTS: &str = "/components/0/components";
+const TITLE_TEXT: &str = "/components/0/components/0/content";
+/// What stands before the time in the last text, and nowhere else: names and titles are escaped.
+const TIME: &str = " <t:";
+/// Stands before the title of a card that no longer follows the work.
+const WARNING: &str = "⚠️";
 
 /// Posts the card a person asked for, or says why there is none.
 pub(super) fn post(
-    gaebu: &Path,
+    clients: &Clients,
+    pager: &Pager,
     store: &mut Store,
     discord: &DiscordClient,
-    place: Snowflake,
-    queued: &Record,
+    surfaces: &Surfaces,
+    (place, queued): (Snowflake, &Record),
     l: Language,
 ) -> Result<Option<&'static str>> {
     let now = now_ms()?;
     let since = now - FINISHED_MS;
-    let answer = bounded(follow(gaebu, since, None, Duration::ZERO));
+    let answer = bounded(follow(&clients.gaebu, since, None, Duration::ZERO));
     let Some(Answer::Board(board)) = answer else {
         return Ok(Some(l.pick(
             "이 컴퓨터의 Gaebu에서 현황을 읽지 못했습니다. gaebu 0.13.0 이상이 필요합니다.",
             "No board from Gaebu on this computer. It needs gaebu 0.13.0 or later.",
         )));
     };
+    let sessions = Look::take(clients, pager).asks(surfaces).rows(discord, l)?;
     let origin = format!("board:{}", queued.origin);
     let sent = send_body(discord, store, (place, &origin), None, |marker| {
-        render(&board, l, now / 1000, marker)
+        render(&board, &sessions, l, now / 1000, marker)
     });
     match sent {
         Ok(Some(_)) => {
@@ -84,17 +105,6 @@ pub(super) fn post(
     )))
 }
 
-/// What the card has to show.
-#[derive(Default)]
-enum News {
-    /// Nothing that it does not show yet.
-    #[default]
-    None,
-    Changed(Board),
-    /// Gaebu does not answer.
-    Silent,
-}
-
 struct Waiter {
     stop: oneshot::Sender<()>,
     worker: JoinHandle<Option<Answer>>,
@@ -105,14 +115,18 @@ pub(in crate::runtime) struct Boards {
     gaebu: PathBuf,
     wait: Duration,
     nudge: Nudge,
-    /// The marker of the card that `token` and `news` are about.
+    /// The marker of the card that everything below is about.
     card: Option<u32>,
     waiter: Option<Waiter>,
-    token: Option<String>,
+    /// The last board Gaebu gave, or None once the card stands still.
+    board: Option<Board>,
     asked: Option<Instant>,
     reads: Backoff,
     misses: u8,
-    news: News,
+    watch: Watch,
+    asks: Asks,
+    /// Something has changed that the card does not show yet.
+    due: bool,
     edits: Backoff,
     ends: Backoff,
 }
@@ -124,18 +138,20 @@ impl Drop for Boards {
 }
 
 impl Boards {
-    pub(in crate::runtime) fn new(clients: &Clients, nudge: Nudge) -> Self {
+    pub(in crate::runtime) fn new(clients: Clients, pager: Pager, nudge: Nudge) -> Self {
         Self {
             gaebu: clients.gaebu.clone(),
             wait: clients.board_wait,
-            nudge,
+            nudge: nudge.clone(),
             card: None,
             waiter: None,
-            token: None,
+            board: None,
             asked: None,
             reads: Backoff::default(),
             misses: 0,
-            news: News::None,
+            watch: Watch::new(clients, pager, nudge),
+            asks: Asks::default(),
+            due: false,
             edits: Backoff::default(),
             ends: Backoff::default(),
         }
@@ -145,6 +161,7 @@ impl Boards {
         &mut self,
         store: &mut Store,
         discord: &DiscordClient,
+        surfaces: &Surfaces,
     ) -> Result<()> {
         let cards = store.boards()?;
         let mut live = None;
@@ -163,7 +180,7 @@ impl Boards {
             self.card = live.map(|card| card.marker);
         }
         let shown = match live {
-            Some(card) => self.follow(store, discord, card),
+            Some(card) => self.follow(store, discord, surfaces, card),
             None => Ok(()),
         };
         let mut ended = Ok(());
@@ -179,13 +196,19 @@ impl Boards {
         shown.and(ended)
     }
 
-    fn follow(&mut self, store: &Store, discord: &DiscordClient, card: &PendingSend) -> Result<()> {
+    fn follow(
+        &mut self,
+        store: &Store,
+        discord: &DiscordClient,
+        surfaces: &Surfaces,
+        card: &PendingSend,
+    ) -> Result<()> {
         self.hear();
         self.ask()?;
         if !self.edits.ready() {
             return Ok(());
         }
-        let shown = self.show(store, discord, card);
+        let shown = self.show(store, discord, surfaces, card);
         match shown {
             Ok(()) => self.edits.reset(),
             Err(_) => self.edits.fail(),
@@ -199,10 +222,12 @@ impl Boards {
             drop(stop);
             let _ = worker.join();
         }
-        self.token = None;
+        self.board = None;
         self.asked = None;
-        self.news = News::None;
         self.misses = 0;
+        self.watch.rest();
+        self.asks = Asks::default();
+        self.due = false;
         self.reads.reset();
         self.edits.reset();
     }
@@ -216,8 +241,8 @@ impl Boards {
             self.reads.reset();
             self.misses = 0;
             if let Answer::Board(board) = answer {
-                self.token = Some(board.token.clone());
-                self.news = News::Changed(board);
+                self.board = Some(board);
+                self.due = true;
             }
             return;
         }
@@ -230,8 +255,8 @@ impl Boards {
             self.misses.saturating_add(1)
         };
         if self.misses >= MISSES {
-            self.token = None;
-            self.news = News::Silent;
+            self.board = None;
+            self.due = true;
         }
     }
 
@@ -242,7 +267,8 @@ impl Boards {
         }
         self.asked = Some(Instant::now());
         let since = now_ms()? - FINISHED_MS;
-        let (gaebu, token, wait) = (self.gaebu.clone(), self.token.clone(), self.wait);
+        let token = self.board.as_ref().map(|board| board.token.clone());
+        let (gaebu, wait) = (self.gaebu.clone(), self.wait);
         let nudge = self.nudge.clone();
         let (stop, stopped) = oneshot::channel();
         let worker = std::thread::spawn(move || {
@@ -264,25 +290,42 @@ impl Boards {
         Ok(())
     }
 
-    fn show(&mut self, store: &Store, discord: &DiscordClient, card: &PendingSend) -> Result<()> {
-        if matches!(self.news, News::None) {
+    fn show(
+        &mut self,
+        store: &Store,
+        discord: &DiscordClient,
+        surfaces: &Surfaces,
+        card: &PendingSend,
+    ) -> Result<()> {
+        let Some(look) = self.watch.seen() else {
+            return Ok(());
+        };
+        let asks = look.asks(surfaces);
+        if asks != self.asks {
+            self.asks = asks;
+            self.due = true;
+        }
+        if !self.due {
             return Ok(());
         }
         let l = Language::owner(store, discord.dm_owner())?;
         let marker = SendMarker::new(card.marker).ok_or("invalid board marker")?;
         let old: Value = serde_json::from_str(card.body.as_deref().unwrap_or_default())?;
-        let now = now_ms()? / 1000;
-        let changed = stamp(&old).unwrap_or(now);
-        let body = match &self.news {
-            News::Changed(board) => {
-                let body = render(board, l, changed, marker);
+        let body = match &self.board {
+            Some(board) => {
+                let sessions = self.asks.rows(discord, l)?;
+                let now = now_ms()? / 1000;
+                let changed = stamp(&old).unwrap_or(now);
+                let body = render(board, &sessions, l, changed, marker);
                 if has_news(&body, &old) {
-                    render(board, l, now, marker)
+                    render(board, &sessions, l, now, marker)
                 } else {
                     body
                 }
             }
-            _ => stopped(old.clone(), l, changed),
+            None if self.misses >= MISSES => stopped(old.clone(), l),
+            // The first answer is on its way.
+            None => return Ok(()),
         };
         if body != old {
             match edit(discord, card, &body) {
@@ -293,7 +336,7 @@ impl Boards {
                 Err(error) => return Err(error),
             }
         }
-        self.news = News::None;
+        self.due = false;
         Ok(())
     }
 }
@@ -351,70 +394,75 @@ fn has_news(card: &Value, older: &Value) -> bool {
     !work(card).iter().all(|line| known.any(|old| old == *line))
 }
 
-/// The title, the teams and the rows of a card, without the lines that only count.
-fn work(body: &Value) -> Vec<&str> {
-    let texts = body["components"].as_array().into_iter().flatten();
-    texts
-        .filter_map(|text| text["content"].as_str())
-        .flat_map(str::lines)
-        .filter(|line| line.starts_with('#') || line.starts_with("- "))
+/// The teams, the rows and the counts of a card, without its title, which says the same, and the
+/// lines that tell how much a section has or leaves out.
+fn work(card: &Value) -> Vec<&str> {
+    lines(card)
+        .filter_map(|line| match line.split_once(TIME) {
+            Some((counts, _)) => Some(counts),
+            None => (line.starts_with("### ") || line.starts_with("- ")).then_some(line),
+        })
         .collect()
 }
 
 /// When the work last changed, as the card says it.
-fn stamp(body: &Value) -> Option<i64> {
-    let text = body["components"][0]["content"].as_str()?;
-    text.split_once("<t:")?.1.split(':').next()?.parse().ok()
+fn stamp(card: &Value) -> Option<i64> {
+    let (_, time) = lines(card).find_map(|line| line.split_once(TIME))?;
+    time.split(':').next()?.parse().ok()
 }
 
-fn header(title: &str, l: Language, changed: i64, silent: bool) -> String {
-    let state = if silent {
-        l.pick(
-            "⚠️ Gaebu를 읽지 못해 갱신이 멈췄습니다",
-            "⚠️ Gaebu does not answer, so this stands still",
-        )
-    } else {
-        l.pick("자동 갱신", "updates itself")
+fn lines(card: &Value) -> impl Iterator<Item = &str> {
+    let parts = card.pointer(PARTS).and_then(Value::as_array);
+    let texts = parts
+        .into_iter()
+        .flatten()
+        .filter_map(|part| part["content"].as_str());
+    texts.flat_map(str::lines)
+}
+
+/// The card as it is, with a title that says how far it can be trusted. It loses the quiet
+/// colour, because something may wait by now.
+fn stopped(mut card: Value, l: Language) -> Value {
+    let title = card.pointer(TITLE_TEXT).and_then(Value::as_str);
+    let title = title.and_then(|title| title.strip_prefix("## "));
+    let Some(title) = title.filter(|title| !title.starts_with(WARNING)) else {
+        return card;
     };
-    let changed = format!("<t:{changed}:R>");
-    let changed = l.pick(
-        format!("마지막 변경 {changed}"),
-        format!("Last change {changed}"),
+    let title = l.pick(
+        format!("## {WARNING} 갱신 멈춤 · {title}\n-# Gaebu를 읽지 못해 마지막으로 본 내용입니다."),
+        format!("## {WARNING} Not updating · {title}\n-# Gaebu does not answer. This is the last it said."),
     );
-    format!("{title}\n-# {changed} · {state}")
-}
-
-/// The card as it is, with a note that it no longer follows the work.
-fn stopped(mut card: Value, l: Language, changed: i64) -> Value {
-    let content = &mut card["components"][0]["content"];
-    let title = content
-        .as_str()
-        .and_then(|text| text.lines().next())
-        .unwrap_or_default();
-    *content = json!(header(title, l, changed, true));
+    let quiet = card.pointer(COLOUR) == Some(&json!(GREY));
+    let colour = quiet.then(|| json!(YELLOW));
+    for (part, value) in [(TITLE_TEXT, Some(json!(title))), (COLOUR, colour)] {
+        if let (Some(part), Some(value)) = (card.pointer_mut(part), value) {
+            *part = value;
+        }
+    }
     card
 }
 
-fn render(board: &Board, l: Language, changed: i64, marker: SendMarker) -> Value {
+fn render(board: &Board, sessions: &Rows, l: Language, changed: i64, marker: SendMarker) -> Value {
     let busy: Vec<_> = board
         .teams
         .iter()
         .filter_map(|team| Some((team, team.schedule.as_ref()?)))
         .filter(|(_, work)| !work.items.is_empty() || !work.finished.is_empty())
         .collect();
-    let unread = unread_rows(board, l);
-    let title = title(board, unread.len(), l);
+    let mut unread = unread_rows(board, l);
+    unread.extend(sessions.unread.clone());
+    let glance = Glance::of(board, sessions.asks.len(), unread.len());
 
     let mut sections = vec![];
-    let asked = board.user_queue.iter().map(|q| row(q, QUESTION, "", ""));
+    let questions = board.user_queue.iter().map(|asked| question(asked, l));
     sections.push(Section {
-        heading: l.pick("답을 기다리는 질문", "Questions waiting for you"),
+        heading: None,
         team: None,
-        rows: asked.collect(),
+        rows: questions.chain(sessions.asks.iter().cloned()).collect(),
         finished: false,
     });
     sections.push(Section {
-        heading: l.pick("읽지 못한 기록", "Records that could not be read"),
+        heading: Some(l.pick("읽지 못한 기록", "Records that could not be read")),
         team: None,
         rows: unread,
         finished: false,
@@ -423,7 +471,7 @@ fn render(board: &Board, l: Language, changed: i64, marker: SendMarker) -> Value
     for (index, (team, work)) in busy.iter().enumerate() {
         let name = several.then_some((index, team.name.as_str()));
         sections.extend(Group::ALL.map(|group| Section {
-            heading: group.heading(l),
+            heading: Some(group.heading(l)),
             team: name,
             rows: open_rows(team, &work.items, group, l),
             finished: false,
@@ -432,7 +480,7 @@ fn render(board: &Board, l: Language, changed: i64, marker: SendMarker) -> Value
     let mut finished: Vec<_> = busy.iter().flat_map(|(_, work)| &work.finished).collect();
     finished.sort_by_key(|done| std::cmp::Reverse(done.at));
     sections.push(Section {
-        heading: l.pick("지난 24시간에 끝난 일", "Finished in the last 24 hours"),
+        heading: Some(l.pick("지난 24시간에 끝난 일", "Finished in the last 24 hours")),
         // Without a name it would read as the work of the team above it.
         team: several.then_some((busy.len(), l.pick("모든 팀", "All teams"))),
         rows: finished.into_iter().map(finished_row).collect(),
@@ -440,35 +488,100 @@ fn render(board: &Board, l: Language, changed: i64, marker: SendMarker) -> Value
     });
     sections.retain(|section| !section.rows.is_empty());
 
-    let mut body = render_plain_text(&header(&title, l, changed, false), marker);
-    let texts = body["components"]
-        .as_array_mut()
-        .expect("text has components");
-    if sections.is_empty() {
-        texts.push(text(l.pick("열린 일이 없습니다.", "No open work.")));
+    let mut texts = lay_out(&sections, l);
+    if texts.is_empty() {
+        texts.push(l.pick("열린 일이 없습니다.", "No open work.").to_owned());
     }
-    texts.extend(lay_out(&sections, l).iter().map(|part| text(part)));
-    body
+    texts.insert(0, glance.title(l));
+    texts.push(glance.counts(l, changed));
+    // A line sets the answers, which come first, apart from the work.
+    let answers = if glance.asked > 0 { 2 } else { 0 };
+    let work = texts.split_off(answers);
+    render_text_box(&[texts, work], glance.colour(), marker)
 }
 
-/// What a glance has to tell: whether something waits for the reader or is stuck. A zero stays,
-/// because a missing count says nothing.
-fn title(board: &Board, unread: usize, l: Language) -> String {
-    let asked = board.user_queue.len();
-    let teams = board.teams.iter().filter_map(|team| team.schedule.as_ref());
-    let groups: Vec<_> = teams.flat_map(|work| &work.items).map(Group::of).collect();
-    let [stuck, active, waiting] = Group::ALL.map(|g| groups.iter().filter(|of| **of == g).count());
-    let mut title = l.pick(
-        format!("## 질문 {asked} · 멈춤 {stuck} · 진행 {active} · 대기 {waiting}"),
-        format!("## Questions {asked} · Stuck {stuck} · Active {active} · Next {waiting}"),
-    );
-    if unread > 0 {
-        title.push_str(&l.pick(
-            format!(" · 읽지 못함 {unread}"),
-            format!(" · Unreadable {unread}"),
-        ));
+/// What the colour, the first line and the last one tell before anything else is read.
+struct Glance {
+    asked: usize,
+    stuck: usize,
+    active: usize,
+    waiting: usize,
+    unread: usize,
+}
+
+impl Glance {
+    fn of(board: &Board, asks: usize, unread: usize) -> Self {
+        let teams = board.teams.iter().filter_map(|team| team.schedule.as_ref());
+        let groups: Vec<_> = teams.flat_map(|work| &work.items).map(Group::of).collect();
+        let [stuck, active, waiting] =
+            Group::ALL.map(|g| groups.iter().filter(|of| **of == g).count());
+        Self {
+            asked: board.user_queue.len() + asks,
+            stuck,
+            active,
+            waiting,
+            unread,
+        }
     }
-    title
+
+    fn colour(&self) -> u32 {
+        if self.asked > 0 {
+            RED
+        } else if self.stuck + self.unread > 0 {
+            YELLOW
+        } else {
+            GREY
+        }
+    }
+
+    /// The first line says whether something waits for the reader, also when nothing does,
+    /// because a missing count says nothing.
+    fn title(&self, l: Language) -> String {
+        let Self {
+            asked,
+            stuck,
+            unread,
+            ..
+        } = self;
+        let mut title = if *asked == 0 {
+            l.pick("## 답할 것 없음", "## Nothing to answer").to_owned()
+        } else {
+            l.pick(
+                format!("## 답할 것 {asked}개"),
+                format!("## {asked} to answer"),
+            )
+        };
+        if *stuck > 0 {
+            title.push_str(&l.pick(format!(" · 멈춘 일 {stuck}개"), format!(" · {stuck} stuck")));
+        }
+        if *unread > 0 {
+            title.push_str(&l.pick(
+                format!(" · 읽지 못한 기록 {unread}개"),
+                format!(" · {unread} unreadable"),
+            ));
+        }
+        title
+    }
+
+    /// The last line has the counts again, because a phone shows the end of a message first.
+    fn counts(&self, l: Language, changed: i64) -> String {
+        let Self {
+            asked,
+            stuck,
+            active,
+            waiting,
+            ..
+        } = self;
+        let counts = l.pick(
+            format!(
+                "답할 것 {asked} · 멈춤 {stuck} · 진행 {active} · 대기 {waiting} · 마지막 변경"
+            ),
+            format!(
+                "To answer {asked} · Stuck {stuck} · Active {active} · Next {waiting} · Last change"
+            ),
+        );
+        format!("-# {counts}{TIME}{changed}:R>")
+    }
 }
 
 /// Every section with its count, and as many rows as the message has room for.
@@ -513,16 +626,13 @@ fn lay_out(sections: &[Section<'_>], l: Language) -> Vec<String> {
     texts
 }
 
-fn text(content: &str) -> Value {
-    json!({"type":10,"content":content})
-}
-
 fn length(text: &str) -> usize {
     text.encode_utf16().count()
 }
 
 struct Section<'a> {
-    heading: &'static str,
+    /// None for the one that the title of the card is about.
+    heading: Option<&'static str>,
     /// The place and name of its team, when the card shows several.
     team: Option<(usize, &'a str)>,
     rows: Vec<String>,
@@ -532,13 +642,16 @@ struct Section<'a> {
 
 impl Section<'_> {
     fn heading(&self, team: Option<(usize, &str)>, l: Language) -> String {
+        let Some(heading) = self.heading else {
+            return String::new();
+        };
         let total = self.rows.len();
         let mut text = team.map_or_else(String::new, |(_, name)| {
             format!("### {}\n", escaped(&cut(name, 24)))
         });
         text.push_str(&l.pick(
-            format!("**{} {total}개**", self.heading),
-            format!("**{} · {total}**", self.heading),
+            format!("**{heading} {total}개**"),
+            format!("**{heading} · {total}**"),
         ));
         text
     }
@@ -548,13 +661,15 @@ impl Section<'_> {
         let most = if self.finished { FINISHED } else { usize::MAX };
         for (index, row) in self.rows.iter().enumerate() {
             let size = length(row) + 1;
+            if !text.is_empty() {
+                text.push('\n');
+            }
             if index == most || size > *left {
                 let more = self.rows.len() - index;
-                text.push_str(&l.pick(format!("\n-# 외 {more}개"), format!("\n-# {more} more")));
+                text.push_str(&l.pick(format!("-# 외 {more}개"), format!("-# {more} more")));
                 break;
             }
             *left -= size;
-            text.push('\n');
             text.push_str(row);
         }
     }
@@ -649,6 +764,25 @@ fn open_rows(team: &Team, items: &[Item], group: Group, l: Language) -> Vec<Stri
         .collect()
 }
 
+/// A question with its asker. Gaebu writes `<id> <alias> (<team>): <question>`, with the state of
+/// the asker's seat after the alias when no session is there to take the answer.
+fn question(asked: &str, l: Language) -> String {
+    let parts = asked.split_once("): ").and_then(|(asker, question)| {
+        let alias = asker.split(' ').nth(1).filter(|name| displayable(name))?;
+        Some((alias, question, asker.contains(" [")))
+    });
+    let Some((alias, question, absent)) = parts else {
+        return row(asked, QUESTION, "", "");
+    };
+    let state = if absent {
+        l.pick(" · 담당 세션 없음", " · no session")
+    } else {
+        ""
+    };
+    let question = escaped(&cut(question, QUESTION));
+    format!("- {} · {question}{state}", mention(alias))
+}
+
 fn finished_row(done: &Finished) -> String {
     let who: Vec<_> = done.workers.iter().map(|w| mention(w)).collect();
     row(&done.title, TITLE, &who.join(" "), "")
@@ -695,10 +829,20 @@ mod tests {
 
     fn texts(board: &Board, locale: Option<&str>) -> Vec<String> {
         let marker = SendMarker::new(i32::MAX.cast_unsigned()).unwrap();
-        let body = render(board, Language::of(locale), 1_800_000_000, marker);
-        let parts = body["components"].as_array().unwrap().iter();
+        let sessions = Rows {
+            asks: vec!["- `@helper` · waits".to_owned(); 2],
+            unread: None,
+        };
+        let body = render(
+            board,
+            &sessions,
+            Language::of(locale),
+            1_800_000_000,
+            marker,
+        );
+        let parts = body.pointer(PARTS).unwrap().as_array().unwrap().iter();
         parts
-            .map(|part| part["content"].as_str().unwrap().to_owned())
+            .map(|part| part["content"].as_str().unwrap_or_default().to_owned())
             .collect()
     }
 
@@ -708,16 +852,17 @@ mod tests {
         {
             for locale in [None, Some("en-US")] {
                 let texts = texts(&board(teams, open, finished), locale);
-                assert!(texts.len() <= 40, "{}", texts.len());
+                assert!(texts.len() < 40, "{}", texts.len());
                 let size: usize = texts.iter().map(|t| t.encode_utf16().count()).sum();
                 assert!(size <= 4_000, "{size}");
                 let all = texts.join("\n");
                 let left_out: usize = all
                     .lines()
+                    .filter(|line| !line.contains(TIME))
                     .filter_map(|line| line.strip_prefix("-# ")?.split(' ').find_map(count))
                     .sum();
                 let rows = all.lines().filter(|line| line.starts_with("- ")).count();
-                assert_eq!(rows + left_out, teams * (3 * open + finished) + 1);
+                assert_eq!(rows + left_out, teams * (3 * open + finished) + 3);
             }
         }
     }
@@ -738,23 +883,92 @@ mod tests {
     }
 
     #[test]
-    fn the_title_says_when_records_could_not_be_read() {
-        let schedule = json!({"error":{"code":"x"},"finished_error":{"code":"x"}});
-        let board = json!({"teams":[{"name":"shop","schedule":schedule}]});
-        let board: Board = serde_json::from_value(board).unwrap();
-        let title = "## 질문 0 · 멈춤 0 · 진행 0 · 대기 0 · 읽지 못함 2\n";
-        assert!(texts(&board, None)[0].starts_with(title));
+    fn the_first_line_says_what_the_colour_says() {
+        let stuck = json!({"items":[{"title":"Pick a host","stage":"blocked"}]});
+        let unread = json!({"error":{"code":"x"},"finished_error":{"code":"x"}});
+        let going = json!({"items":[{"title":"Launch","stage":"working"}]});
+        let asks = ["- `@helper` · waits".to_owned()];
+        let blind = Some("- session states".to_owned());
+        for (work, asks, blind, colour, ko, en) in [
+            (
+                &stuck,
+                &asks[..],
+                &None,
+                RED,
+                "답할 것 1개 · 멈춘 일 1개",
+                "1 to answer · 1 stuck",
+            ),
+            (
+                &stuck,
+                &[],
+                &None,
+                YELLOW,
+                "답할 것 없음 · 멈춘 일 1개",
+                "Nothing to answer · 1 stuck",
+            ),
+            (
+                &unread,
+                &[],
+                &blind,
+                YELLOW,
+                "답할 것 없음 · 읽지 못한 기록 3개",
+                "Nothing to answer · 3 unreadable",
+            ),
+            (
+                &going,
+                &[],
+                &blind,
+                YELLOW,
+                "답할 것 없음 · 읽지 못한 기록 1개",
+                "Nothing to answer · 1 unreadable",
+            ),
+            (
+                &going,
+                &[],
+                &None,
+                GREY,
+                "답할 것 없음",
+                "Nothing to answer",
+            ),
+        ] {
+            let sessions = Rows {
+                asks: asks.to_vec(),
+                unread: blind.clone(),
+            };
+            let board = json!({"teams":[{"name":"shop","schedule":work}]});
+            let board: Board = serde_json::from_value(board).unwrap();
+            for (locale, line) in [(None, ko), (Some("en-US"), en)] {
+                let marker = SendMarker::new(1).unwrap();
+                let body = render(&board, &sessions, Language::of(locale), 1, marker);
+                assert_eq!(body.pointer(TITLE_TEXT), Some(&json!(format!("## {line}"))));
+                assert_eq!(body.pointer(COLOUR), Some(&json!(colour)));
+            }
+        }
     }
 
     #[test]
     fn an_outage_is_no_change_of_the_work() {
         let marker = SendMarker::new(1).unwrap();
         let l = Language::of(None);
-        let body = render(&board(1, 1, 1), l, 1_800_000_000, marker);
-        let standing = stopped(body.clone(), l, stamp(&body).unwrap());
+        let body = render(&board(1, 1, 1), &Rows::default(), l, 1_800_000_000, marker);
+        let standing = stopped(body.clone(), l);
         assert_ne!(standing, body);
+        assert_eq!(stopped(standing.clone(), l), standing);
         assert!(!has_news(&standing, &body) && !has_news(&body, &standing));
         assert_eq!(stamp(&standing), Some(1_800_000_000));
+        let title = standing.pointer(TITLE_TEXT).unwrap().as_str().unwrap();
+        assert!(
+            title.starts_with("## ⚠️ 갱신 멈춤 · 답할 것 1개 · 멈춘 일 1개\n-# "),
+            "{title}"
+        );
+        assert_eq!(standing.pointer(COLOUR), Some(&json!(RED)));
+        let empty: Board = serde_json::from_value(json!({"teams":[]})).unwrap();
+        let calm = render(&empty, &Rows::default(), l, 1, marker);
+        assert_eq!(calm.pointer(COLOUR), Some(&json!(GREY)));
+        assert_eq!(stopped(calm, l).pointer(COLOUR), Some(&json!(YELLOW)));
+        // A card of an earlier version keeps its form until there is work to show.
+        let earlier = json!({"components":[{"type":10,"content":"## Old\n-# x"},{"type":10}]});
+        assert_eq!(stopped(earlier.clone(), l), earlier);
     }
 
     #[test]
@@ -762,7 +976,13 @@ mod tests {
         let marker = SendMarker::new(1).unwrap();
         let card = |open, finished| {
             let board = board(1, open, finished);
-            render(&board, Language::of(None), 1_800_000_000, marker)
+            render(
+                &board,
+                &Rows::default(),
+                Language::of(None),
+                1_800_000_000,
+                marker,
+            )
         };
         for (before, after) in [(9, 8), (2, 1), (1, 0)] {
             assert_ne!(card(1, after), card(1, before));
@@ -777,9 +997,33 @@ mod tests {
             let items = titles.map(|title| json!({"title":title,"stage":"ready"}));
             let board = json!({"teams":[{"name":"shop","schedule":{"items":items}}]});
             let board = serde_json::from_value(board).unwrap();
-            render(&board, Language::of(None), 1_800_000_000, marker)
+            render(
+                &board,
+                &Rows::default(),
+                Language::of(None),
+                1_800_000_000,
+                marker,
+            )
         };
         assert!(has_news(&queue(["one", "two"]), &queue(["two", "one"])));
+    }
+
+    #[test]
+    fn a_question_names_who_asked() {
+        let l = Language::of(None);
+        for (asked, shown) in [
+            (
+                "e-5 helper (shop): Ship it (now): yes?",
+                "- `@helper` · Ship it \\(now\\)\\: yes\\?",
+            ),
+            (
+                "e-5 helper [vacant] (shop): Ship it",
+                "- `@helper` · Ship it · 담당 세션 없음",
+            ),
+            ("Ship it", "- Ship it"),
+        ] {
+            assert_eq!(question(asked, l), shown);
+        }
     }
 
     #[test]
@@ -792,6 +1036,6 @@ mod tests {
             {"name":"idle","bus":[],"schedule":{"items":[],"finished":[],"error":null}}]});
         let all = texts(&serde_json::from_value(board).unwrap(), None).join("\n");
         let listed = "**읽지 못한 기록 3개**\n- shop · 열린 일\n- site · 열린 일\n- game · 끝난 일";
-        assert!(all.ends_with(listed), "{all}");
+        assert!(all.contains(listed), "{all}");
     }
 }

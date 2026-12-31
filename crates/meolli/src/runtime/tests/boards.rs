@@ -16,7 +16,7 @@ impl Harness {
         self.plan(&work("1", &[("Launch", "ready")], &[]));
         self.world.say(place, "!board");
         self.until("the card arrives", || self.shows(place, "진행 0 · 대기 1"));
-        self.find(place, "## 질문").unwrap()
+        self.find(place, "## 답할 것").unwrap()
     }
 }
 
@@ -34,7 +34,7 @@ fn work(token: &str, open: &[(&str, &str)], finished: &[&str]) -> String {
         .map(|(at, title)| json!({"title":title,"at":at,"workers":[HELPER]}))
         .collect();
     let members = json!([{"id":"m-1","alias":AGENT,"binding":"bound"}]);
-    json!({"token":token,"user_queue":["Which domain?"],"teams":[
+    json!({"token":token,"user_queue":[format!("e-1 {HELPER} (shop): Which domain?")],"teams":[
         {"name":"shop","bus":[{"members":members}],
          "schedule":{"items":items,"finished":finished}},
         {"name":"idle","bus":[],"schedule":null}]})
@@ -54,11 +54,11 @@ impl Harness {
     fn card(&self, place: u64, message: u64) -> String {
         let posts = self.world.posts(place);
         let (_, body) = posts.into_iter().find(|(id, _)| *id == message).unwrap();
-        let texts: Vec<_> = body
+        let texts: Vec<_> = body[0]["components"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|part| part["content"].as_str().unwrap().to_owned())
+            .filter_map(|part| part["content"].as_str())
             .collect();
         texts.join("\n")
     }
@@ -75,17 +75,18 @@ fn one_card_follows_the_work_also_through_a_restart() {
     ];
     harness.plan(&work("1", &first, &["Draw the logo", "Write the copy"]));
     harness.world.say(dm, "!board");
-    harness.until("the card arrives", || harness.shows(dm, "## 질문"));
-    let id = harness.find(dm, "## 질문").unwrap();
+    harness.until("the card arrives", || harness.shows(dm, "## 답할 것"));
+    let id = harness.find(dm, "## 답할 것").unwrap();
     let card = harness.card(dm, id);
     let (title, rest) = card.split_once('\n').unwrap();
-    assert_eq!(title, "## 질문 1 · 멈춤 1 · 진행 1 · 대기 1");
-    let (state, rest) = rest.split_once('\n').unwrap();
-    assert!(state.starts_with("-# 마지막 변경 <t:"), "{state}");
-    assert!(state.ends_with(":R> · 자동 갱신"), "{state}");
+    assert_eq!(title, "## 답할 것 1개 · 멈춘 일 1개");
+    let (rest, state) = rest.rsplit_once('\n').unwrap();
+    let counts = "-# 답할 것 1 · 멈춤 1 · 진행 1 · 대기 1 · 마지막 변경 <t:";
+    assert!(state.starts_with(counts), "{state}");
+    assert!(state.ends_with(":R>"), "{state}");
     assert_eq!(
         rest,
-        "**답을 기다리는 질문 1개**\n- Which domain\\?\n\
+        "- `@helper` · Which domain\\?\n\
          **멈춘 일 1개**\n- Pick a host · `@agent` · 막힘\n\
          **진행 중 1개**\n- Fix \\*the\\* checkout · `@agent`\n\
          **대기 중 1개**\n- Launch · 앞 일을 기다림\n\
@@ -99,9 +100,7 @@ fn one_card_follows_the_work_also_through_a_restart() {
     let quiet = harness.quiet();
     harness.until("the change is read", || harness.quiet() > quiet + 1);
     harness.plan(&work("3", &first[..2], &["Launch"]));
-    harness.until("the card follows", || {
-        harness.shows(dm, "멈춤 1 · 진행 1 · 대기 0")
-    });
+    harness.until("the card follows", || harness.shows(dm, "진행 1 · 대기 0"));
     assert_eq!(harness.edits(dm, id), 1);
 
     harness.stop();
@@ -122,14 +121,14 @@ fn the_card_moves_to_where_it_was_last_asked_for() {
     harness.plan(&work("1", &[("Launch", "ready")], &[]));
     harness.world.say(dm, "!board");
     harness.until("the first card", || harness.shows(dm, "진행 0 · 대기 1"));
-    let old = harness.find(dm, "## 질문").unwrap();
+    let old = harness.find(dm, "## 답할 것").unwrap();
     let thread = harness.conversation("elsewhere");
     harness.world.say(thread, "!board");
     harness.until("the second card", || {
         harness.shows(thread, "진행 0 · 대기 1")
     });
     harness.until("the first card ends", || harness.shows(dm, "지난 현황판"));
-    let new = harness.find(thread, "## 질문").unwrap();
+    let new = harness.find(thread, "## 답할 것").unwrap();
     let edits = harness.edits(dm, old);
 
     harness.plan(&work("2", &[], &["Launch"]));
@@ -172,14 +171,14 @@ fn a_missing_board_says_why_and_a_standing_one_says_so() {
     std::fs::write(harness.path("old-gaebu"), "").unwrap();
     harness.plan(&work("2", &[], &[]));
     harness.within(Duration::from_secs(40), "the card stands still", || {
-        harness.shows(dm, "갱신이 멈췄습니다")
+        harness.shows(dm, "갱신 멈춤")
     });
     assert!(harness.shows(dm, "진행 0 · 대기 1"));
     std::fs::remove_file(harness.path("old-gaebu")).unwrap();
     harness.within(Duration::from_secs(40), "the card follows again", || {
         harness.shows(dm, "진행 0 · 대기 0")
     });
-    assert!(!harness.shows(dm, "갱신이 멈췄습니다"));
+    assert!(!harness.shows(dm, "갱신 멈춤"));
 }
 
 #[test]
@@ -227,7 +226,7 @@ fn a_gaebu_that_hangs_is_reported() {
     harness.follow_work_in(dm);
     std::fs::write(harness.path("stuck-gaebu"), "").unwrap();
     harness.within(Duration::from_secs(40), "the card stands still", || {
-        harness.shows(dm, "갱신이 멈췄습니다")
+        harness.shows(dm, "갱신 멈춤")
     });
 }
 
@@ -280,4 +279,261 @@ fn a_card_in_an_archived_thread_follows_until_its_room_closes() {
     harness.until("the room stays away", || {
         harness.world.archived().contains(&room)
     });
+}
+
+impl Harness {
+    /// What Claude says about its sessions, each as (session, status, what it waits for).
+    fn claude(&self, sessions: &[(&str, &str, Option<&str>)]) {
+        let sessions: Vec<_> = sessions
+            .iter()
+            .map(|(id, status, on)| json!({"sessionId":id,"status":status,"waitingFor":on}))
+            .collect();
+        std::fs::write(self.path("activity.new"), json!(sessions).to_string()).unwrap();
+        std::fs::rename(self.path("activity.new"), self.path("activity")).unwrap();
+    }
+
+    fn colour(&self, place: u64, message: u64) -> Value {
+        let posts = self.world.posts(place);
+        let (_, body) = posts.into_iter().find(|(id, _)| *id == message).unwrap();
+        body[0]["accent_color"].clone()
+    }
+}
+
+/// A board on which nothing waits.
+fn quiet_board(token: &str) -> String {
+    json!({"token":token,"teams":[]}).to_string()
+}
+
+#[test]
+fn a_session_that_waits_in_its_terminal_is_on_the_card_until_it_goes_on() {
+    let harness = Harness::started();
+    let dm = direct(PERSON);
+    harness.roster("agent live /work/secret-name one\nhelper live /work/project two");
+    harness.claude(&[
+        ("one", "busy", None),
+        ("two", "waiting", Some("dialog open")),
+    ]);
+    harness.plan(&quiet_board("1"));
+    harness.world.say(dm, "!board");
+    harness.until("the card arrives", || harness.shows(dm, "## 답할 것 없음"));
+    let id = harness.find(dm, "## 답할 것").unwrap();
+    let calm = harness.colour(dm, id);
+
+    harness.claude(&[
+        ("one", "waiting", Some("input needed")),
+        ("two", "waiting", Some("sandbox request")),
+        ("three", "waiting", None),
+    ]);
+    harness.until("the card shows who waits", || {
+        harness.shows(dm, "## 답할 것 3개")
+    });
+    let card = harness.card(dm, id);
+    let rows = "## 답할 것 3개\n- `@agent` · PC 터미널에서 답을 기다림\n\
+                - `@helper` · PC 터미널에서 허락을 기다림\n\
+                - 이름 없는 세션 · PC 터미널에서 답을 기다림\n";
+    assert!(card.starts_with(rows), "{card}");
+    assert!(!card.contains("secret-name"));
+    assert_ne!(harness.colour(dm, id), calm);
+
+    harness.claude(&[("one", "busy", None), ("two", "idle", None)]);
+    harness.until("nobody waits any more", || {
+        harness.shows(dm, "## 답할 것 없음")
+    });
+    assert_eq!(harness.colour(dm, id), calm);
+    assert_eq!(harness.edits(dm, id), 2);
+}
+
+#[test]
+fn a_card_that_cannot_see_the_sessions_says_so() {
+    let harness = Harness::started();
+    let dm = direct(PERSON);
+    harness.claude(&[("agent", "waiting", Some("input needed"))]);
+    harness.plan(&quiet_board("1"));
+    harness.world.say(dm, "!board");
+    harness.until("the card arrives", || harness.shows(dm, "## 답할 것 1개"));
+    let id = harness.find(dm, "## 답할 것").unwrap();
+    std::fs::write(harness.path("activity"), "an error").unwrap();
+    harness.until("the card is unsure", || {
+        harness.shows(dm, "## 답할 것 없음 · 읽지 못한 기록 1개")
+    });
+    let unsure = harness.colour(dm, id);
+    harness.claude(&[("agent", "idle", None)]);
+    harness.until("the card is sure again", || {
+        !harness.shows(dm, "읽지 못한 기록")
+    });
+    assert!(harness.shows(dm, "## 답할 것 없음"));
+    assert_ne!(harness.colour(dm, id), unsure);
+}
+
+#[test]
+fn an_approval_in_a_direct_message_can_be_opened_from_elsewhere() {
+    let harness = Harness::started();
+    let dm = direct(PERSON);
+    harness.world.say(dm, "hello");
+    harness.until("the owner has written", || harness.received("> hello"));
+    let request = crate::approval::Request {
+        command: "true",
+        target: "me/site",
+        folder: "/work/site",
+        note: "Nothing is lost.",
+    };
+    let id = crate::approval::new_id().unwrap();
+    harness.delivered(harness.mail(AGENT, "user", &request.card(&id).unwrap()));
+    let asked = harness.find(dm, "me/site").unwrap();
+    let link = format!("https://discord.com/channels/@me/{dm}/{asked}");
+    harness.plan(&quiet_board("1"));
+    let thread = harness.conversation("elsewhere");
+    harness.world.say(thread, "!board");
+    harness.until("the link is on the card", || harness.shows(thread, &link));
+
+    // Nobody can answer where the bot no longer reaches.
+    let place = format!("/channels/{dm}");
+    harness
+        .world
+        .fault(Fault::refuse("GET", place, 403, 50_001));
+    harness.plan(&quiet_board("2"));
+    harness.until("the card is off the board", || {
+        harness.shows(thread, "## 답할 것 없음")
+    });
+}
+
+#[test]
+fn a_background_session_that_is_blocked_waits() {
+    let harness = Harness::started();
+    let dm = direct(PERSON);
+    // Without a process there is no status.
+    let sessions = json!([
+        {"id":"a1","kind":"background","state":"blocked","sessionId":"agent"},
+        {"id":"b2","kind":"background","state":"working"}]);
+    std::fs::write(harness.path("activity"), sessions.to_string()).unwrap();
+    harness.plan(&quiet_board("1"));
+    harness.world.say(dm, "!board");
+    harness.until("the card shows who waits", || {
+        harness.shows(dm, "## 답할 것 1개")
+    });
+    assert!(harness.shows(dm, "`@agent` · PC 터미널에서 답을 기다림"));
+}
+
+#[test]
+fn an_unanswered_approval_leads_to_its_card() {
+    let harness = Harness::started();
+    let dm = direct(PERSON);
+    let request = crate::approval::Request {
+        command: "git push --force origin main",
+        target: "me/site",
+        folder: "/work/site",
+        note: "Three commits are lost.",
+    };
+    let id = crate::approval::new_id().unwrap();
+    harness.delivered(harness.mail(AGENT, "home", &request.card(&id).unwrap()));
+    // Another surface that a session gave a similar name.
+    harness.delivered(harness.mail(AGENT, "home", &create("approval_report")));
+    let asked = harness.find(HOME, request.command).unwrap();
+    harness.plan(&quiet_board("1"));
+    harness.world.say(dm, "!board");
+    harness.until("the card shows the approval", || {
+        harness.shows(dm, "## 답할 것 1개")
+    });
+    let id = harness.find(dm, "## 답할 것").unwrap();
+    let card = harness.card(dm, id);
+    let link = format!(
+        "- `@agent` · [실행할지 묻는 카드 열기](https://discord.com/channels/{GUILD}/{HOME}/{asked})"
+    );
+    assert!(card.contains(&link), "{card}");
+    assert!(!card.contains(request.command) && !card.contains(request.target));
+
+    // A session that has ended waits for nobody.
+    harness.roster("agent gone\nhelper live");
+    harness.until("the session has ended", || {
+        harness.shows(dm, "## 답할 것 없음")
+    });
+    harness.roster("agent live\nhelper live");
+    harness.until("the session is back", || {
+        harness.shows(dm, "## 답할 것 1개")
+    });
+
+    let posts = harness.world.posts(HOME);
+    let (_, body) = posts.iter().find(|(id, _)| *id == asked).unwrap();
+    let row = body[0]["components"].as_array().unwrap().last().unwrap();
+    let run = row["components"][0]["custom_id"].as_str().unwrap();
+    harness.world.click(HOME, asked, run);
+    harness.until("the answer takes it off", || {
+        harness.shows(dm, "## 답할 것 없음")
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn a_codex_thread_that_waits_is_on_the_card() {
+    use std::os::unix::net::UnixListener;
+    use tokio_tungstenite::tungstenite::{Message, accept};
+
+    let harness = Harness::started();
+    let dm = direct(PERSON);
+    harness.roster(
+        "agent live /work/project thread-1 codex active\n\
+         helper live /work/project thread-2 codex active\n\
+         third live /work/project thread-3 codex active\n\
+         fourth live /work/project thread-4 codex idle",
+    );
+    let listener = UnixListener::bind(harness.path("control.sock")).unwrap();
+    let _server = std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut socket = accept(stream.unwrap()).unwrap();
+            while let Ok(request) = socket.read() {
+                let Ok(call) = serde_json::from_str::<Value>(request.to_text().unwrap()) else {
+                    break;
+                };
+                let result = match call["method"].as_str().unwrap() {
+                    "initialize" => json!({}),
+                    "initialized" => continue,
+                    "thread/read" => {
+                        let flags = match call["params"]["threadId"].as_str().unwrap() {
+                            "thread-1" => json!(["waitingOnApproval"]),
+                            "thread-2" => json!(["waitingOnUserInput"]),
+                            "thread-3" => json!([]),
+                            other => panic!("{other} is idle"),
+                        };
+                        json!({"thread":{"status":{"type":"active","activeFlags":flags}}})
+                    }
+                    other => panic!("unexpected call: {other}"),
+                };
+                let reply = json!({"id":call["id"],"result":result});
+                socket.send(Message::text(reply.to_string())).unwrap();
+            }
+        }
+    });
+    harness.plan(&quiet_board("1"));
+    harness.world.say(dm, "!board");
+    harness.until("the card shows who waits", || {
+        harness.shows(dm, "## 답할 것 2개")
+    });
+    assert!(harness.shows(dm, "`@agent` · PC 터미널에서 허락을 기다림"));
+    assert!(harness.shows(dm, "`@helper` · PC 터미널에서 답을 기다림"));
+}
+
+#[test]
+fn a_card_of_an_earlier_version_is_taken_over() {
+    let mut harness = Harness::started();
+    let dm = direct(PERSON);
+    let id = harness.follow_work_in(dm);
+    harness.stop();
+    let store = Store::open(&harness.path("discord.sqlite")).unwrap();
+    let card = store.boards().unwrap().remove(0);
+    let old = json!({"components":[
+        {"id":card.marker,"type":10,"content":"## 질문 1 · 멈춤 0\n-# 마지막 변경 <t:1:R> · 자동 갱신"},
+        {"type":10,"content":"**대기 중 1개**\n- Launch"}]});
+    store.save_panel(card.marker, &old).unwrap();
+    drop(store);
+    std::fs::write(harness.path("old-gaebu"), "").unwrap();
+    harness.start();
+    harness.settle();
+    std::fs::remove_file(harness.path("old-gaebu")).unwrap();
+    harness.plan(&work("2", &[], &["Launch"]));
+    harness.within(Duration::from_secs(40), "the card follows", || {
+        harness.shows(dm, "진행 0 · 대기 0")
+    });
+    assert!(harness.shows(dm, "## 답할 것 1개"));
+    assert_eq!(harness.world.posts(dm).len(), 1);
+    assert_eq!(harness.edits(dm, id), 1);
 }

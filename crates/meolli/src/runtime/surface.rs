@@ -490,6 +490,20 @@ impl Surfaces {
         })
     }
 
+    /// The approval cards that nobody has answered, as (session, place, message).
+    pub(super) fn open_approvals(&self) -> Vec<(String, Snowflake, Snowflake)> {
+        let board = self.board();
+        let open = board.iter().filter(|(scope, live)| {
+            let snapshot = live.saved.snapshot.as_ref();
+            snapshot.is_some_and(|snapshot| crate::approval::is_open(&scope.name, snapshot))
+        });
+        open.filter_map(|(scope, live)| {
+            let message = live.saved.message.as_ref()?.parse().ok()?;
+            Some((scope.owner.clone(), scope.place.parse().ok()?, message))
+        })
+        .collect()
+    }
+
     /// Ends a departing member's surfaces, or every surface when the room closes.
     pub(super) fn end_place(
         &self,

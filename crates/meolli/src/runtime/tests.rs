@@ -118,6 +118,7 @@ impl Harness {
                 claude: self.path("pager"),
                 gaebu: self.path("pager"),
                 board_wait: Duration::from_secs(1),
+                look_pause: Duration::from_millis(50),
                 codex_home: Some(self.dir.path().to_path_buf()),
                 #[cfg(unix)]
                 socket: Some(self.path("control.sock")),

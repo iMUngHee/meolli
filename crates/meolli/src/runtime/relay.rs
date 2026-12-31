@@ -253,7 +253,7 @@ impl Bridge {
             &self.pager,
             queued,
             (address, room.as_ref()),
-            &surfaces.controls,
+            surfaces,
         )?;
         // Who a message to everyone names besides, when it is one.
         let mut chosen = None;

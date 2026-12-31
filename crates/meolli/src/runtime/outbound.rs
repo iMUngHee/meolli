@@ -160,7 +160,11 @@ impl Outbound {
                 .receive(&mut self.store, &self.discord, &self.surfaces),
         );
         self.surfaces.deliver_due(&mut self.store, &self.discord);
-        retried("board", self.boards.round(&mut self.store, &self.discord));
+        retried(
+            "board",
+            self.boards
+                .round(&mut self.store, &self.discord, &self.surfaces),
+        );
         more |= retried("notice", self.post_notices());
         if self.swept.is_none_or(|last| last.elapsed() > SWEEP) {
             self.swept = Some(Instant::now());

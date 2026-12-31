@@ -35,7 +35,9 @@ impl Store {
             .collect::<Result<_, _>>()?)
     }
 
-    /// Lists the boards that still follow the work, newest first.
+    /// Lists the boards that still follow the work, newest first. Such a board is a box of
+    /// several texts, or several texts without one as earlier versions sent it. An ended one is
+    /// a single text.
     ///
     /// # Errors
     /// SQLite could not read a send.
@@ -43,7 +45,8 @@ impl Store {
         let mut query = self.connection.prepare(
             "SELECT marker, origin, place, nonce, created_ms, attempted_ms, body, message, uncertain, speaker
              FROM sends WHERE origin GLOB 'board:*' AND message IS NOT NULL
-             AND json_array_length(body, '$.components') > 1 ORDER BY marker DESC")?;
+             AND (json_array_length(body, '$.components[0].components') > 1
+                  OR json_array_length(body, '$.components') > 1) ORDER BY marker DESC")?;
         Ok(query.query_map([], read_send)?.collect::<Result<_, _>>()?)
     }
 

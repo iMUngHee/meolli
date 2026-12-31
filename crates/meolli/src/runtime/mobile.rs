@@ -7,6 +7,7 @@ mod codex;
 mod details;
 mod gaebu;
 mod list;
+mod waiting;
 
 use std::path::PathBuf;
 
@@ -17,6 +18,7 @@ use meolli_relay::{Activity, Client, Pager, Presence, Session};
 use meolli_store::{Notice, Record, Room, Store};
 
 use super::relay::{eligible, is_alias};
+use super::surface::Surfaces;
 use super::{Result, now_ms};
 
 use super::words::Language;
@@ -55,6 +57,15 @@ impl StopOutcome {
             ),
         }
     }
+}
+
+/// What a session stands still for until a person acts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wait {
+    Answer,
+    Permission,
+    /// The answer to an approval card, by its place and message.
+    Card(Snowflake, Snowflake),
 }
 
 /// The relay forwards only an ordinary message or an explicit cooperative stop.
@@ -117,12 +128,14 @@ fn visible(
     Ok(visible)
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Clients {
     pub(super) claude: PathBuf,
     pub(super) gaebu: PathBuf,
     /// How long one `gaebu` waits for a change of the board.
     pub(super) board_wait: Duration,
+    /// How often the board looks for sessions that wait.
+    pub(super) look_pause: Duration,
     pub(super) codex_home: Option<PathBuf>,
     #[cfg(unix)]
     pub(super) socket: Option<PathBuf>,
@@ -134,6 +147,7 @@ impl Clients {
             claude: "claude".into(),
             gaebu: "gaebu".into(),
             board_wait: Duration::from_mins(1),
+            look_pause: Duration::from_secs(10),
             codex_home: std::env::var_os("CODEX_HOME")
                 .map(PathBuf::from)
                 .or_else(|| std::env::home_dir().map(|home| home.join(".codex"))),
@@ -149,7 +163,7 @@ impl Clients {
         pager: &Pager,
         queued: &Record,
         (address, room): (Snowflake, Option<&Room>),
-        controls: &cards::Confirmations,
+        surfaces: &Surfaces,
     ) -> Result<Delivery> {
         let text = queued.body["text"].as_str().unwrap_or_default().trim();
         let mut words = text.split_whitespace();
@@ -193,11 +207,11 @@ impl Clients {
                 store.acknowledge(&queued.origin)?;
             } else if command == Some("!status") {
                 let sessions = visible(store, room, queued, pager)?;
-                controls.publish(address, || {
+                surfaces.controls.publish(address, || {
                     cards::post(self, store, discord, address, queued, &sessions, l)
                 })?;
             } else if let Some(problem) =
-                board::post(&self.gaebu, store, discord, address, queued, l)?
+                board::post(self, pager, store, discord, surfaces, (address, queued), l)?
             {
                 return control.reply(store, problem.into());
             }

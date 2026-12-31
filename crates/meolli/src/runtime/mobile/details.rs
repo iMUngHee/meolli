@@ -7,15 +7,36 @@ use meolli_relay::{Activity, Client, Session};
 use serde::Deserialize;
 
 use super::gaebu::{Board, read};
-use super::{Clients, bounded};
+use super::{Clients, Wait, bounded};
 use crate::runtime::relay::project;
 
+/// A Claude session. One without a process has no status, and one in the terminal no state.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Agent {
-    session_id: String,
-    status: String,
+pub(super) struct Agent {
+    pub(super) session_id: Option<String>,
+    status: Option<String>,
+    state: Option<String>,
+    waiting_for: Option<String>,
     name: Option<String>,
+}
+
+impl Agent {
+    /// What it waits for a person to do. A dialog is one that the person opened there.
+    pub(super) fn waits_for(&self) -> Option<Wait> {
+        match (self.status.as_deref(), self.waiting_for.as_deref()) {
+            (Some("waiting"), Some("dialog open")) => None,
+            (Some("waiting"), Some("permission prompt" | "sandbox request" | "worker request")) => {
+                Some(Wait::Permission)
+            }
+            (Some("waiting"), _) => Some(Wait::Answer),
+            _ => (self.state.as_deref() == Some("blocked")).then_some(Wait::Answer),
+        }
+    }
+}
+
+pub(super) async fn agents(claude: &Path) -> Option<Vec<Agent>> {
+    read(claude, "agents", &[]).await
 }
 
 fn assignments(board: Board) -> HashMap<String, String> {
@@ -77,7 +98,7 @@ impl Details {
                 read(&clients.gaebu, "board", &[]),
                 async {
                     if has_claude {
-                        read(&clients.claude, "agents", &[]).await
+                        agents(&clients.claude).await
                     } else {
                         None
                     }
@@ -112,8 +133,11 @@ impl Details {
                 (state, self.titles.get(id), self.starts.get(id).copied())
             }
             Client::Claude => {
-                let agent = self.claude.iter().find(|a| a.session_id == id);
-                let state = match agent.map(|a| a.status.as_str()) {
+                let agent = self
+                    .claude
+                    .iter()
+                    .find(|a| a.session_id.as_deref() == Some(id));
+                let state = match agent.and_then(|a| a.status.as_deref()) {
                     Some("busy") => State::Working,
                     Some("waiting") => State::Waiting,
                     Some("idle") => State::Idle,
@@ -209,6 +233,36 @@ fn label(text: &str, limit: usize) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_prompt_but_a_dialog_of_the_person_waits() {
+        for (agent, wait) in [
+            (
+                r#"{"status":"waiting","waitingFor":"permission prompt"}"#,
+                Some(Wait::Permission),
+            ),
+            (
+                r#"{"status":"waiting","waitingFor":"sandbox request"}"#,
+                Some(Wait::Permission),
+            ),
+            (
+                r#"{"status":"waiting","waitingFor":"worker request"}"#,
+                Some(Wait::Permission),
+            ),
+            (
+                r#"{"status":"waiting","waitingFor":"input needed"}"#,
+                Some(Wait::Answer),
+            ),
+            (r#"{"status":"waiting","waitingFor":"dialog open"}"#, None),
+            (r#"{"status":"idle","state":"blocked"}"#, Some(Wait::Answer)),
+            (r#"{"status":"idle","state":"done"}"#, None),
+            (r#"{"status":"busy"}"#, None),
+        ] {
+            let parsed: Agent = serde_json::from_str(agent).unwrap();
+            assert_eq!(parsed.waits_for(), wait, "{agent}");
+        }
+    }
+
     #[test]
     fn labels_do_not_repeat_commands_paths_or_mentions() {
         assert_eq!(label("Review the preview", 6).as_deref(), Some("Review…"));

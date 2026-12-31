@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tokio::net::UnixStream;
 use tokio_tungstenite::{WebSocketStream, client_async, tungstenite::Message};
 
-use super::StopOutcome;
+use super::{StopOutcome, Wait};
 
 type Socket = WebSocketStream<UnixStream>;
 
@@ -23,6 +23,23 @@ struct Turn {
     id: String,
     status: String,
     started_at: i64,
+}
+
+#[derive(Deserialize)]
+struct Read {
+    thread: Thread,
+}
+
+#[derive(Deserialize)]
+struct Thread {
+    status: Status,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Status {
+    #[serde(default)]
+    active_flags: Vec<String>,
 }
 
 pub(super) fn socket_path() -> Option<PathBuf> {
@@ -83,6 +100,31 @@ pub(super) async fn starts(
     }
     let _closed = socket.close(None).await;
     Some(times)
+}
+
+/// Those of the threads whose turn stands still until a person acts.
+pub(super) async fn waiting(
+    path: &std::path::Path,
+    threads: &[&str],
+) -> Option<Vec<(String, Wait)>> {
+    let mut socket = connect(path).await?;
+    let mut waiting = vec![];
+    for (i, thread) in threads.iter().enumerate() {
+        let id = u8::try_from(i + 2).ok()?;
+        let read = call(&mut socket, id, "thread/read", json!({"threadId":thread})).await?;
+        let Read { thread: found } = serde_json::from_value(read).ok()?;
+        let has = |flag: &str| found.status.active_flags.iter().any(|f| f == flag);
+        let wait = if has("waitingOnApproval") {
+            Wait::Permission
+        } else if has("waitingOnUserInput") {
+            Wait::Answer
+        } else {
+            continue;
+        };
+        waiting.push(((*thread).to_owned(), wait));
+    }
+    let _closed = socket.close(None).await;
+    Some(waiting)
 }
 
 pub(super) async fn interrupt(path: PathBuf, thread: &str, sent_ms: i64) -> Option<StopOutcome> {

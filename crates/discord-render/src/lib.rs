@@ -32,7 +32,7 @@ pub use render::{
     Control, RenderContext, Rendered, RenderedModal, SendMarker, render_message, render_modal,
     retire,
 };
-pub use text::{render_plain_text, split_plain_text};
+pub use text::{render_plain_text, render_text_box, split_plain_text};
 pub use web::{InputRefused, WebInput, WebView, web_view};
 
 /// The catalog ID of meolli's Discord catalog.

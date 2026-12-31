@@ -9,6 +9,8 @@
 //! when that file no longer holds the token, or says `unchanged`. A file `old-gaebu` makes it
 //! refuse the options that follow the board, and `stuck-gaebu` keeps it from answering. Each
 //! such `unchanged` adds a line to `quiet`.
+//!
+//! As `claude agents` it prints the file `activity`, or no session without it.
 
 use std::env;
 use std::fs::{self, OpenOptions};
@@ -176,7 +178,8 @@ fn main() {
     }
     if env::args().skip(1).eq(["agents", "--json"]) {
         let path = env::current_exe().unwrap();
-        println!("{}", load(path.parent().unwrap(), "activity"));
+        let sessions = load(path.parent().unwrap(), "activity");
+        println!("{}", if sessions.is_empty() { "[]" } else { &sessions });
         return;
     }
     let db = env::var_os("PAGER_DB").expect("test DB must be passed to the child");

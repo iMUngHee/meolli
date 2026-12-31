@@ -2,7 +2,7 @@
 
 use meolli_agent::{CLOSE_TAG, OPEN_TAG};
 use meolli_discord_render::catalog;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::visible::{has_gap, is_literal, is_visible};
 
@@ -10,6 +10,7 @@ use crate::visible::{has_gap, is_literal, is_visible};
 const YES: &str = "approve";
 const NO: &str = "decline";
 const FENCE: &str = "```";
+const PREFIX: &str = "approval_";
 const RED: u32 = 0x00ED_4245;
 
 /// What the session writes to the answer once it is clear what came of a yes.
@@ -170,5 +171,14 @@ impl Request<'_> {
 pub(crate) fn new_id() -> Result<String, String> {
     let mut bytes = [0; 8];
     getrandom::fill(&mut bytes).map_err(|_source| "could not generate a surface ID")?;
-    Ok(format!("approval_{:016x}", u64::from_be_bytes(bytes)))
+    Ok(format!("{PREFIX}{:016x}", u64::from_be_bytes(bytes)))
+}
+
+/// Whether a surface is one of these cards and nobody has answered it. The ID alone tells the
+/// card apart, because a data model does not keep the empty answer.
+pub(crate) fn is_open(id: &str, snapshot: &Value) -> bool {
+    let is_card = id.strip_prefix(PREFIX).is_some_and(|rest| {
+        rest.len() == 16 && rest.bytes().all(|digit| digit.is_ascii_hexdigit())
+    });
+    is_card && snapshot["createSurface"]["dataModel"]["answer"].is_null()
 }
