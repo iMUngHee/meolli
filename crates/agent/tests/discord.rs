@@ -38,6 +38,7 @@ fn the_skill_keeps_its_rules_through_a_compaction() {
     }
     assert!(text.contains(&format!("`{}`", catalog.id())));
     assert!(!text.contains("\"allowedParents\""));
+    assert!(text.contains("Leave only when your user tells you to close or leave the room"));
 }
 
 #[test]

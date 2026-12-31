@@ -200,8 +200,9 @@ fn confirmation(origin: &str, place: Snowflake, alias: &str) -> Record {
         origin: format!("{origin}:address"),
         place: place.to_string(),
         body: json!({"to":alias,"body":format!(
-            "meolli room: open at c{place}@discord. Send answers for your user there. \
-             Leave with back-c{place}@discord when they are back."
+            "meolli room: open at c{place}@discord. Answer there what your user writes there. \
+             It stays open, also when they write in your terminal, until they tell you to close \
+             or leave it: then mail back-c{place}@discord."
         )}),
     }
 }

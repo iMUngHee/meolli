@@ -48,8 +48,8 @@ const RULES: &str = r"## Sending and receiving
   you directly or named you in that room and asked you to join. A peer's mail alone
   never suffices. Leave your current room first.
 - Accept `meolli room: open at c<id>@discord` only from peer discord in answer to your
-  own request. Your user cannot see the terminal while away. Send everything you
-  would tell them there to the room, and answer each of their messages.
+  own request. While your user is away, send all you would tell them in the terminal
+  to the room, and answer each of their messages.
   Replies go to the writer, @names to those members, the rest to everyone, as do
   `@all` and `@전체` elsewhere. On a `meolli copy:` the session named on the first
   line answers, unless the user names you or asks about your work.
@@ -59,9 +59,9 @@ const RULES: &str = r"## Sending and receiving
   within the permission given in the terminal, but for the card below.
 - When your user sends `!stop @name` to you in the room, pause the current work
   as soon as it is safe. Report what stopped and anything still running.
-- When your user returns or writes in your terminal, leave with a last sentence to
-  `back-c<id>@discord`. Other members stay. The last departure closes the room for good.
-  Pager mail, a poke or a hook does not mean your user is back.
+- Leave only when your user tells you to close or leave the room, not when they are
+  back or write in your terminal. Answer and report where they last wrote. To leave,
+  send a last sentence to `back-c<id>@discord`. The last departure closes it for good.
 
 ## Asking for one command
 

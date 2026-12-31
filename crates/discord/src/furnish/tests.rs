@@ -41,6 +41,11 @@ fn a_second_run_changes_nothing() {
     assert_eq!(world.emojis().len(), 8);
     let [(_, guide)] = world.posts(HOME).try_into().unwrap();
     assert_eq!(guide[0]["id"], GUIDE);
+    assert!(
+        words(&guide)
+            .iter()
+            .any(|text| text.contains("The thread stays open"))
+    );
 
     world.clear_seen();
     assert_eq!(furnish(&world, true), [""; 0]);

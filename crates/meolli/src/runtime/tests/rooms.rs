@@ -81,6 +81,7 @@ fn a_session_opens_one_room_and_learns_its_address() {
     harness.until("the session learns the address", || {
         harness.received(&format!("meolli room: open at c{room}@discord"))
     });
+    assert!(harness.received("until they tell you to close or leave it"));
 }
 
 #[test]
@@ -494,6 +495,9 @@ fn leaving_keeps_other_members_and_their_surfaces() {
     harness
         .world
         .say_as(OTHER, room, "from a different account");
+    harness.until("both hear it before one of them leaves", || {
+        harness.recipients("from a different account").len() == 2
+    });
     harness.delivered(harness.mail(AGENT, &address, &create("first")));
     harness.delivered(harness.mail(HELPER, &address, &create("second")));
     let first = harness.find(room, "first is open").unwrap();

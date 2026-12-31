@@ -258,8 +258,8 @@ fn guide(whole_server: bool) -> Value {
             text("**Leaving your desk?** Tell a session in its terminal, for example \
                   “I am going, let's talk on Discord.” It opens a thread here and mentions you. \
                   Each session gets its own thread, so you can talk with several at once."),
-            text("**Back again?** Say so in the thread or in the terminal, and the session \
-                  closes its thread."),
+            text("**Back again?** Go on in the terminal. The thread stays open, and you can \
+                  write in either. When you are done with it, tell the session to close it."),
             text(first),
             {"type":14},
             text("-# Under your messages: 📨 handed to the session · ✅ it wrote back · \
