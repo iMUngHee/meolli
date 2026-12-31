@@ -263,6 +263,11 @@ pub(crate) fn local_write(node: &Node, data: &meolli_a2ui::DataModel) -> Option<
     Some((resolve_path(path, scope), value))
 }
 
+/// Whether a press on `node` tells the agent.
+pub(crate) fn sends_event(node: &Node) -> bool {
+    matches!(node.props.get("action"), Some(Prop::Action(action)) if action.action().get("event").is_some())
+}
+
 /// The `setValue` call of a control and the data scope it runs in.
 pub(crate) fn set_value_call(node: &Node) -> Option<(&Value, &str)> {
     let (action, scope) = match node.props.get("action")? {

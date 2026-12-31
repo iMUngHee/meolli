@@ -206,7 +206,8 @@ pub fn click(
         let Some(view) = p.view(&entry.surface_id) else {
             return Response::notice(ENDED);
         };
-        if let Some(write) = local_write(node, view.surface().data_model()) {
+        let write = local_write(node, view.surface().data_model()).or_else(|| pressed(node));
+        if let Some(write) = write {
             return apply(p, node, &entry.surface_id, vec![write], current, origin)
                 .unwrap_or_else(Refused::notice);
         }
@@ -225,7 +226,7 @@ pub fn click(
     if !SELECTS.contains(&kind) {
         return Response::notice(ENDED);
     }
-    let write = write_target(node);
+    let write = write_target(node, "value");
     let value = select_value(kind, &data.values, &data.resolved);
     let (Some(write), Some(value)) = (write, value) else {
         return Response::notice(NOT_APPLIED);
@@ -454,8 +455,15 @@ fn action_of(node: &Node) -> Option<&NodeAction> {
     }
 }
 
-fn write_target(node: &Node) -> Option<String> {
-    match node.props.get("value") {
+/// Where a press on `node` writes its answer, and the answer: the name of its event.
+fn pressed(node: &Node) -> Option<(String, Value)> {
+    let path = write_target(node, "pressed")?;
+    let name = action_of(node)?.action().pointer("/event/name")?;
+    Some((path, name.clone()))
+}
+
+fn write_target(node: &Node, name: &str) -> Option<String> {
+    match node.props.get(name) {
         Some(Prop::Binding(binding)) => binding.write.clone(),
         _ => None,
     }
@@ -525,7 +533,7 @@ fn writes_of(
                 }
                 _ => return None,
             };
-            Some((write_target(node)?, value))
+            Some((write_target(node, "value")?, value))
         })
         .collect()
 }

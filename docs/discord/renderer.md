@@ -103,6 +103,7 @@ All changes to one surface, whether from the agent (pager records) or from peopl
 |---|---|
 | Click whose `custom_id` revision equals the current revision | Applied normally. |
 | Click whose revision is older (the person clicked before an edit reached Discord) | No write and no action. Answered with callback type 7 carrying the current render, so the person sees what changed and clicks again. |
+| Press on a button with `pressed`, of the current revision | The name of the event is written, the action is dispatched on the result and callback type 7 carries the new message. A refusal writes and sends nothing. |
 | Press that only changes the screen (`setValue` or a page button), of the current revision | The value is written, the revision grows and callback type 7 carries the new message. The agent gets no record. When the new message would break a rule, nothing is written, the person gets a notice and the agent one error per revision. |
 | Modal submit from the opener, on the source message, with the surface still at the revision it had when the modal opened | Applied. |
 | The same after later changes that left the form alone | Applied to the current surface. The form was left alone when the modal's title and content, each input's type, write target and value, and the action it would send are what they were at opening. The modal may have moved within the message. Once one person submitted a form, the same form that another person still has open counts as changed. A modal or input inside a list item is excluded, because a reordered list can lead the same path to another item. |
@@ -112,7 +113,7 @@ All changes to one surface, whether from the agent (pager records) or from peopl
 ## Content policy
 
 - **Mentions:** `allowed_mentions.parse` is empty on every message create, edit and message-bearing callback (types 4 and 7); modal and acknowledgment callbacks carry no message data. Agent text cannot ping anyone.
-- **URLs:** media URLs (`Thumbnail`, gallery items), link button URLs and Markdown link targets and bare URLs in Text Display must use `https:`; anything else is a validation error, except the address of an [attached file](#files) as a media URL. meolli never fetches these URLs itself; Discord does.
+- **URLs:** media URLs (`Thumbnail`, gallery items), link button URLs and Markdown link targets and bare URLs in Text Display must use `https:`; anything else is a validation error, except in a Text Display that is one code block, where Discord makes no links, and except the address of an [attached file](#files) as a media URL. meolli never fetches these URLs itself; Discord does.
 - **Diagnostics:** logs and error texts never contain the bot token, interaction tokens, or the query parameters of signed Discord attachment URLs.
 
 ## Size budgets

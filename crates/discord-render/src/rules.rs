@@ -98,6 +98,9 @@ enum Kind {
     Emoji,
 }
 
+/// What opens and closes a code block in Discord's Markdown.
+const FENCE: &str = "```";
+
 const SELECT_OPTION: &[(&str, Kind, bool)] = &[
     ("label", Kind::Text, true),
     ("value", Kind::Text, true),
@@ -289,6 +292,9 @@ impl Walker {
             "Button" => {
                 self.action_or_link(node, scope);
                 self.text_limit(node, "label", false, 80);
+                if node.props.contains_key("pressed") && !shown::sends_event(node) {
+                    self.find(node, "/pressed", "pressed needs an action with an event");
+                }
             }
             "TextDisplay" => {
                 if let Some(content) = self.text(node, "content", true)
@@ -983,8 +989,25 @@ fn is_https(url: &str) -> bool {
 }
 
 /// Whether every `scheme://` in `text` is `https://` and every Markdown link target
-/// `](...)` starts with `https:` (`docs/discord/renderer.md`, "Content policy").
+/// `](...)` starts with `https:` (`docs/discord/renderer.md`, "Content policy"). Discord makes
+/// no link in a code block, but only a text that is one block as a whole is known to be one.
 pub(crate) fn links_use_https(text: &str) -> bool {
+    is_code_block(text) || prose_links_use_https(text)
+}
+
+fn is_code_block(text: &str) -> bool {
+    text.strip_prefix(FENCE)
+        .and_then(|rest| {
+            rest.strip_suffix(FENCE)?
+                .strip_suffix('\n')?
+                .split_once('\n')
+        })
+        .is_some_and(|(language, code)| {
+            language.chars().all(|c| c.is_ascii_alphanumeric()) && !code.contains(FENCE)
+        })
+}
+
+fn prose_links_use_https(text: &str) -> bool {
     let schemes_ok = text.match_indices("://").all(|(at, _)| {
         let scheme: String = text[..at]
             .chars()
@@ -1023,6 +1046,19 @@ mod tests {
         assert!(!links_use_https("[x](javascript:alert(1))"));
         assert!(!links_use_https("[x](example.com)"));
         assert!(links_use_https("no links at all: 3 < 4"));
+        assert!(links_use_https("```sh\ncurl http://localhost\n```"));
+        for no_block in [
+            "```sh\ntrue\n```\nsee http://a.example",
+            "see http://a.example\n```sh\ntrue\n```",
+            "```\nhttp://a.example",
+            "```http://a.example```",
+            "\\```\nhttp://a.example\n\\```",
+            "`` ``` `` http://a.example `` ``` ``",
+            "```\na ``` http://a.example ``` b\n```",
+            "`` \n```\n``\nhttp://a.example\n```",
+        ] {
+            assert!(!links_use_https(no_block), "{no_block}");
+        }
     }
 
     #[test]

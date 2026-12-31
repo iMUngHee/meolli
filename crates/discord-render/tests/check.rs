@@ -435,6 +435,12 @@ fn set_value(args: &Value) -> Value {
     )
 }
 
+fn pressed(action: &Value) -> Value {
+    in_row(
+        json!({"id": "c", "component": "Button", "label": "Yes", "pressed": {"@path": "/answer"}, "action": action}),
+    )
+}
+
 fn menu_link(url: &Value) -> Value {
     let mut payload = menu(1, &json!({"style": "link", "url": url}));
     let item = &mut payload["createSurface"]["components"][3];
@@ -746,6 +752,18 @@ fn cases() -> Vec<Case> {
         accept(
             "set.value",
             set_value(&json!({"path": "/a", "value": {"b": [1]}})),
+        ),
+        refuse(
+            "button.pressed",
+            pressed(
+                &json!({"functionCall": {"@call": "setValue", "args": {"path": "/a", "value": 1}}}),
+            ),
+            "/components/2/pressed",
+            "event",
+        ),
+        accept(
+            "button.pressed",
+            pressed(&json!({"event": {"name": "yes"}})),
         ),
         accept("menu.trigger", triggered("OverflowMenu", "MenuActionItem")),
         refuse(

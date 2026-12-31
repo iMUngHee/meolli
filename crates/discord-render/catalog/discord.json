@@ -317,6 +317,10 @@
             }
           ],
           "description": "What a click does: an event sent to the agent, or a setValue call that changes the screen without the agent."
+        },
+        "pressed": {
+          "$ref": "common_types.json#/$defs/DataBinding",
+          "description": "Where a press writes the name of its event before the agent gets it, for a Show that puts the answer in the place of the buttons."
         }
       },
       "required": [

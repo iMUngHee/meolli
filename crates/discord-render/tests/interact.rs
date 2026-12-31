@@ -888,6 +888,49 @@ fn a_tab_changes_the_screen_without_the_session() {
 }
 
 #[test]
+fn a_press_shows_its_answer_at_once_and_tells_the_session() {
+    let choice = |id: &str, label: &str| {
+        json!({"id": id, "component": "Button", "label": label, "pressed": {"@path": "/answer"},
+        "action": {"event": {"name": id, "context": {"version": "2.3", "answer": {"@path": "/answer"}}}}})
+    };
+    let mut s = Session::new(
+        &json!({"answer": null}),
+        &json!([
+            {"id": "root", "component": "Message", "children": ["question", "open", "yes", "no"]},
+            {"id": "question", "component": "TextDisplay", "content": "Release?"},
+            {"id": "open", "component": "Show", "matches": {"@path": "/answer"}, "children": ["row"]},
+            {"id": "row", "component": "ActionRow", "children": ["approve", "decline"]},
+            choice("approve", "Release"),
+            choice("decline", "Wait"),
+            {"id": "yes", "component": "Show", "value": "approve", "matches": {"@path": "/answer"}, "whenEmpty": "hide", "children": ["yesText"]},
+            {"id": "yesText", "component": "TextDisplay", "content": "Released"},
+            {"id": "no", "component": "Show", "value": "decline", "matches": {"@path": "/answer"}, "whenEmpty": "hide", "children": ["noText"]},
+            {"id": "noText", "component": "TextDisplay", "content": "Waiting"}
+        ]),
+    );
+    assert_eq!(seen(&s.body), ["Release?", "Release", "Wait"]);
+    let (approve, decline) = (button(&s.body, "Release"), button(&s.body, "Wait"));
+    let response = s.click(&approve, &json!({}));
+    assert_eq!(response.callback["type"], 7);
+    assert_eq!(seen(&response.callback["data"]), ["Release?", "Released"]);
+    let action = response.outbound.as_ref().unwrap().action["action"].clone();
+    assert_eq!(action["name"], "approve");
+    assert_eq!(
+        action["context"],
+        json!({"version": "2.3", "answer": "approve"})
+    );
+    s.commit(&response);
+    assert_eq!(s.data("/answer"), "approve");
+
+    // The buttons of the answered version neither tell the session again nor change the answer.
+    for late in [approve, decline] {
+        let response = s.click(&late, &json!({}));
+        assert!(response.outbound.is_none());
+        assert_eq!(response.writes, []);
+    }
+}
+
+#[test]
 fn a_path_in_a_list_is_relative_to_its_item() {
     let mut s = Session::new(
         &json!({"open": null, "jobs": [{"id": "a", "done": false}, {"id": "b", "done": false}]}),

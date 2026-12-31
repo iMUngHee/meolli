@@ -65,6 +65,7 @@ Every input binds its current value to the data model through a `value` property
 Actions use the A2UI `Action` type (`common_types.json#/$defs/Action`):
 
 - `Button.action` and `MenuActionItem.action`: an `event`, dispatched on click, or a `functionCall` of [`setValue`](#controls-that-need-no-answer). Required unless the button or item is a link or a `Modal.trigger`, which opens its modal instead.
+- `Button.pressed` (optional, only with an `event`): a data binding to which a press writes the event's `name`, before the action reads its context.
 - Select `action` (optional): dispatched after the new selection is written. A select inside a modal has no action of its own: the submit is one interaction, and `Modal.action`, whose context can read every input, reports it.
 - `Modal.action` (required): dispatched after all submitted values are written, so its context can read them.
 
@@ -79,6 +80,8 @@ A press normally becomes an action the agent answers with an update. Three parts
 What they hold must be allowed in the component that shows it: a `TextDisplay` in a `Show` in an `ActionRow` is refused, shown or not. A container, row or other component whose children are all hidden is left out with them, and a `Message` must always show something.
 
 Everything is checked before commit, hidden or not, except for the limits of a whole message, which depend on what is shown together: the 40 components and 4000 characters are checked for the message as it is and for each page of each `Pages` with the rest unchanged. When another press makes a message too big, the person reads that the input could not be applied, the message stays, and the agent receives the error.
+
+A question should show its answer the moment somebody presses. `Button.pressed` does that together with telling the agent: the press writes the name of the button's event at the bound path, Discord gets the new version as the answer to the press, and the action goes out. A `Show` around the buttons whose `matches` is that path hides them once it holds an answer, and one `Show` per answer with `whenEmpty` `hide` says what was chosen. Nobody can press a second time, because the buttons are gone and a press on the old version writes and sends nothing.
 
 These controls work while the session is busy, and after it ended until somebody presses a control that needs it.
 
@@ -217,7 +220,8 @@ The catalog definition for the components the payload examples use. The full cat
           "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "animated": {"type": "boolean"}},
           "additionalProperties": false
         },
-        "action": {"allOf": [{"$ref": "common_types.json#/$defs/Action"}, {"properties": {"functionCall": {"properties": {"@call": {"const": "setValue"}}}}}]}
+        "action": {"allOf": [{"$ref": "common_types.json#/$defs/Action"}, {"properties": {"functionCall": {"properties": {"@call": {"const": "setValue"}}}}}]},
+        "pressed": {"$ref": "common_types.json#/$defs/DataBinding"}
       },
       "required": ["component"]
     },
