@@ -44,7 +44,7 @@ Run once per machine, then once per clone where noted.
 | python3 with PyYAML | 3.11 or later (for `tomllib`) | system package, or `pip install pyyaml` |
 | Node.js | 24 or later | runs the tests and the build in `web/`; `npm ci --ignore-scripts` there, once per clone and after `web/package-lock.json` changes |
 | uv | any | runs `docs/checks/catalog.py` with pinned jsonschema |
-| gosanja and its Rust adapter | v0.11.0 | `git clone --branch v0.11.0 https://github.com/iMUngHee/gosanja /tmp/gosanja && cargo install --locked --root ~/.local --path /tmp/gosanja/crates/cli && cargo install --locked --root ~/.local --path /tmp/gosanja/adapters/rust`, with `~/.local/bin` on PATH; `gosanja --version` and `gosanja adapter describe rust` must both report 0.11.0 |
+| gosanja and its Rust adapter | 0.11.x | Use the latest stable 0.11.x tag for both tools. For v0.11.0, run `git clone --branch v0.11.0 https://github.com/iMUngHee/gosanja /tmp/gosanja && cargo install --locked --root ~/.local --path /tmp/gosanja/crates/cli && cargo install --locked --root ~/.local --path /tmp/gosanja/adapters/rust`, with `~/.local/bin` on PATH; `gosanja --version` and `gosanja adapter describe rust` must report the same 0.11.x version |
 | Extra Rust target for the full tier | same toolchain as the workspace | From the checkout, run `rustup target add x86_64-pc-windows-gnu` on Linux or macOS, or `rustup target add x86_64-unknown-linux-gnu` on Windows. The check indexes source for both targets without linking the other platform's binaries. |
 | pinned sources | the commits in `docs/sources.yaml` | `python3 scripts/sources.py fetch` (network, about 1 GB in `~/.cache/meolli/sources`) |
 | pre-push hook, per clone | — | `git config core.hooksPath .githooks` |

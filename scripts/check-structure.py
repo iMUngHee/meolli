@@ -9,6 +9,7 @@ both layers and the extra package and coverage checks below.
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -17,7 +18,7 @@ import tomllib
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 UNINDEXED = os.path.join(ROOT, 'scripts', 'check-data', 'unindexed.tsv')
 LAYERS = ('base', 'syntax')
-VERSION = '0.11.0'
+SERIES = '0.11'
 OTHER_TARGET = 'x86_64-unknown-linux-gnu' if os.name == 'nt' else 'x86_64-pc-windows-gnu'
 
 
@@ -41,9 +42,11 @@ def sources():
 def check_tools():
     engine = run('gosanja', '--version')
     adapter = run('gosanja', 'adapter', 'describe', 'rust')
-    if (engine.returncode or engine.stdout.strip() != f'gosanja {VERSION}' or
-            adapter.returncode or json.loads(adapter.stdout).get('version') != VERSION):
-        sys.exit(f'check-structure: install gosanja v{VERSION} and its matching Rust adapter '
+    version = engine.stdout.strip().removeprefix('gosanja ')
+    if (engine.returncode or adapter.returncode or
+            not re.fullmatch(rf'{re.escape(SERIES)}\.(0|[1-9][0-9]*)', version) or
+            json.loads(adapter.stdout).get('version') != version):
+        sys.exit(f'check-structure: install gosanja {SERIES}.x and its matching Rust adapter '
                  f'(AGENTS.md, "Setup")\n{engine.stdout}{engine.stderr}{adapter.stdout}{adapter.stderr}')
 
 
