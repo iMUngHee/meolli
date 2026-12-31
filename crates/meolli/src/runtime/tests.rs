@@ -583,6 +583,12 @@ fn a_refused_edit_does_not_block_other_mail_or_a_restart() {
             .iter()
             .any(|mail| mail["to"] == AGENT && mail["body"].to_string().contains("board"))
     });
+    harness.until("the reader knows the previous card is stale", || {
+        harness.shows(HOME, "카드를 갱신하지 못했습니다")
+    });
+    assert!(harness.shows(HOME, "board is open"));
+    assert!(!harness.shows(HOME, "refused text"));
+    assert!(!harness.shows(HOME, "refused by the fake"));
     harness.stop();
     harness.start();
     harness.settle();
@@ -592,6 +598,15 @@ fn a_refused_edit_does_not_block_other_mail_or_a_restart() {
     harness.until("the next revision is shown", || {
         harness.shows(HOME, "accepted text")
     });
+    assert_eq!(
+        harness
+            .world
+            .posts(HOME)
+            .iter()
+            .filter(|(_, body)| body.to_string().contains("카드를 갱신하지 못했습니다"))
+            .count(),
+        1
+    );
 }
 
 #[test]
@@ -611,6 +626,7 @@ fn a_failing_edit_does_not_hold_back_mail() {
     assert!(harness.shows(HOME, "later text"));
     harness.world.heal();
     harness.until("the edit is shown", || harness.shows(HOME, "changed"));
+    assert!(!harness.shows(HOME, "카드를 갱신하지 못했습니다"));
 }
 
 #[test]
@@ -818,6 +834,7 @@ fn an_edit_needs_at_most_five_requests() {
     harness.world.clear_seen();
     harness.delivered(harness.mail(AGENT, "home", &update("board", "changed")));
     harness.until("the edit is shown", || harness.shows(HOME, "changed"));
+    assert!(!harness.shows(HOME, "카드를 갱신하지 못했습니다"));
     let seen = harness.world.seen();
     assert!(seen.len() <= 5, "{seen:#?}");
 }
@@ -900,7 +917,12 @@ fn a_public_channel_is_not_served() {
         harness.world.callback(click).is_some()
     });
     let answer = harness.world.callback(click).unwrap();
-    assert!(answer.body.to_string().contains("unavailable"));
+    assert!(
+        answer
+            .body
+            .to_string()
+            .contains("이 대화에서는 더 이상 카드를 쓸 수 없습니다")
+    );
     harness.world.say(HOME, "said in public");
     harness.world.set_public(false, true);
     let click = harness.world.click(HOME, message, &control);
@@ -923,7 +945,12 @@ fn a_permission_change_missed_between_sessions_is_noticed() {
         harness.world.callback(click).is_some()
     });
     let answer = harness.world.callback(click).unwrap();
-    assert!(answer.body.to_string().contains("unavailable"));
+    assert!(
+        answer
+            .body
+            .to_string()
+            .contains("이 대화에서는 더 이상 카드를 쓸 수 없습니다")
+    );
 }
 
 #[test]
@@ -1171,7 +1198,11 @@ fn a_surface_that_was_given_up_is_not_posted_after_a_restart() {
     harness.start();
     harness.delivered(seq);
     harness.settle();
-    assert_eq!(harness.world.posts(HOME), []);
+    harness.until("the reader knows to check before asking again", || {
+        harness.shows(HOME, "카드가 도착했는지 확인할 수 없습니다")
+    });
+    assert_eq!(harness.world.posts(HOME).len(), 1);
+    assert!(!harness.shows(HOME, "board is open"));
     assert_eq!(
         Store::open(&state).unwrap().surfaces().unwrap(),
         [],

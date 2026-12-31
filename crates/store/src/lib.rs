@@ -74,6 +74,8 @@ pub struct DispatchCommit<'a> {
     /// A message whose place has yet to be checked. Its cursor follows the check.
     pub arrival: Option<&'a Record>,
     pub record: Option<&'a Record>,
+    /// Public notice saved atomically with a private report.
+    pub notice: Option<&'a Notice>,
     pub cursor: Option<(&'a str, &'a str)>,
     /// The state of a surface that changes with the record.
     pub surface: Option<&'a SurfaceChange>,
@@ -211,6 +213,9 @@ impl Store {
         }
         if let Some(record) = commit.record {
             put_record(&transaction, record, true)?;
+        }
+        if let Some(notice) = commit.notice {
+            put_notice(&transaction, notice)?;
         }
         if let Some(surface) = commit.surface {
             put_surface(&transaction, surface)?;

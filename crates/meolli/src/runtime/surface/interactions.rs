@@ -39,6 +39,13 @@ impl Interaction<'_> {
         Ok(Duration::from_millis(left).saturating_sub(ANSWER_TIME))
     }
 
+    fn unavailable(&self) -> Value {
+        ephemeral(super::Language::of(self.event.locale.as_deref()).pick(
+            "이 대화에서는 더 이상 카드를 쓸 수 없습니다.",
+            "This meolli conversation is unavailable.",
+        ))
+    }
+
     fn session_press<'a>(&'a self, control: &'a str) -> crate::runtime::mobile::cards::Press<'a> {
         crate::runtime::mobile::cards::Press {
             place: self.place,
@@ -100,7 +107,7 @@ impl Surfaces {
         if !discord.user_allowed(user.id)
             || (event.guild_id.is_some() && !access.private_within(interaction.slack()?))
         {
-            let reply = ephemeral("This meolli conversation is unavailable.");
+            let reply = interaction.unavailable();
             let nothing = CallbackEffect {
                 surface: None,
                 record: None,
@@ -192,7 +199,7 @@ impl Surfaces {
             if response.callback["type"] == 7 {
                 if refused && !response.applied {
                     response.callback =
-                        ephemeral("Discord could not show the current version of this screen.");
+                        ephemeral(super::Language::of(interaction.event.locale.as_deref()).pick("최신 카드를 표시하지 못했습니다. 세션에 최신 상태를 물어보세요.","Discord could not show the current version of this screen. Ask the session for an update."));
                 } else if editing {
                     let slack = interaction.slack()?;
                     if !slack.is_zero() {
@@ -278,6 +285,7 @@ fn decide(interaction: &Interaction<'_>, found: Option<(&SurfaceKey, &Saved)>) -
         .or_else(|| found.and_then(|(_, saved)| saved.message.clone()))
         .unwrap_or_default();
     let origin = Origin {
+        locale: interaction.event.locale.as_deref(),
         interaction_id: &interaction_id,
         user_id: &user,
         message_id: &message,

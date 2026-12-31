@@ -143,8 +143,8 @@ fn a_room_opens_in_a_chosen_channel() {
     harness.delivered(harness.mail(AGENT, &to, "Let us go on here."));
     let room = *harness.world.threads().last().unwrap();
     assert!(harness.shows(room, "Let us go on here."));
-    assert!(harness.shows(ELSEWHERE, "Write in the thread."));
-    assert!(!harness.shows(HOME, "Write in the thread."));
+    assert!(harness.shows(ELSEWHERE, "스레드에 쓰면"));
+    assert!(!harness.shows(HOME, "스레드에 쓰면"));
 
     let elsewhere = harness.mail(AGENT, &format!("away-c{NEWS}"), "And here?");
     harness.until("the second room is refused", || {
@@ -157,7 +157,7 @@ fn a_room_opens_in_a_chosen_channel() {
 
     harness.delivered(harness.mail(AGENT, &format!("back-c{room}"), "Done."));
     harness.until("the card says that it closed", || {
-        harness.shows(ELSEWHERE, "This room is closed.")
+        harness.shows(ELSEWHERE, "이 방은 닫혔습니다.")
     });
 }
 
@@ -190,7 +190,7 @@ fn a_room_closes_with_the_server_around_it() {
     harness.start();
     rejected(&harness, &format!("back-c{room}"));
     harness.delivered(harness.mail(AGENT, "away", "At home, then."));
-    assert!(harness.shows(HOME, "Write in the thread."));
+    assert!(harness.shows(HOME, "스레드에 쓰면"));
 
     let home = *harness.world.threads().last().unwrap();
     harness.delivered(harness.mail(AGENT, &format!("back-c{home}"), "Done."));

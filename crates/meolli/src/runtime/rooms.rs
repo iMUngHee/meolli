@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use super::relay::{is_alias, project, thread_title, thread_under};
 use super::relay_delivery::{resolve_place, send_text};
+use super::words::Language;
 use super::{Result, now_ms};
 
 /// Minutes without a message until Discord hides the thread: the longest it allows.
@@ -60,6 +61,7 @@ pub(super) fn destination(
                 if let Some(room) = store.room(&channel.to_string())? {
                     return join(
                         store,
+                        Language::owner(store, discord.dm_owner())?,
                         position,
                         owner,
                         session.and_then(|s| s.id.as_deref()),
@@ -118,6 +120,7 @@ pub(super) fn destination(
 /// Joins only an existing room. Ordinary mail to its thread never opts the sender in.
 fn join(
     store: &mut Store,
+    lang: Language,
     position: &IncomingPosition,
     alias: &str,
     session: Option<&str>,
@@ -143,7 +146,10 @@ fn join(
     let notice = Notice {
         origin: format!("{origin}:joined"),
         place: room.place.clone(),
-        text: format!("-# {alias} joined this room."),
+        text: lang.pick(
+            format!("-# {alias} 세션이 방에 들어왔습니다."),
+            format!("-# {alias} joined this room."),
+        ),
     };
     let address = confirmation(&origin, place, alias);
     if store.join_room(alias, session, now_ms()?, &notice, &address)? {
@@ -185,7 +191,9 @@ pub(super) fn close(store: &mut Store, discord: &DiscordClient, room: &Room) -> 
         .and_then(|text| text.lines().next())
         .unwrap_or(&room.owner);
     let marker = SendMarker::new(card.marker).ok_or("invalid send marker")?;
-    let closed = render_plain_text(&format!("{title}\n-# This room is closed."), marker);
+    let state = Language::owner(store, discord.dm_owner())?
+        .pick("이 방은 닫혔습니다.", "This room is closed.");
+    let closed = render_plain_text(&format!("{title}\n-# {state}"), marker);
     if let Err(error) = discord.edit_in(card.place.parse()?, message.parse()?, card.marker, &closed)
     {
         tracing::warn!(reason = %error, "Discord kept the card of a closed room");
@@ -253,10 +261,11 @@ fn enter(
     let origin = opening(position);
     let channel = channel.unwrap_or_else(|| discord.home_channel());
     // Discord shows this message at the top of the thread too.
-    let card = format!(
-        "**{title}**\nWrite in the thread. Reply to a post or use @name to address a session. \
-         Otherwise everyone in the room receives it."
+    let instructions = Language::owner(store,discord.dm_owner())?.pick(
+        "스레드에 쓰면 방 전체에 전달됩니다.\n한 세션에만 보내려면 `@이름`을 붙이거나 해당 글에 답장하세요.",
+        "Write in the thread to reach everyone.\nTo reach one session, reply to its post or use `@name`.",
     );
+    let card = format!("**{title}**\n{instructions}");
     let Some(card) = send_text(discord, store, channel, &origin, &card)? else {
         return Ok(Destination::Refused(NO_CARD.into()));
     };

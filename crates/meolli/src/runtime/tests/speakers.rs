@@ -113,8 +113,11 @@ fn a_surface_without_its_webhook_ends_and_the_next_one_works() {
     harness.until("the owner learns it", || {
         harness.received("can no longer be changed, so the surface has ended")
     });
+    harness.until("the reader knows the old card is unavailable", || {
+        harness.shows(HOME, "이 카드는 더 이상 쓸 수 없습니다")
+    });
     harness.surface("next");
     harness.delivered(harness.mail(AGENT, "home", &update("next", "changed")));
     harness.until("the next one changes", || harness.shows(HOME, "changed"));
-    assert_eq!(harness.world.speakers(HOME), ["agent", "agent"]);
+    assert_eq!(harness.world.speakers(HOME), ["agent", "meolli", "agent"]);
 }

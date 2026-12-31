@@ -87,6 +87,7 @@ fn a_press_asks_the_caller_to_open_the_view() {
         path: rendered.controls[0].path.clone(),
     };
     let origin = Origin {
+        locale: None,
         interaction_id: "i",
         user_id: "u",
         message_id: "m",

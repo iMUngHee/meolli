@@ -13,6 +13,7 @@ mod surface;
 #[cfg(test)]
 mod tests;
 mod web;
+mod words;
 
 use std::error::Error;
 use std::path::{Path, PathBuf};
@@ -138,7 +139,11 @@ fn run(
     discord.verify_place(discord.home_channel())?;
     let mut store = Store::open(&endpoints.state)?;
     store.recover_callbacks(now_ms()?)?;
-    let surfaces = Arc::new(Surfaces::load(&mut store, Files::beside(&endpoints.state))?);
+    let surfaces = Arc::new(Surfaces::load(
+        &mut store,
+        Files::beside(&endpoints.state),
+        discord.dm_owner(),
+    )?);
     let access = Arc::new(Access::default());
     let floors = history::Floors::settle(&discord, &store)?;
     let (nudge, nudges) = Nudge::channel();

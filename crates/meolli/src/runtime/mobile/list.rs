@@ -18,27 +18,9 @@ pub(super) struct View {
     all: bool,
 }
 
-#[derive(Clone, Copy)]
-pub(in crate::runtime) enum Language {
-    Korean,
-    English,
-}
+use super::Language;
 
 impl Language {
-    pub(super) fn of(locale: Option<&str>) -> Self {
-        match locale {
-            None | Some("ko" | "ko-KR") => Self::Korean,
-            _ => Self::English,
-        }
-    }
-
-    pub(super) fn pick<T>(self, ko: T, en: T) -> T {
-        match self {
-            Self::Korean => ko,
-            Self::English => en,
-        }
-    }
-
     fn state(self, state: State) -> &'static str {
         match state {
             State::Working => self.pick("작업 중", "working"),

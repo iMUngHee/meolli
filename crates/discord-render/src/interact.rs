@@ -32,11 +32,46 @@ const MODAL_LIFETIME_MS: u64 = 15 * 60 * 1000;
 /// The most characters one notice message holds.
 const NOTICE_TEXT: usize = 4000;
 
-const ENDED: &str = "This screen has ended.";
-const CHANGED: &str = "The screen changed while the form was open.";
-const NOT_APPLIED: &str = "That input could not be applied.";
-const NO_WEB: &str = "Web views are not set up here.";
-const TOO_LARGE: &str = "That input is too large.";
+#[derive(Clone, Copy)]
+enum Hint {
+    Ended,
+    Changed,
+    NotApplied,
+    NoWeb,
+    TooLarge,
+}
+
+impl Hint {
+    fn text(self, origin: &Origin<'_>) -> &'static str {
+        let (ko, en) = match self {
+            Self::Ended => (
+                "이 카드는 더 이상 쓸 수 없습니다. 세션에 새 카드를 요청하세요.",
+                "This screen has ended. Ask the session for a new card.",
+            ),
+            Self::Changed => (
+                "입력 중에 양식이 바뀌었습니다. 아래 내용을 복사한 뒤 양식을 다시 열어 주세요.",
+                "The screen changed while the form was open. Copy your answers below and reopen the form.",
+            ),
+            Self::NotApplied => (
+                "입력한 내용을 반영하지 못했습니다. 최신 카드에서 다시 시도하세요.",
+                "That input could not be applied. Try again on the latest card.",
+            ),
+            Self::NoWeb => (
+                "이곳에서는 웹 화면을 열 수 없습니다. 세션에 내용을 글로 요청하세요.",
+                "Web views are not set up here. Ask the session for a text version.",
+            ),
+            Self::TooLarge => (
+                "입력한 내용이 너무 깁니다. 내용을 줄여 다시 보내세요.",
+                "That input is too large. Shorten it and try again.",
+            ),
+        };
+        if matches!(origin.locale, Some("ko" | "ko-KR")) {
+            ko
+        } else {
+            en
+        }
+    }
+}
 
 /// What the caller stores for each message control's `custom_id`, from
 /// [`Rendered::controls`](crate::Rendered) and the revision it was rendered at.
@@ -85,6 +120,8 @@ pub struct Form {
 /// The parts of an interaction the Gateway envelope carries.
 #[derive(Debug, Clone, Copy)]
 pub struct Origin<'a> {
+    /// Discord locale of the person pressing the control.
+    pub locale: Option<&'a str>,
     pub interaction_id: &'a str,
     pub user_id: &'a str,
     pub message_id: &'a str,
@@ -177,20 +214,22 @@ pub fn click(
     origin: &Origin<'_>,
 ) -> Response {
     let Some((entry, current)) = found else {
-        return Response::notice(ENDED);
+        return Response::notice(Hint::Ended.text(origin));
     };
     let Some(tree) = current_tree(p, &entry.surface_id) else {
-        return Response::notice(ENDED);
+        return Response::notice(Hint::Ended.text(origin));
     };
     if entry.revision != current.revision {
-        return render_message(&tree, &current)
-            .map_or_else(|| Response::notice(ENDED), Response::update);
+        return render_message(&tree, &current).map_or_else(
+            || Response::notice(Hint::Ended.text(origin)),
+            Response::update,
+        );
     }
     let Some(node) = tree.root.as_ref().and_then(|root| find(root, &entry.path)) else {
-        return Response::notice(ENDED);
+        return Response::notice(Hint::Ended.text(origin));
     };
     let Some(data) = ComponentData::parse(data) else {
-        return Response::notice(NOT_APPLIED);
+        return Response::notice(Hint::NotApplied.text(origin));
     };
     let kind = node.type_name.as_deref().unwrap_or_default();
     if is_resolved(node, "Modal") {
@@ -199,23 +238,23 @@ pub fn click(
     if kind == "WebView" {
         return Response {
             web_view: Some(node.component_id.clone()),
-            ..Response::notice(NO_WEB)
+            ..Response::notice(Hint::NoWeb.text(origin))
         };
     }
     if matches!(kind, "Button" | "MenuActionItem") {
         let Some(view) = p.view(&entry.surface_id) else {
-            return Response::notice(ENDED);
+            return Response::notice(Hint::Ended.text(origin));
         };
         let write = local_write(node, view.surface().data_model()).or_else(|| pressed(node));
         if let Some(write) = write {
             return apply(p, node, &entry.surface_id, vec![write], current, origin)
-                .unwrap_or_else(Refused::notice);
+                .unwrap_or_else(|error| error.notice(origin));
         }
         let outbound = match action_of(node) {
             None => None,
             Some(action) => match record(view.surface(), p.dispatch(action, None, origin.at)) {
                 Ok(outbound) => Some(outbound),
-                Err(text) => return Response::notice(text),
+                Err(text) => return Response::notice(text.text(origin)),
             },
         };
         return Response {
@@ -224,12 +263,12 @@ pub fn click(
         };
     }
     if !SELECTS.contains(&kind) {
-        return Response::notice(ENDED);
+        return Response::notice(Hint::Ended.text(origin));
     }
     let write = write_target(node, "value");
     let value = select_value(kind, &data.values, &data.resolved);
     let (Some(write), Some(value)) = (write, value) else {
-        return Response::notice(NOT_APPLIED);
+        return Response::notice(Hint::NotApplied.text(origin));
     };
     apply(
         p,
@@ -239,7 +278,7 @@ pub fn click(
         current,
         origin,
     )
-    .unwrap_or_else(Refused::notice)
+    .unwrap_or_else(|error| error.notice(origin))
 }
 
 /// Decides a modal submit.
@@ -254,7 +293,7 @@ pub fn submit(
     origin: &Origin<'_>,
 ) -> Response {
     let Some(submitted) = ModalData::parse(data) else {
-        return Response::notice(NOT_APPLIED);
+        return Response::notice(Hint::NotApplied.text(origin));
     };
     let labels: BTreeMap<&str, &str> = found.map_or_else(BTreeMap::new, |(entry, _)| {
         entry
@@ -265,14 +304,14 @@ pub fn submit(
     });
     let values = values_text(&submitted, &labels);
     let Some((entry, current)) = found else {
-        return Response::notice_with(ENDED, &values);
+        return Response::notice_with(Hint::Ended.text(origin), &values);
     };
     let Some(tree) = current_tree(p, &entry.surface_id) else {
-        return Response::notice_with(ENDED, &values);
+        return Response::notice_with(Hint::Ended.text(origin), &values);
     };
     let expired = origin.now_ms.saturating_sub(entry.opened_ms) > MODAL_LIFETIME_MS;
     if origin.user_id != entry.opener_id || origin.message_id != entry.message_id || expired {
-        return Response::notice_with(CHANGED, &values);
+        return Response::notice_with(Hint::Changed.text(origin), &values);
     }
     let modal = tree.root.as_ref().and_then(|root| {
         if entry.revision == current.revision {
@@ -283,39 +322,39 @@ pub fn submit(
         (form_of(p, &tree, modal, origin.at).as_ref() == Some(opened)).then_some(modal)
     });
     let Some(modal) = modal else {
-        return Response::notice_with(CHANGED, &values);
+        return Response::notice_with(Hint::Changed.text(origin), &values);
     };
     let Some(inputs) = render_modal(&tree, &modal.path, "submit").map(|m| m.inputs) else {
-        return Response::notice_with(CHANGED, &values);
+        return Response::notice_with(Hint::Changed.text(origin), &values);
     };
     let Some(writes) = writes_of(&tree, &inputs, &submitted) else {
-        return Response::notice_with(NOT_APPLIED, &values);
+        return Response::notice_with(Hint::NotApplied.text(origin), &values);
     };
     apply(p, modal, &entry.surface_id, writes, current, origin).unwrap_or_else(|refused| Response {
         problem: refused.problem,
-        ..Response::notice_with(refused.text, &values)
+        ..Response::notice_with(refused.hint.text(origin), &values)
     })
 }
 
 /// Why an input was not applied: what the person reads, and what the agent has to fix.
 struct Refused {
-    text: &'static str,
+    hint: Hint,
     problem: Option<A2uiError>,
 }
 
 impl Refused {
-    fn notice(self) -> Response {
+    fn notice(self, origin: &Origin<'_>) -> Response {
         Response {
             problem: self.problem,
-            ..Response::notice(self.text)
+            ..Response::notice(self.hint.text(origin))
         }
     }
 }
 
-impl From<&'static str> for Refused {
-    fn from(text: &'static str) -> Self {
+impl From<Hint> for Refused {
+    fn from(hint: Hint) -> Self {
         Self {
-            text,
+            hint,
             problem: None,
         }
     }
@@ -333,7 +372,7 @@ fn apply(
     origin: &Origin<'_>,
 ) -> Result<Response, Refused> {
     let preview = p.preview(surface_id, &writes).map_err(|refusal| Refused {
-        text: NOT_APPLIED,
+        hint: Hint::NotApplied,
         problem: Some(A2uiError::new(
             ErrorKind::Validation,
             format!(
@@ -353,12 +392,12 @@ fn apply(
     let tree = preview
         .view()
         .resolve(MAX_NODES)
-        .map_err(|_refused| Refused::from(NOT_APPLIED))?;
+        .map_err(|_refused| Refused::from(Hint::NotApplied))?;
     let next = RenderContext {
         marker: current.marker,
         revision: current.revision + 1,
     };
-    let rendered = render_message(&tree, &next).ok_or(Refused::from(NOT_APPLIED))?;
+    let rendered = render_message(&tree, &next).ok_or(Refused::from(Hint::NotApplied))?;
     Ok(Response {
         applied: true,
         writes,
@@ -377,7 +416,7 @@ fn open(
 ) -> Response {
     let custom_id = format!("m.{}", origin.interaction_id);
     let Some(rendered) = render_modal(tree, &modal.path, &custom_id) else {
-        return Response::notice(ENDED);
+        return Response::notice(Hint::Ended.text(origin));
     };
     let labels = labels_of(&rendered.body);
     Response {
@@ -471,12 +510,12 @@ fn write_target(node: &Node, name: &str) -> Option<String> {
 
 /// The action record for a dispatched action, refused when dispatch failed or the action
 /// with its data-model block is over the action budget.
-fn record(surface: &Surface, action: Result<Value, A2uiError>) -> Result<Outbound, &'static str> {
-    let action = action.map_err(|_refused| NOT_APPLIED)?;
+fn record(surface: &Surface, action: Result<Value, A2uiError>) -> Result<Outbound, Hint> {
+    let action = action.map_err(|_refused| Hint::NotApplied)?;
     let data_model = surface.send_data_model().then(|| {
         json!({"version": PROTOCOL_VERSION, "surfaces": {surface.id(): surface.data_model().root()}})
     });
-    check_action(&action, data_model.as_ref()).map_err(|_refused| TOO_LARGE)?;
+    check_action(&action, data_model.as_ref()).map_err(|_refused| Hint::TooLarge)?;
     Ok(Outbound { action, data_model })
 }
 

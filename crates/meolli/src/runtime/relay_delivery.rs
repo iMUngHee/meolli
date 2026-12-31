@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use super::relay::is_alias;
 use super::surface::{Surfaces, confirm, staged_body};
+use super::words::{CardIssue, Language};
 use super::{Result, now_ms, refused};
 
 /// How many reply states one round shows.
@@ -54,7 +55,7 @@ pub(super) fn deliver(
     if delivery.body.len() > crate::MAX_BODY {
         let problem = "The body exceeds the 64 KiB pager limit.";
         let summary = mail_refusal(&delivery.name(), None, problem);
-        return store_notice(store, delivery, 0, &summary);
+        return store_notice(store, delivery, 0, &summary, None);
     }
     for (index, part) in unwrap(delivery.body).into_iter().enumerate() {
         let index = u32::try_from(index + 1)?;
@@ -68,7 +69,18 @@ pub(super) fn deliver(
             RawPart::Block {
                 is_final: false, ..
             } => {
-                refuse_part(store, delivery, index, "The A2UI block has no closing tag.")?;
+                let reason = "The A2UI block has no closing tag.";
+                if delivery.from.is_some() {
+                    card_failure(
+                        store,
+                        surfaces,
+                        delivery,
+                        index,
+                        &mail_refusal(&delivery.name(), Some(index), reason),
+                    )?;
+                } else {
+                    refuse_part(store, delivery, index, reason)?;
+                }
             }
             RawPart::Block {
                 content,
@@ -119,9 +131,15 @@ fn stage_block(
             if detail.surface_id().is_some_and(|id| !id.is_empty())
                 || detail.function_call_id().is_some() =>
         {
-            store_notice(store, delivery, part, &error_notice(detail))
+            card_failure(store, surfaces, delivery, part, &error_notice(detail))
         }
-        Some(detail) => refuse_part(store, delivery, part, detail.message()),
+        Some(detail) => card_failure(
+            store,
+            surfaces,
+            delivery,
+            part,
+            &mail_refusal(&delivery.name(), Some(part), detail.message()),
+        ),
         None => Err(error),
     }
 }
@@ -376,7 +394,7 @@ fn notice(store: &mut Store, delivery: &Delivery<'_>, part: u32, message: &str) 
         Some(_) => mail_error(&delivery.name(), Some(part), message),
         None => local_error(Some(part as usize), message),
     };
-    store_notice(store, delivery, part, &summary)
+    store_notice(store, delivery, part, &summary, None)
 }
 
 /// Reports a part that had no effect.
@@ -385,7 +403,25 @@ fn refuse_part(store: &mut Store, delivery: &Delivery<'_>, part: u32, problem: &
         Some(_) => mail_refusal(&delivery.name(), Some(part), problem),
         None => local_error(Some(part as usize), problem),
     };
-    store_notice(store, delivery, part, &summary)
+    store_notice(store, delivery, part, &summary, None)
+}
+
+// Keep a diagnostic per rejected block, but only one warning per incoming message.
+fn card_failure(
+    store: &mut Store,
+    surfaces: &Surfaces,
+    delivery: &Delivery<'_>,
+    part: u32,
+    summary: &str,
+) -> Result<()> {
+    let position = delivery.position;
+    let origin = format!("card-error:{}:{}", position.source_store, position.origin);
+    let reader = CardIssue::Invalid.notice(
+        Language::owner(store, surfaces.owner)?,
+        origin,
+        &delivery.place.to_string(),
+    );
+    store_notice(store, delivery, part, summary, Some(&reader))
 }
 
 fn store_notice(
@@ -393,6 +429,7 @@ fn store_notice(
     delivery: &Delivery<'_>,
     part: u32,
     summary: &str,
+    notice: Option<&Notice>,
 ) -> Result<()> {
     let source = &delivery.position.source_store;
     let id = delivery.position.origin;
@@ -414,6 +451,7 @@ fn store_notice(
     };
     store.commit_dispatch(DispatchCommit {
         record: Some(&record),
+        notice,
         ..DispatchCommit::default()
     })?;
     Ok(())

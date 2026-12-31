@@ -103,6 +103,7 @@ impl Session {
             .extend(extra.as_object().unwrap().clone());
         let (id, user) = self.origin(user);
         let origin = Origin {
+            locale: None,
             interaction_id: &id,
             user_id: user,
             message_id: MESSAGE,
@@ -123,6 +124,7 @@ impl Session {
     fn submit(&mut self, user: &'static str, message: &str, data: &Value) -> Response {
         let (id, user) = self.origin(user);
         let origin = Origin {
+            locale: None,
             interaction_id: &id,
             user_id: user,
             message_id: message,
@@ -1074,4 +1076,27 @@ fn a_screen_that_does_not_fit_is_refused_and_reported() {
     assert!(problem.message().contains("component more"), "{problem}");
     assert!(problem.message().contains("at most 40"), "{problem}");
     assert_eq!(s.data("/all"), false);
+}
+
+#[test]
+fn a_korean_reader_can_recover_from_an_expired_form() {
+    let at = Timestamp::parse("2026-01-01T00:00:00Z").unwrap();
+    let origin = Origin {
+        locale: Some("ko"),
+        interaction_id: "1",
+        user_id: "2",
+        message_id: MESSAGE,
+        at: &at,
+        now_ms: 0,
+    };
+    let ended = click(&processor(), None, &json!({}), &origin);
+    assert_notice(&ended, "새 카드를 요청하세요");
+    let submit = submit(
+        &processor(),
+        None,
+        &json!({"custom_id":"m.1","components":[{"type":18,"component":{"type":4,"custom_id":"field","value":"my answer"}}]}),
+        &origin,
+    );
+    assert_notice(&submit, "새 카드를 요청하세요");
+    assert!(notice_text(&submit).contains("my answer"));
 }

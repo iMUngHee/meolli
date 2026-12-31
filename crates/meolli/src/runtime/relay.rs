@@ -25,6 +25,7 @@ use super::recipients::{mentions, replied_to};
 use super::relay_delivery::{Delivery, deliver, show_replies};
 use super::rooms::{self, Destination, called, destination};
 use super::surface::Surfaces;
+use super::words::Language;
 use super::{Result, now_ms, refused};
 
 const BATCH: u32 = 8;
@@ -294,10 +295,12 @@ impl Bridge {
         if let Some(room) = room.as_ref().filter(|_| !diagnostic(queued)) {
             let members = eligible(store, room, queued)?;
             if !receivers.iter().all(|name| members.contains(name)) {
-                store.refuse_record(
-                    &queued.origin,
-                    &notice("The session has left this room.".into()),
-                )?;
+                let lang = Language::owner(store, discord.dm_owner())?;
+                let left = lang.pick(
+                    "이 세션은 방을 나갔습니다.",
+                    "The session has left this room.",
+                );
+                store.refuse_record(&queued.origin, &notice(left.into()))?;
                 return Ok(());
             }
         }
@@ -348,21 +351,31 @@ impl Bridge {
         queued: &Queued,
     ) -> Result<Choice> {
         if room.closed {
+            let lang = Language::owner(store, discord.dm_owner())?;
             return Ok(Choice::Nobody(
-                "This room is closed, so nobody received this. Write in the channel above it instead."
-                    .into(),
+                lang.pick(
+                    "이 방은 닫혔습니다. 글이 전달되지 않았으니 상위 채널에 다시 써 주세요.",
+                    "This room is closed, so nobody received this. Write in the channel above it instead.",
+                ).into(),
             ));
         }
         let sessions = self.pager.sessions()?;
         if let Some(last) = rooms::prune(&sessions, store, discord, surfaces, room)? {
-            return Ok(Choice::Nobody(format!(
-                "{last} has ended, so nobody received this. This room is closed."
+            let lang = Language::owner(store, discord.dm_owner())?;
+            return Ok(Choice::Nobody(lang.pick(
+                format!("{last} 세션이 끝나 글이 전달되지 않았습니다. 이 방은 닫혔습니다."),
+                format!("{last} has ended, so nobody received this. This room is closed."),
             )));
         }
         let members = eligible(store, room, queued)?;
         if members.is_empty() {
+            let lang = Language::owner(store, discord.dm_owner())?;
             return Ok(Choice::Nobody(
-                "Nobody in this room could receive the earlier message.".into(),
+                lang.pick(
+                    "이전 글을 받을 수 있는 세션이 이 방에 없습니다.",
+                    "Nobody in this room could receive the earlier message.",
+                )
+                .into(),
             ));
         }
         let names: Vec<_> = members
@@ -381,17 +394,25 @@ impl Bridge {
             .partition(|name| members.contains(name));
         let broadcast = selected.is_empty();
         if !missing.is_empty() {
+            let lang = Language::owner(store, discord.dm_owner())?;
+            let names = missing.join(", ");
             let who = if broadcast {
-                "Everyone here"
+                lang.pick(
+                    "방 전체에 전달했습니다.",
+                    "Everyone here received the message.",
+                )
             } else {
-                "Only the named members"
+                lang.pick(
+                    "지목한 참여 세션에만 전달했습니다.",
+                    "Only the named members received the message.",
+                )
             };
             store.post_notice(&Notice {
                 origin: format!("missing:{}", queued.origin),
                 place: room.place.clone(),
-                text: format!(
-                    "-# {} not in this room. {who} received the message.",
-                    missing.join(", ")
+                text: lang.pick(
+                    format!("-# {names} 세션이 이 방에 없습니다. {who}"),
+                    format!("-# {names} not in this room. {who}"),
                 ),
             })?;
         }

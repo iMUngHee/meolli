@@ -215,9 +215,11 @@ impl Store {
         marker: u32,
         scope: &SurfaceKey,
         report: &Record,
+        notice: &crate::Notice,
     ) -> Result<(), Error> {
         let transaction = self.connection.transaction()?;
         put_record(&transaction, report, true)?;
+        crate::put_notice(&transaction, notice)?;
         close_send(&transaction, marker)?;
         put_surface(
             &transaction,

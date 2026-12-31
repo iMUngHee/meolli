@@ -17,7 +17,7 @@ use meolli_store::{Notice, Record, Room, Store};
 use super::relay::{eligible, is_alias};
 use super::{Result, now_ms};
 
-use list::Language;
+use super::words::Language;
 
 enum StopOutcome {
     #[cfg(unix)]
@@ -152,7 +152,7 @@ impl Clients {
         if !matches!(command, Some("!status" | "!stop")) || !queued.body["to"].is_null() {
             return Ok(Delivery::Ordinary);
         }
-        let l = cards::language(store, discord)?;
+        let l = Language::owner(store, discord.dm_owner())?;
         let usage = l.pick(
             "!status 또는 !stop @이름을 입력하세요. 세션 이름은 하나만 쓸 수 있습니다.",
             "Use !status or !stop @name with one session name.",

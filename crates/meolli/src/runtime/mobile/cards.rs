@@ -5,15 +5,15 @@ use std::sync::{Mutex, PoisonError};
 use meolli_discord::{DiscordClient, Snowflake, nonce};
 use meolli_discord_render::{SendMarker, render_plain_text};
 use meolli_relay::Session;
-use meolli_store::{PendingSend, Record, Store};
+use meolli_store::{Notice, PendingSend, Record, Store};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::{
-    Clients,
+    Clients, Language,
     details::Details,
     displayable, fresh,
-    list::{Language, Panel, View},
+    list::{Panel, View},
 };
 use crate::runtime::{Result, now_ms, relay_delivery::send_body};
 
@@ -27,21 +27,13 @@ pub(super) fn tag(session: &Session) -> String {
     )
 }
 
-pub(super) fn language(store: &Store, discord: &DiscordClient) -> Result<Language> {
-    let locale = match discord.dm_owner() {
-        Some(owner) => store.session_locale(&owner.to_string())?,
-        None => None,
-    };
-    Ok(Language::of(locale.as_deref()))
-}
-
 pub(in crate::runtime) fn launcher(
     discord: &DiscordClient,
     store: &mut Store,
     place: Snowflake,
     origin: &str,
 ) -> Result<()> {
-    let l = language(store, discord)?;
+    let l = Language::owner(store, discord.dm_owner())?;
     send_body(
         discord,
         store,
@@ -77,34 +69,41 @@ pub(super) fn post(
     let details = Details::load(clients, sessions);
     let panel = Panel::new(sessions, &details, l, at);
     let previous = store.session_panels(&place.to_string())?;
-    let shown = if let Some(target) = queued.body["panel"].as_str() {
-        if let Some(sent) = previous.first()
-            && sent.message.as_deref() == Some(target)
-        {
-            let view = serde_json::from_value(queued.body["view"].clone())?;
-            let marker = SendMarker::new(sent.marker).ok_or("invalid session marker")?;
-            let body = panel.render(marker, view);
-            match discord.edit_in(place, target.parse()?, sent.marker, &body) {
-                Ok(_) => {
-                    store.save_panel(sent.marker, &body)?;
-                    Some(target.to_owned())
+    let shown =
+        if let Some(target) = queued.body["panel"].as_str() {
+            if let Some(sent) = previous.first()
+                && sent.message.as_deref() == Some(target)
+            {
+                let view = serde_json::from_value(queued.body["view"].clone())?;
+                let marker = SendMarker::new(sent.marker).ok_or("invalid session marker")?;
+                let body = panel.render(marker, view);
+                match discord.edit_in(place, target.parse()?, sent.marker, &body) {
+                    Ok(_) => {
+                        store.save_panel(sent.marker, &body)?;
+                        Some(target.to_owned())
+                    }
+                    Err(error) if error.is_refusal() => {
+                        tracing::warn!(reason=%error,"Discord refused a session list update");
+                        store.refuse_record(&queued.origin, &Notice {
+                        origin: format!("sessions:failed:{}",queued.origin),
+                        place:place.to_string(),
+                        text:l.pick("목록을 갱신하지 못했습니다. `!status`로 새 목록을 여세요.",
+                            "Could not refresh the list. Use `!status` to open a new one.").into(),
+                    })?;
+                        return Ok(());
+                    }
+                    Err(error) => return Err(error.into()),
                 }
-                Err(error) if error.is_refusal() => {
-                    tracing::warn!(reason=%error,"Discord refused a session list update");
-                    None
-                }
-                Err(error) => return Err(error.into()),
+            } else {
+                None
             }
         } else {
-            None
-        }
-    } else {
-        let origin = format!("sessions:panel:{}", queued.origin);
-        send_body(discord, store, (place, &origin), None, |marker| {
-            panel.render(marker, View::default())
-        })?
-        .map(|id| id.to_string())
-    };
+            let origin = format!("sessions:panel:{}", queued.origin);
+            send_body(discord, store, (place, &origin), None, |marker| {
+                panel.render(marker, View::default())
+            })?
+            .map(|id| id.to_string())
+        };
     if let Some(shown) = shown {
         for sent in previous {
             let Some(id) = sent.message else { continue };

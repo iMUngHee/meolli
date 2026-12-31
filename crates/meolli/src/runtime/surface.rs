@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::backoff::Backoff;
+use super::words::{CardIssue, Language};
 use super::{Result, now_ms, refused};
 use crate::files::{Files, HeldFiles, Version, addresses};
 pub(super) use web::Look;
@@ -73,6 +74,7 @@ struct Live {
 /// The lock is held while an interaction is answered, so an edit cannot start in the middle
 /// of an answer. It is never held during any other request.
 pub(super) struct Surfaces {
+    pub(super) owner: Option<Snowflake>,
     controls: super::mobile::cards::Confirmations,
     live: Mutex<BTreeMap<SurfaceKey, Live>>,
     edited: Condvar,
@@ -99,7 +101,7 @@ enum Step {
 impl Surfaces {
     /// Reads the stored surfaces, which an earlier version may have checked and drawn. One that
     /// this version refuses ends here, so that no press or update of it can fail later.
-    pub(super) fn load(store: &mut Store, files: Files) -> Result<Self> {
+    pub(super) fn load(store: &mut Store, files: Files, owner: Option<Snowflake>) -> Result<Self> {
         let mut live = BTreeMap::new();
         for (scope, body) in store.surfaces()? {
             let mut saved: Saved = serde_json::from_value(body)?;
@@ -112,7 +114,14 @@ impl Surfaces {
                     let problem = format!(
                         "this version of meolli refuses the surface, so it has ended: {error}"
                     );
-                    report(store, &scope, (saved.marker, saved.revision), &problem)?;
+                    report(
+                        store,
+                        &scope,
+                        (saved.marker, saved.revision),
+                        &problem,
+                        CardIssue::Ended,
+                        owner,
+                    )?;
                 }
             }
             if !matches!(current, Ok(true)) {
@@ -121,6 +130,7 @@ impl Surfaces {
             live.insert(scope, Live::new(saved));
         }
         Ok(Self {
+            owner,
             controls: super::mobile::cards::Confirmations::default(),
             live: Mutex::new(live),
             edited: Condvar::new(),
@@ -290,7 +300,15 @@ impl Surfaces {
             let send = store.send(saved.marker)?.filter(|send| send.body.is_some());
             if send.as_ref().is_some_and(|send| send.uncertain) {
                 let marker = saved.marker;
-                abandon(store, &mut board, scope, marker, &unconfirmed(scope))?;
+                abandon(
+                    store,
+                    &mut board,
+                    scope,
+                    marker,
+                    &unconfirmed(scope),
+                    CardIssue::Unconfirmed,
+                    self.owner,
+                )?;
                 return Ok(None);
             }
             if send.is_none() && saved.snapshot.is_none() {
@@ -341,7 +359,7 @@ impl Surfaces {
         let posted = staged_body(send)?;
         let version = Version::first(&self.files, &posted);
         let first = (&version.body, &version.files).into();
-        let problem = match confirm(store, discord, send, first) {
+        let (problem, issue) = match confirm(store, discord, send, first) {
             Ok(Some(receipt)) => {
                 let message = receipt.id;
                 let mut board = self.board();
@@ -359,15 +377,26 @@ impl Surfaces {
                 live.saved = saved;
                 return Ok(());
             }
-            Ok(None) => unconfirmed(scope),
+            Ok(None) => (unconfirmed(scope), CardIssue::Unconfirmed),
             Err(error) if refused(error.as_ref()) => {
                 let reason = error.downcast_ref::<DiscordError>();
                 let reason = reason.map_or_else(|| error.to_string(), DiscordError::explained);
-                rejected(scope, &format!("the message was not posted: {reason}"))
+                (
+                    rejected(scope, &format!("the message was not posted: {reason}")),
+                    CardIssue::Invalid,
+                )
             }
             Err(error) => return Err(error),
         };
-        abandon(store, &mut self.board(), scope, send.marker, &problem)
+        abandon(
+            store,
+            &mut self.board(),
+            scope,
+            send.marker,
+            &problem,
+            issue,
+            self.owner,
+        )
     }
 
     fn finish_edit(
@@ -405,12 +434,25 @@ impl Surfaces {
                     scope,
                     (marker, revision),
                     "the Discord message is gone or can no longer be changed, so the surface has ended",
+                    CardIssue::Ended,
+                    self.owner,
                 )?;
                 drop_surface(store, &mut board, scope)
             }
             Err(error) if error.is_refusal() => {
                 let problem = format!("this version was not shown: {}", error.explained());
-                report(store, scope, (marker, revision), &problem)?;
+                report(
+                    store,
+                    scope,
+                    (marker, revision),
+                    &problem,
+                    if ended {
+                        CardIssue::Ended
+                    } else {
+                        CardIssue::Stale
+                    },
+                    self.owner,
+                )?;
                 if ended {
                     return drop_surface(store, &mut board, scope);
                 }
@@ -516,16 +558,38 @@ fn abandon(
     scope: &SurfaceKey,
     marker: u32,
     notice: &str,
+    issue: CardIssue,
+    owner: Option<Snowflake>,
 ) -> Result<()> {
-    store.abandon_surface(marker, scope, &report_for(scope, (marker, 0), notice))?;
+    let report = report_for(scope, (marker, 0), notice);
+    let reader = issue.notice(
+        Language::owner(store, owner)?,
+        report.origin.clone(),
+        &scope.place,
+    );
+    store.abandon_surface(marker, scope, &report, &reader)?;
     board.remove(scope);
     Ok(())
 }
 
 /// Tells a surface's owner once about a version that Discord does not show.
-fn report(store: &mut Store, scope: &SurfaceKey, version: (u32, u64), problem: &str) -> Result<()> {
+fn report(
+    store: &mut Store,
+    scope: &SurfaceKey,
+    version: (u32, u64),
+    problem: &str,
+    issue: CardIssue,
+    owner: Option<Snowflake>,
+) -> Result<()> {
+    let report = report_for(scope, version, &rejected(scope, problem));
+    let reader = issue.notice(
+        Language::owner(store, owner)?,
+        report.origin.clone(),
+        &scope.place,
+    );
     store.commit_dispatch(DispatchCommit {
-        record: Some(&report_for(scope, version, &rejected(scope, problem))),
+        record: Some(&report),
+        notice: Some(&reader),
         ..DispatchCommit::default()
     })?;
     Ok(())

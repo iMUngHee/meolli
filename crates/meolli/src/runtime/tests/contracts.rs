@@ -357,7 +357,11 @@ fn a_channel_that_gains_a_viewer_is_suspended() {
                 .any(|seen| seen.target == "/channels/11" && seen.answered.is_some())
         });
         let refused = answer(&harness, harness.world.click(HOME, message, &control));
-        assert!(refused.to_string().contains("unavailable"));
+        assert!(
+            refused
+                .to_string()
+                .contains("이 대화에서는 더 이상 카드를 쓸 수 없습니다")
+        );
         let seq = harness.mail(AGENT, "home", "must not appear");
         harness.until("the mail has a result", || harness.status(seq).is_some());
         assert_eq!(harness.status(seq).as_deref(), Some("rejected"));
@@ -429,4 +433,26 @@ fn mail_offered_again_on_a_new_link_is_not_repeated() {
     harness.settle();
     assert_eq!(harness.requests("PATCH", SPOKEN), 0);
     assert_eq!(harness.world.posts(HOME).len(), 3);
+}
+
+#[test]
+fn rejected_cards_warn_the_reader_once_without_showing_the_senders_diagnostics() {
+    let harness = Harness::started();
+    let dm = direct(PERSON);
+    let malformed = "<a2ui-json>{private-input}</a2ui-json>";
+    harness.delivered(harness.mail(AGENT, "dm", &format!("{malformed}\n{malformed}")));
+    harness.until("two diagnostics reach the sender", || {
+        mail_for(&harness, AGENT)
+            .iter()
+            .filter(|body| body.starts_with("meolli error"))
+            .count()
+            == 2
+    });
+    harness.until("one notice reaches the reader", || {
+        harness.shows(dm, "카드를 표시하지 못했습니다")
+    });
+    assert_eq!(harness.world.posts(dm).len(), 1);
+    assert!(!harness.shows(dm, "private-input"));
+    assert!(!harness.shows(dm, "meolli error"));
+    assert!(!harness.shows(HOME, "카드를 표시하지 못했습니다"));
 }

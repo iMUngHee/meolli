@@ -52,6 +52,8 @@ fn a_session_opens_one_room_and_learns_its_address() {
     let harness = Harness::started();
     let room = harness.room(AGENT, "I am fixing the tests.");
     assert!(harness.shows(HOME, "**agent · project**"));
+    assert!(harness.shows(HOME, "방 전체에 전달됩니다."));
+    assert!(harness.shows(HOME, "한 세션에만 보내려면 `@이름`"));
     assert_eq!(harness.room(AGENT, "They pass now."), room);
     let follow = format!("/channels/{room}/thread-members/{PERSON}");
     assert_eq!(harness.requests("PUT", &follow), 1);
@@ -112,8 +114,8 @@ fn a_closed_room_stays_closed() {
     harness.delivered(harness.mail(AGENT, &format!("back-c{room}"), "See you in the terminal."));
     assert!(harness.shows(room, "See you in the terminal."));
     assert!(harness.world.archived().contains(&room));
-    assert!(harness.shows(HOME, "**agent · project**\\n-# This room is closed."));
-    assert!(!harness.shows(HOME, "Write in the thread."));
+    assert!(harness.shows(HOME, "**agent · project**\\n-# 이 방은 닫혔습니다."));
+    assert!(!harness.shows(HOME, "스레드에 쓰면"));
 
     harness.refused(harness.mail(AGENT, &format!("c{room}"), "a late answer"));
     harness.refused(harness.mail(AGENT, &format!("back-c{room}"), "again"));
@@ -122,7 +124,7 @@ fn a_closed_room_stays_closed() {
 
     harness.world.say(room, "are you there");
     harness.until("the room says that it is closed", || {
-        harness.shows(room, "This room is closed")
+        harness.shows(room, "이 방은 닫혔습니다")
     });
     harness.settle();
     assert!(!harness.received("> are you there"));
@@ -141,14 +143,14 @@ fn a_room_does_not_pass_to_another_session() {
     harness.roster("helper live\nagent gone");
     harness.world.say(room, "go on");
     harness.until("the room says that its session ended", || {
-        harness.shows(room, "agent has ended, so nobody received this.")
+        harness.shows(room, "agent 세션이 끝나 글이 전달되지 않았습니다.")
     });
     harness.settle();
     assert!(!harness.received("> go on"));
     harness.roster("agent live");
     harness.world.say(room, "and now");
     harness.until("the room stays closed", || {
-        harness.shows(room, "This room is closed")
+        harness.shows(room, "이 방은 닫혔습니다")
     });
 }
 
@@ -210,7 +212,7 @@ fn an_opening_begins_with_words_for_the_user() {
     harness.refused(harness.mail(AGENT, "away", &create("board")));
     let session = "0f8fad5b-d9cb-469f-a165-70867728950e";
     harness.refused(harness.mail(session, "away", "Hello."));
-    assert!(!harness.shows(HOME, "Write in the thread."));
+    assert!(!harness.shows(HOME, "스레드에 쓰면"));
 }
 
 #[test]
@@ -221,8 +223,10 @@ fn a_room_that_closed_before_its_first_words_does_not_hold_back_mail() {
         .world
         .fault(Fault::slow("POST", starts, Duration::from_millis(500)).times(1));
     let opening = harness.mail(AGENT, "away", "opening words");
-    harness.until("the card is posted", || harness.shows(HOME, "Write in the"));
-    let room = harness.find(HOME, "Write in the").unwrap();
+    harness.until("the card is posted", || {
+        harness.shows(HOME, "스레드에 쓰면")
+    });
+    let room = harness.find(HOME, "스레드에 쓰면").unwrap();
     for route in [SPOKEN, &format!("/channels/{room}/messages")] {
         harness.world.fault(Fault::refuse("POST", route, 429, 0));
     }
@@ -266,7 +270,7 @@ fn a_room_closes_although_the_answer_is_lost() {
     harness.delivered(harness.mail(AGENT, &format!("back-c{room}"), "Done."));
     harness.world.say(room, "are you there");
     harness.until("the room says that it is closed", || {
-        harness.shows(room, "This room is closed")
+        harness.shows(room, "이 방은 닫혔습니다")
     });
 }
 
@@ -278,14 +282,14 @@ fn a_room_that_cannot_open_leaves_no_card() {
     harness.room(&long, "a long name");
     harness
         .world
-        .delete_message(HOME, harness.find(HOME, "Write in the").unwrap());
+        .delete_message(HOME, harness.find(HOME, "스레드에 쓰면").unwrap());
 
     let starts = format!("/channels/{HOME}/messages/");
     harness
         .world
         .fault(Fault::refuse("POST", starts, 403, 50_013));
     harness.refused(harness.mail(AGENT, "away", "opening words"));
-    assert!(!harness.shows(HOME, "Write in the thread."));
+    assert!(!harness.shows(HOME, "스레드에 쓰면"));
 }
 
 #[test]
@@ -357,7 +361,7 @@ fn an_outsider_cannot_post_or_receive_the_users_words() {
     harness.quoted("still private @helper");
     harness.settle();
     assert_eq!(harness.recipients("still private @helper"), [AGENT]);
-    assert!(harness.shows(room, "not in this room"));
+    assert!(harness.shows(room, "세션이 이 방에 없습니다"));
 }
 
 #[test]
@@ -449,7 +453,7 @@ fn leaving_keeps_other_members_and_their_surfaces() {
     let join = format!("away-{address}");
     harness.delivered(harness.mail(HELPER, &join, "Joining you."));
     harness.until("joining is visible", || {
-        harness.shows(room, "helper joined this room")
+        harness.shows(room, "helper 세션이 방에 들어왔습니다")
     });
     harness.delivered(harness.mail(HELPER, &join, "Another word."));
     harness
@@ -607,14 +611,14 @@ fn shared_routing_skips_links_code_and_package_names() {
         );
     }
     assert_eq!(harness.recipients(request), [HELPER]);
-    assert!(!harness.shows(room, "not in this room"));
+    assert!(!harness.shows(room, "세션이 이 방에 없습니다"));
     let mixed = "@missing @helper";
     harness.world.say(room, mixed);
     harness.quoted(mixed);
     harness.settle();
     assert_eq!(harness.recipients(mixed), [HELPER]);
     harness.until("missing name is shown", || {
-        harness.shows(room, "missing not in this room")
+        harness.shows(room, "missing 세션이 이 방에 없습니다")
     });
 }
 
@@ -629,7 +633,7 @@ fn shared_routing_uses_the_longest_name_outside_the_room_too() {
     harness.settle();
     assert_eq!(harness.recipients("tell @helper봄"), [AGENT, HELPER]);
     harness.until("longer name is shown", || {
-        harness.shows(room, "helper봄 not in this room")
+        harness.shows(room, "helper봄 세션이 이 방에 없습니다")
     });
 }
 
@@ -1053,4 +1057,25 @@ fn refresh_from_an_old_page_upgrades_the_last_message_in_place() {
     assert!(!harness.panel(dm, first).to_string().contains("custom_id"));
     harness.press_panel(dm, last, "새로 고침");
     assert_eq!(harness.world.posts(dm).len(), 2);
+}
+
+#[test]
+fn a_refused_refresh_points_to_a_fresh_list_in_the_same_conversation() {
+    let harness = Harness::started();
+    let dm = super::direct(PERSON);
+    harness.world.say(dm, "!status");
+    harness.until("list is ready", || harness.shows(dm, "## 세션"));
+    let id = harness.find(dm, "## 세션").unwrap();
+    harness.world.fault(Fault::refuse(
+        "PATCH",
+        format!("/channels/{dm}/messages/{id}"),
+        400,
+        50_035,
+    ));
+    harness.press_panel(dm, id, "새로 고침");
+    harness.until("the owner can open a new list", || {
+        harness.shows(dm, "목록을 갱신하지 못했습니다")
+    });
+    assert!(harness.shows(dm, "!status"));
+    assert!(!harness.shows(HOME, "목록을 갱신하지 못했습니다"));
 }

@@ -117,6 +117,7 @@ fn exercise(
         input["resolved"] = resolved;
         let interaction_id = format!("100000000000000{:03}", records.len() + 1);
         let origin = Origin {
+            locale: None,
             interaction_id: &interaction_id,
             user_id: "100000000000000000",
             message_id: "100000000000000001",
@@ -199,8 +200,7 @@ fn record(
         "kind": kind, "path": path, "custom_id": custom_id,
         "component_type": component_type, "input": input,
         "callback_type": response.map(|response| &response.callback["type"]),
-        "callback": response.filter(|response| response.callback["type"] != 7)
-            .map(|response| &response.callback),
+        "callback": response.map(|response| &response.callback),
         "action": action, "context": action.and_then(|action| action.pointer("/action/context")),
         "data_model": outbound.and_then(|outbound| outbound.data_model.as_ref()),
         "writes": response.map_or(&[][..], |response| response.writes.as_slice()),

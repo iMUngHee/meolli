@@ -83,6 +83,12 @@ If Discord refuses an edit for another reason (400 or 403), that version is not 
 
 A stored surface is checked again when the service starts, because a newer version may refuse what an older one accepted. Such a surface ends as with `deleteSurface`: its content stays without working controls, its session receives one `VALIDATION_FAILED` error with the reason, and other surfaces go on. One that is accepted but drawn differently, or stored under an older number of the reading rules (`RULES` in `crates/meolli/src/runtime/surface.rs`), becomes a new version, because the same `custom_id` could name another control. A click on the old message then counts as [stale](#stale-interactions), and a form that is still open is compared with what it showed before it is applied.
 
+### What readers see when a card fails
+
+When Discord refuses a new card or an edit permanently, meolli queues a brief notice in the same conversation alongside the session's diagnostic. If a card may already have arrived, the notice asks the reader to look for it first. If a revision was refused, it warns that the visible content may be old. Temporary failures retry without these notices. A missing or retired card can be requested again from the session.
+
+For interaction errors the private response uses the person's Discord locale. A refused form keeps the submitted answers in that response. The public notices use the same language preference as the room's session list and contain no submitted values, file names or server diagnostics.
+
 ## Conversion rules
 
 The field-level mapping is in [catalog.md](catalog.md#field-decisions). The renderer adds:
