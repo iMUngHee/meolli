@@ -78,6 +78,7 @@ Two repository procedures are skills, kept in `.agents/skills/` (read by Codex) 
 | [meolli-stage](.agents/skills/meolli-stage/SKILL.md) | a stage begins or closes, or a stage needs a new crate |
 
 ## How to work
+Before finishing a Discord UI change, run `/impeccable critique` on phone and desktop previews using synthetic data (see `python3 scripts/preview-discord.py --help`) and fix major findings.
 
 Each stage starts with its own plan that meets the stage's completion condition in [docs/roadmap.md](docs/roadmap.md). Follow the extension paths in [ARCHITECTURE.md](ARCHITECTURE.md#extension-paths): a new crate is declared in `gosanja.toml` in the same change, and a new check is registered in `scripts/check-config.sh`, tagged in CONVENTIONS.md and proved with a planted violation and the closest legitimate change.
 
