@@ -832,7 +832,7 @@ fn an_edit_needs_at_most_five_requests() {
     harness.until("the thread names its session", || {
         let threads = harness.world.threads();
         let mut threads = threads.into_iter();
-        threads.any(|thread| harness.shows(thread, "receives this conversation"))
+        threads.any(|thread| harness.shows(thread, "이 대화를 받습니다"))
     });
     harness.world.clear_seen();
     harness.delivered(harness.mail(AGENT, "home", &update("board", "changed")));
@@ -1055,7 +1055,7 @@ fn a_person_learns_about_a_rejection_without_reactions() {
     ));
     let thread = harness.world.say(HOME, "is anyone there");
     harness.until("the rejection is explained", || {
-        harness.shows(thread, "This message did not reach the session.")
+        harness.shows(thread, "이 글이 세션에 전달되지 않았습니다.")
     });
 }
 

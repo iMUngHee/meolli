@@ -30,7 +30,7 @@ fn a_new_conversation_goes_to_the_session_that_was_active_last() {
     let thread = harness.world.say(HOME, "a new topic");
     received_by(&harness, "a new topic", HELPER);
     harness.until("the thread names the session", || {
-        harness.shows(thread, "helper in project receives this conversation.")
+        harness.shows(thread, "helper 세션(project)이 이 대화를 받습니다.")
     });
 }
 
@@ -83,8 +83,8 @@ fn a_thread_keeps_its_session_until_that_ends() {
     harness.until("the thread names the new session", || {
         harness.shows(
             thread,
-            "-# agent has ended. helper in project receives this conversation from here on \
-             and has not seen the earlier messages.",
+            "-# agent 세션이 끝났습니다. 이제 helper 세션(project)이 받으며, \
+             앞의 대화는 보지 못했습니다.",
         )
     });
 }
@@ -101,8 +101,8 @@ fn a_session_that_lost_its_name_is_not_called_ended() {
     harness.until("the thread names the session", || {
         harness.shows(
             thread,
-            "-# No session is called agent any more. renamed in project receives this \
-             conversation from here on and may not have seen the earlier messages.",
+            "-# 이름이 agent인 세션이 더는 없습니다. 이제 renamed 세션(project)이 받으며, \
+             앞의 대화를 보지 못했을 수 있습니다.",
         )
     });
 }
@@ -125,10 +125,7 @@ fn a_person_learns_that_no_session_is_running() {
     harness.roster("agent gone");
     let thread = harness.world.say(HOME, "is anyone there");
     harness.until("the thread says so", || {
-        harness.shows(
-            thread,
-            "No agent session is running, so nobody received this.",
-        )
+        harness.shows(thread, "실행 중인 세션이 없어 아무도 받지 못했습니다.")
     });
     harness.roster("agent live");
     harness.world.say(thread, "and now?");
@@ -142,7 +139,7 @@ fn a_message_for_an_ended_session_goes_to_nobody_else() {
     harness.roster("agent live\nhelper gone");
     let thread = harness.world.say(HOME, "@helper only you know this");
     harness.until("the thread says so", || {
-        harness.shows(thread, "helper has ended, so nobody received this.")
+        harness.shows(thread, "helper 세션이 끝나 아무도 받지 못했습니다.")
     });
     harness.settle();
     assert_eq!(receiver(&harness, "@helper only you know this"), None);
@@ -180,7 +177,10 @@ fn shared_routing_keeps_live_addressees_when_another_has_ended() {
     harness.settle();
     assert_eq!(harness.recipients(text), [AGENT]);
     harness.until("mentions the ended session", || {
-        harness.shows(thread, "helper has ended")
+        harness.shows(
+            thread,
+            "helper 세션은 끝났습니다. agent 세션에만 전달했습니다.",
+        )
     });
 }
 
@@ -200,6 +200,9 @@ fn shared_routing_never_reassigns_a_reply_to_a_missing_writer() {
             .any(|s| s == AGENT)
     );
     harness.until("notice about missing author", || {
-        harness.shows(thread, "helper is no longer listed")
+        harness.shows(
+            thread,
+            "helper 세션이 더는 목록에 없어 이 답장을 아무도 받지 못했습니다.",
+        )
     });
 }

@@ -446,6 +446,7 @@ impl Bridge {
         address: Snowflake,
         queued: &Queued,
     ) -> Result<Choice> {
+        let lang = Language::owner(store, discord.dm_owner())?;
         let mut sessions = self.pager.sessions()?;
         sessions.retain(|session| is_alias(&session.name));
         let find = |name: &str| sessions.iter().find(|session| session.name == name);
@@ -462,26 +463,33 @@ impl Bridge {
                 Some(session) if session.presence == Presence::Gone => ended.push(target),
                 Some(session) => selected.push(session.name.clone()),
                 None if reply.is_some() => {
-                    return Ok(Choice::Nobody(format!(
-                        "{target} is no longer listed, so nobody received this reply."
+                    return Ok(Choice::Nobody(lang.pick(
+                        format!(
+                            "{target} 세션이 더는 목록에 없어 이 답장을 아무도 받지 못했습니다."
+                        ),
+                        format!("{target} is no longer listed, so nobody received this reply."),
                     )));
                 }
                 None => {}
             }
         }
         if !ended.is_empty() {
-            let ended = ended
-                .iter()
-                .map(|name| format!("{name} has ended"))
-                .collect::<Vec<_>>()
-                .join(", ");
+            let have = if ended.len() == 1 { "has" } else { "have" };
+            let ended = ended.join(", ");
             if selected.is_empty() {
-                return Ok(Choice::Nobody(format!("{ended}, so nobody received this.")));
+                return Ok(Choice::Nobody(lang.pick(
+                    format!("{ended} 세션이 끝나 아무도 받지 못했습니다."),
+                    format!("{ended} {have} ended, so nobody received this."),
+                )));
             }
+            let received = selected.join(", ");
             store.post_notice(&Notice {
                 origin: format!("ended:{}", queued.origin),
                 place: address.to_string(),
-                text: format!("-# {ended}. Only {} received this.", selected.join(", ")),
+                text: lang.pick(
+                    format!("-# {ended} 세션은 끝났습니다. {received} 세션에만 전달했습니다."),
+                    format!("-# {ended} {have} ended. Only {received} received this."),
+                ),
             })?;
         }
         if !selected.is_empty() {
@@ -501,25 +509,37 @@ impl Bridge {
             .or(last);
         let Some(next) = next.or_else(|| sessions.iter().find(live)) else {
             return Ok(Choice::Nobody(
-                "No agent session is running, so nobody received this. Start one and write again."
-                    .into(),
+                lang.pick(
+                    "실행 중인 세션이 없어 아무도 받지 못했습니다. PC에서 세션을 연 뒤 다시 써 주세요.",
+                    "No agent session is running, so nobody received this. Start one on your computer and write again.",
+                )
+                .into(),
             ));
         };
-        let receives = format!(
-            "{} in {} receives this conversation",
-            next.name,
-            project(&next.root)
-        );
+        let (name, project) = (&next.name, project(&next.root));
         Ok(Choice::Changed(
             next.name.clone(),
             match (bound, listed) {
-                (None, _) => format!("{receives}."),
-                (Some(old), Some(_)) => format!(
-                    "{old} has ended. {receives} from here on and has not seen the earlier messages."
+                (None, _) => lang.pick(
+                    format!("{name} 세션({project})이 이 대화를 받습니다."),
+                    format!("{name} in {project} receives this conversation."),
+                ),
+                (Some(old), Some(_)) => lang.pick(
+                    format!(
+                        "{old} 세션이 끝났습니다. 이제 {name} 세션({project})이 받으며, 앞의 대화는 보지 못했습니다."
+                    ),
+                    format!(
+                        "{old} has ended. {name} in {project} receives this conversation from here on and has not seen the earlier messages."
+                    ),
                 ),
                 // A session that got another name still runs, and may be the one chosen here.
-                (Some(old), None) => format!(
-                    "No session is called {old} any more. {receives} from here on and may not have seen the earlier messages."
+                (Some(old), None) => lang.pick(
+                    format!(
+                        "이름이 {old}인 세션이 더는 없습니다. 이제 {name} 세션({project})이 받으며, 앞의 대화를 보지 못했을 수 있습니다."
+                    ),
+                    format!(
+                        "No session is called {old} any more. {name} in {project} receives this conversation from here on and may not have seen the earlier messages."
+                    ),
                 ),
             },
         ))

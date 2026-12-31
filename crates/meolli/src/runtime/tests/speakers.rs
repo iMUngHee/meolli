@@ -9,7 +9,7 @@ fn sessions_speak_under_their_own_names() {
     let harness = Harness::started();
     let topic = harness.world.say(HOME, "a topic");
     harness.until("the thread names its session", || {
-        harness.shows(topic, "-# agent in project receives this conversation.")
+        harness.shows(topic, "-# agent 세션(project)이 이 대화를 받습니다.")
     });
     let thread = format!("c{topic}");
     harness.delivered(harness.mail(AGENT, &thread, "An answer."));

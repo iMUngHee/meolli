@@ -54,7 +54,7 @@ fn a_message_in_any_channel_gets_an_answer_there() {
         let (_, address) = received(&harness, &text);
         assert_eq!(address, format!("c{answered}"));
         harness.until("the place names its session", || {
-            harness.shows(answered, "-# agent in project receives this conversation.")
+            harness.shows(answered, "-# agent 세션(project)이 이 대화를 받습니다.")
         });
         let answer = format!("An answer in {place}.");
         harness.delivered(harness.mail(AGENT, &address, &answer));

@@ -384,23 +384,30 @@ pub(super) fn show_reply(
         // Nobody looks into a closed room any more.
         let thread = state.address.trim_start_matches('c');
         let closed = store.room(thread)?.is_some_and(|room| room.closed);
+        let lang = Language::owner(store, discord.dm_owner())?;
         let (destination, message) = if closed {
             (
                 discord.home_channel(),
-                format!("Your message in <#{thread}>"),
+                lang.pick(
+                    format!("<#{thread}>에 쓰신 글이"),
+                    format!("Your message in <#{thread}>"),
+                ),
             )
         } else {
             (
                 resolve_place(discord, &state.address)?,
-                "This message".into(),
+                lang.pick("이 글이", "This message").into(),
             )
         };
-        let reason = state
-            .reason
-            .as_deref()
-            .unwrap_or("the receiving session was unavailable");
+        let reason = state.reason.as_deref().unwrap_or(lang.pick(
+            "받을 세션이 없었습니다.",
+            "The receiving session was unavailable.",
+        ));
         let reason: String = reason.chars().take(1000).collect();
-        let body = format!("{message} did not reach the session. {reason}");
+        let body = lang.pick(
+            format!("{message} 세션에 전달되지 않았습니다. {reason}"),
+            format!("{message} did not reach the session. {reason}"),
+        );
         let posted = send_text(
             discord,
             store,

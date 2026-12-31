@@ -309,7 +309,7 @@ fn a_late_failure_does_not_wake_a_closed_room() {
         reason: None,
     };
     show_reply(&harness.discord(), &mut store, &state).unwrap();
-    assert!(harness.shows(HOME, "Your message in <#500> did not reach the session."));
+    assert!(harness.shows(HOME, "<#500>에 쓰신 글이 세션에 전달되지 않았습니다."));
     assert_eq!(harness.world.archived(), [500]);
 }
 
