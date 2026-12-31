@@ -28,6 +28,9 @@ p,code,pre{white-space:pre-wrap}
 code,pre{background:#16171b;border-radius:4px;padding:2px 4px;font:14px/1.5 monospace}
 pre{padding:10px}
 small{color:#bec0cb}
+hr{width:100%;margin:4px 0;border:0;border-top:1px solid #494a51}
+u{color:#8ea1ff;text-decoration:none}
+.row{padding-left:1.1em;text-indent:-.75em}
 article,section,label{display:grid;gap:9px;grid-template-columns:minmax(0,1fr)}
 nav,aside{display:flex;gap:8px;align-items:center}
 nav{flex-wrap:wrap}aside{justify-content:space-between}
@@ -37,6 +40,30 @@ button{flex:none}button:disabled{opacity:.55}
 .s1{background:#505bc8}.s3{background:#206c45}.s4{background:#af2b33}
 input{background:#151619;border:1px solid #62636a;width:100%}
 </style>"""
+
+
+INLINE = re.compile(r'`(?P<code>[^`]+)`|\\(?P<literal>[!-/:-@\[-`{-~])|\*\*(?P<bold>.+?)\*\*'
+                    r'|\[(?P<link>[^\]]+)\]\(https?://[^)\s]+\)|<t:(?P<time>\d+)(?::\w)?>')
+
+
+def inline(text):
+    result, end = [], 0
+    for found in INLINE.finditer(text):
+        result.append(html.escape(text[end:found.start()]))
+        end = found.end()
+        value = found[found.lastgroup]
+        if found.lastgroup == 'time':
+            # Discord writes it for the reader's clock. The width is what matters here.
+            result.append('5분 전')
+        elif found.lastgroup == 'literal':
+            result.append(html.escape(value))
+        elif found.lastgroup == 'code':
+            # An inline literal stays as it is even when it contains Markdown.
+            result.append(f'<code>{html.escape(value)}</code>')
+        else:
+            tag = {'bold': 'b', 'link': 'u'}[found.lastgroup]
+            result.append(f'<{tag}>{inline(value)}</{tag}>')
+    return ''.join(result) + html.escape(text[end:])
 
 
 def prose(content):
@@ -49,11 +76,10 @@ def prose(content):
             if line.startswith(prefix):
                 line, tag = line[len(prefix):], kind
                 break
-        # Keep inline literals intact even when they contain Markdown.
-        text = re.sub(r'`([^`]+)`|\*\*(.+?)\*\*',
-                      lambda m: f'<code>{m[1]}</code>' if m[1] else f'<b>{m[2]}</b>',
-                      html.escape(line))
-        result.append(f'<{tag}>{text}</{tag}>')
+        if line.startswith('- '):
+            result.append(f'<p class="row">• {inline(line[2:])}</p>')
+            continue
+        result.append(f'<{tag}>{inline(line)}</{tag}>')
     return ''.join(result)
 
 
@@ -71,7 +97,9 @@ def component(node):
         inner = ''.join(map(component, node['components']))
         if kind == 9:
             inner = f'<div>{inner}</div>' + component(node['accessory'])
-        return f'<{tag}>{inner}</{tag}>'
+        colour = node.get('accent_color')
+        side = '' if colour is None else f' style="border-left:4px solid #{int(colour):06x}"'
+        return f'<{tag}{side}>{inner}</{tag}>'
     if kind == 18:
         return f'<label>{label}{component(node["component"])}</label>'
     if kind == 4:
