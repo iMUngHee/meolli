@@ -112,6 +112,11 @@ impl Harness {
     fn start(&mut self) {
         let endpoints = Endpoints {
             discord: self.discord(),
+            clients: super::mobile::Clients {
+                claude: self.path("pager"),
+                #[cfg(unix)]
+                socket: Some(self.path("control.sock")),
+            },
             socket: GatewayConfig::loopback(&self.world.gateway_url(), "token").unwrap(),
             state: self.path("discord.sqlite"),
             pager: Pager::new(self.path("pager"), Some(self.path("pager.db")))

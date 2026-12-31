@@ -121,7 +121,7 @@ The document covers:
 - how to build a screen that a person moves in without the session ([catalog.md](../discord/catalog.md#controls-that-need-no-answer)), with a second example;
 - when to open, join or leave a room, who answers, and how to recognize the user’s messages ([relay-peer.md](../pager/relay-peer.md#rooms));
 - conventions for surface IDs (unique within the session's own surfaces in one conversation; meolli scopes them by owner and place, [relay-peer.md](../pager/relay-peer.md#surface-ownership)) and for reusing a surface instead of creating a new one when updating status;
-- that pager may show only the first 280 characters of a message (marked truncated), and that the full message must be read with `msg_list` before acting on an action or error;
+- that a message marked truncated must be read in full before acting on an action or error, using `msg_list(id=N)`, `pager show <id>` or the older `msg_list` command,
 - that a `FileUpload` value must be read by its `Modal.action` context or the surface must set `sendDataModel`, and that attachment URLs expire, so files are fetched promptly and a person is asked to upload again if a URL has expired.
 
 The skill is regenerated whenever the catalog changes, and its examples are validated first (F-AGT-49). Use `meolli skill install` to publish a managed copy in the user's data directory and link it into the Claude Code and Codex skill directories.
@@ -137,7 +137,7 @@ These formats are meolli's own; the pinned sources leave them open (F-AGT-57, F-
 
 Two rules shape all of them:
 
-- **The first line stands alone.** pager's hook shows only the first 280 characters of a body ([relay-peer.md](../pager/relay-peer.md#records-meolli-writes-discord-to-pager)). Every body starts with one summary line of at most 200 characters that says what happened and what is expected, so a session that sees only the preview still knows to read the rest. The preview and the full listing both carry pager's message ID (`#N`); the skill tells the session to fetch the full body of that ID with `msg_list`, and to act on each message ID once even though `msg_list` also lists messages already delivered.
+- **The first line stands alone.** pager's hook can show a preview when the full message does not fit ([relay-peer.md](../pager/relay-peer.md#records-meolli-writes-discord-to-pager)). Every body starts with one summary line of at most 200 characters that says what happened and what is expected, so a session that sees only the preview still knows to read the rest. The preview and the full listing both carry pager's message ID (`#N`); the skill tells the session to fetch the full body of that ID if marked truncated and to act on each message ID once even though `msg_list` also lists messages already delivered.
 - **Generated content and people's words cannot be confused.** Lines meolli generates start with `meolli `. A person's words are quoted, every line prefixed with `> `, so text a person types can never look like a summary line or a tagged block.
 
 After the first line comes the exact protocol message in a tagged block, so the session can parse details when it needs them.

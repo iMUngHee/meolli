@@ -68,6 +68,17 @@ A room is a thread where a user away from the terminal talks with one or more se
 - **A session that has ended** leaves on the next message. When none remain, the room closes and the person is told. An unknown or missing presence does not end membership.
 - **Renames.** When the same session joins under a new alias, a matching pager session ID replaces its old alias in place. No second membership is created. Older rooms and table-only rosters can lack IDs. Relay records themselves still identify senders by alias, so alias reassignment cannot be authenticated from a record alone ([requests.md](requests.md)).
 
+## Session controls
+
+The first allowed Discord user can send these commands as plain messages without attachments. Responses appear where the command was sent, so use a DM or a private room for private work. A room only includes members who had joined when the message was sent and whose recorded identity still matches. Rooms that only saved an alias can show its status. To stop one of those sessions, check the current alias with `!status` in a DM to the bot and send the request there. Elsewhere the scope is the local pager list.
+
+- `!status` lists up to 20 live aliases with their activity. Codex activity comes from `pager who --json` and Claude activity from `claude agents --json`. Available means the session is live but its activity is unknown. The reply omits prompts, session IDs, directories and tool output.
+- `!stop @name` targets one live alias. A request at least 60 seconds old, a future timestamp or an ambiguous name cannot trigger a stop.
+- For Codex on Unix, meolli asks the local App Server for the latest turn without its items. Only an active turn that started in an earlier second than the command can be interrupted. The service records the request as handled before calling `turn/interrupt` with both IDs, so a restart cannot replay it against a later turn. It reports success only after seeing that same turn interrupted. An unavailable socket or a timeout leaves the result unconfirmed.
+- For Claude, meolli forwards the request to the named session through pager. A running tool may finish before the session reads it. Wait for the session's reply.
+
+These commands grant no additional permission. Use `@name` followed by the task to address an existing session.
+
 ## Surface ownership
 
 A surface belongs to the session that created it, not to the thread.
@@ -96,7 +107,7 @@ Each person's message, action and error becomes one record:
 | `hop` | `0` |
 | `body` | the formats in [agent.md](../a2ui/agent.md#text-formats-sent-to-the-session); at most 64 KiB (`internal/deliver/hop.go:56`) |
 
-**Bodies are read in full with `msg_list`.** pager's hook injects at most 280 characters of each body into the session (`internal/deliver/lease.go:43`, `internal/deliver/deliver.go:116-121`) and marks it truncated; the full body stays in the session's inbox. Every body therefore starts with one self-contained summary line of at most 200 characters, and the skill document tells the session to read the full message with `msg_list` whenever it is marked truncated, before acting on an action or error ([agent.md](../a2ui/agent.md#text-formats-sent-to-the-session)).
+**Read truncated messages in full.** Pager can deliver the full message or a preview. When marked truncated, fetch the body with `msg_list(id=N)` or `pager show <id>` before acting. Older versions use `msg_list`. Act once per ID. Every body starts with a self-contained summary line of at most 200 characters ([agent.md](../a2ui/agent.md#text-formats-sent-to-the-session)).
 
 The record is stored before it is sent. meolli runs `relay in --peer discord`, feeds pending records in sequence order, and reads one result line per record. Each result line is checked before use: `kind` is `result`, `store` is pager's store ID, and `link` and `origin_id` match a pending record; any other line stops the round as a protocol problem.
 

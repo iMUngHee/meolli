@@ -642,3 +642,165 @@ fn shared_routing_keeps_table_only_pager_compatible() {
     harness.world.say(room, "@helper answer");
     assert_eq!(harness.quoted("@helper answer")["to"], HELPER);
 }
+
+#[test]
+fn a_room_from_before_session_ids_allows_status_but_stops_need_a_direct_message() {
+    let harness = Harness::started();
+    std::fs::write(harness.path("table-only"), "").unwrap();
+    let room = harness.room(AGENT, "old room");
+    std::fs::remove_file(harness.path("table-only")).unwrap();
+    harness.roster("agent live /work/project thread-1 codex idle");
+    harness.world.say(room, "!status");
+    harness.until("status by alias", || harness.shows(room, "Codex · idle"));
+    harness.world.say(room, "!stop @agent");
+    harness.until("the old room lacks an ID", || {
+        harness.shows(room, "DM the bot")
+    });
+    let dm = super::direct(PERSON);
+    harness.world.say(dm, "!status");
+    harness.until("direct status", || harness.shows(dm, "Codex · idle"));
+    harness.world.say(dm, "!stop @agent");
+    harness.until("the bot checks the current alias", || {
+        harness.shows(dm, "No confirmed active turn")
+    });
+    assert!(!harness.received("> !stop"));
+}
+
+#[test]
+fn the_owner_can_follow_a_task_and_request_a_stop_without_leaving_the_room() {
+    let harness = Harness::started();
+    std::fs::write(
+        harness.path("activity"),
+        json!([
+            {"sessionId":HELPER,"status":"busy"},
+            {"sessionId":AGENT,"status":"waiting","title":"private task"}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let room = harness.room(AGENT, "ready for work");
+    harness.world.say(room, "@agent check the preview");
+    assert_eq!(harness.quoted("@agent check the preview")["to"], AGENT);
+    harness.world.say(room, "!status");
+    harness.until("only the room member is listed", || {
+        harness.shows(room, "`@agent` · Claude · waiting")
+    });
+    assert!(!harness.shows(room, "@helper"));
+    assert!(!harness.shows(room, "/work/project"));
+    assert!(!harness.shows(room, "private task"));
+    assert!(!harness.received("> !status"));
+    harness.world.say(room, "!stop @agent");
+    assert!(harness.marked("!stop @agent"));
+    harness.until("the stop is only a request", || {
+        harness.shows(room, "does not interrupt a running tool")
+    });
+    harness.delivered(harness.mail(AGENT, &format!("c{room}"), &create("preview")));
+    let message = harness.find(room, "preview is open").unwrap();
+    harness
+        .world
+        .click(room, message, &harness.control_in(room, message));
+    harness.until("the owner acknowledges the preview", || {
+        harness.received("your user pressed this")
+    });
+    harness.delivered(harness.mail(AGENT, &format!("c{room}"), "Stopped at the preview."));
+    assert!(harness.shows(room, "Stopped at the preview."));
+}
+
+#[test]
+fn session_controls_reject_another_person_another_room_and_a_reused_name() {
+    let mut harness = Harness::new();
+    harness.people.push(OTHER);
+    harness.start();
+    harness.settle();
+    let room = harness.room(AGENT, "ready");
+    harness.world.say_as(OTHER, room, "!stop @agent");
+    harness.until("only the owner controls sessions", || {
+        harness.shows(room, "only available to the owner")
+    });
+    harness.world.say(room, "!stop @agent @helper");
+    harness.until("a single target is required", || {
+        harness.shows(room, "one session name")
+    });
+    harness.world.say(room, "!stop @helper");
+    harness.until("no stop outside the room", || {
+        harness.shows(room, "No such live session")
+    });
+    harness.roster("agent live /work/project replacement");
+    harness.world.say(room, "!status");
+    harness.until("the old member left", || {
+        harness.shows(room, "No live sessions here")
+    });
+    harness.world.say(room, "describe !stop @agent");
+    assert_eq!(harness.quoted("describe !stop @agent")["to"], AGENT);
+    assert!(!harness.received("> !stop"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_codex_stop_addresses_the_turn_that_was_active_when_the_owner_wrote() {
+    use serde_json::Value;
+    use std::os::unix::net::UnixListener;
+    use tokio_tungstenite::tungstenite::{Message, accept};
+
+    let harness = Harness::started();
+    harness.roster("agent live /work/project thread-1 codex active");
+    let room = harness.room(AGENT, "working");
+    harness.world.say(room, "!status");
+    harness.until("Codex is active", || harness.shows(room, "Codex · working"));
+    let listener = UnixListener::bind(harness.path("control.sock")).unwrap();
+    let worker = std::thread::spawn(move || {
+        for started in [10, i64::MAX] {
+            let (stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut socket = accept(stream).unwrap();
+            for method in [
+                "initialize",
+                "initialized",
+                "thread/turns/list",
+                "turn/interrupt",
+                "thread/turns/list",
+            ] {
+                let request = socket.read().unwrap();
+                let call: Value = serde_json::from_str(request.to_text().unwrap()).unwrap();
+                assert_eq!(call["method"], method);
+                let result = match method {
+                    "initialize" => json!({}),
+                    "initialized" => continue,
+                    "turn/interrupt" => {
+                        assert_eq!(
+                            call["params"],
+                            json!({"threadId":"thread-1","turnId":"turn-1"})
+                        );
+                        json!({})
+                    }
+                    _ => {
+                        assert_eq!(
+                            call["params"],
+                            json!({"threadId":"thread-1","itemsView":"notLoaded","limit":1,"sortDirection":"desc"})
+                        );
+                        let status = if call["id"] == 2 {
+                            "inProgress"
+                        } else {
+                            "interrupted"
+                        };
+                        json!({"data":[{"id":"turn-1","status":status,"startedAt":started}]})
+                    }
+                };
+                let reply = json!({"id":call["id"],"result":result});
+                socket.send(Message::text(reply.to_string())).unwrap();
+                if started == i64::MAX && method == "thread/turns/list" {
+                    socket.read().unwrap_err();
+                    break;
+                }
+            }
+        }
+    });
+    for expected in ["Turn interrupted.", "Nothing interrupted."] {
+        harness.world.say(room, "!stop @agent");
+        harness.until(expected, || harness.shows(room, expected));
+    }
+    worker.join().unwrap();
+    assert!(!harness.received("> !stop"));
+}

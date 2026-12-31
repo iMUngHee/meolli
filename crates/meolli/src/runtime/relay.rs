@@ -40,6 +40,7 @@ pub(crate) fn installed() -> Pager {
 
 pub(crate) struct Bridge {
     pager: Pager,
+    clients: super::mobile::Clients,
     pair: StorePair,
     identity: RelayIdentity,
     blocked: bool,
@@ -102,6 +103,7 @@ impl Bridge {
         pager.pair(&pair, PairMode::Ensure)?;
         Ok(Self {
             pager,
+            clients: super::mobile::Clients::default(),
             pair,
             identity,
             blocked: false,
@@ -114,7 +116,8 @@ impl Bridge {
     }
 
     /// Asks for a round as soon as pager has mail.
-    pub(super) fn nudging(mut self, nudge: Nudge) -> Self {
+    pub(super) fn connected(mut self, nudge: Nudge, clients: super::mobile::Clients) -> Self {
+        self.clients = clients;
         self.nudge = Some(nudge);
         self
     }
@@ -232,50 +235,48 @@ impl Bridge {
         let place: Snowflake = queued.place.parse()?;
         let text = queued.body["text"].as_str().unwrap_or_default();
         let author = queued.body["author"].as_str().unwrap_or("meolli");
-        let mut address = place;
-        let mut remark = "";
-        if queued.body["to"].is_null() && starts_threads(discord, place)? {
-            let title = thread_title(text);
-            let message = queued.origin.parse()?;
-            if let Some(thread) = thread_under(discord, place, message, &title, QUIET)? {
-                address = thread;
-            } else {
-                remark = "\nmeolli could not start a thread. Reply in the channel.";
-            }
-        }
+        let (address, remark) = conversation(discord, place, queued)?;
         let room = store.room(&address.to_string())?;
         let notice = |text| Notice {
             origin: format!("receiver:{}", queued.origin),
             place: address.to_string(),
             text,
         };
-        let (receivers, handover) = if let Some(owner) = queued.body["to"].as_str() {
-            if let Some(name) = queued.body["surface"].as_str()
-                && self.ended(owner)?
-            {
-                surfaces.retire(store, &surface_key(owner, &queued.place, name))?;
-                store.refuse_record(&queued.origin, &owner_gone(queued))?;
+        let control =
+            self.clients
+                .handle(store, discord, &self.pager, queued, room.as_ref(), address)?;
+        let (receivers, handover) =
+            if let super::mobile::Delivery::RequestStop(name, notice) = control {
+                (vec![name], Some(notice))
+            } else if matches!(control, super::mobile::Delivery::Handled) {
                 return Ok(());
-            }
-            (vec![owner.to_owned()], None)
-        } else {
-            let choice = match &room {
-                Some(room) => self.occupants(store, discord, surfaces, room, queued)?,
-                None => self.receiver(store, discord, place, address, queued)?,
-            };
-            match choice {
-                Choice::Known(receiver) => (vec![receiver], None),
-                Choice::Group(names) => (names, None),
-                // Smaller than what the session itself says.
-                Choice::Changed(receiver, text) => {
-                    (vec![receiver], Some(notice(format!("-# {text}"))))
-                }
-                Choice::Nobody(text) => {
-                    store.refuse_record(&queued.origin, &notice(text))?;
+            } else if let Some(owner) = queued.body["to"].as_str() {
+                if let Some(name) = queued.body["surface"].as_str()
+                    && self.ended(owner)?
+                {
+                    surfaces.retire(store, &surface_key(owner, &queued.place, name))?;
+                    store.refuse_record(&queued.origin, &owner_gone(queued))?;
                     return Ok(());
                 }
-            }
-        };
+                (vec![owner.to_owned()], None)
+            } else {
+                let choice = match &room {
+                    Some(room) => self.occupants(store, discord, surfaces, room, queued)?,
+                    None => self.receiver(store, discord, place, address, queued)?,
+                };
+                match choice {
+                    Choice::Known(receiver) => (vec![receiver], None),
+                    Choice::Group(names) => (names, None),
+                    // Smaller than what the session itself says.
+                    Choice::Changed(receiver, text) => {
+                        (vec![receiver], Some(notice(format!("-# {text}"))))
+                    }
+                    Choice::Nobody(text) => {
+                        store.refuse_record(&queued.origin, &notice(text))?;
+                        return Ok(());
+                    }
+                }
+            };
         // Records of an earlier version hold the finished text.
         let mut body = match queued.body["body"].as_str() {
             Some(body) => body.to_owned(),
@@ -779,6 +780,25 @@ pub(super) fn project(root: &str) -> &str {
         .unwrap_or_default()
 }
 
+fn conversation(
+    discord: &DiscordClient,
+    place: Snowflake,
+    queued: &Queued,
+) -> Result<(Snowflake, &'static str)> {
+    let mut address = place;
+    let mut remark = "";
+    if queued.body["to"].is_null() && starts_threads(discord, place)? {
+        let title = thread_title(queued.body["text"].as_str().unwrap_or_default());
+        let message = queued.origin.parse()?;
+        if let Some(thread) = thread_under(discord, place, message, &title, QUIET)? {
+            address = thread;
+        } else {
+            remark = "\nmeolli could not start a thread. Reply in the channel.";
+        }
+    }
+    Ok((address, remark))
+}
+
 /// Whether a message in this place gets a thread. A place that is gone holds none.
 fn starts_threads(discord: &DiscordClient, place: Snowflake) -> Result<bool> {
     match discord.starts_threads(place) {
@@ -869,7 +889,7 @@ fn diagnostic(record: &Queued) -> bool {
 
 /// Discord message and interaction IDs carry the original timestamp. Local
 /// confirmations and errors have no such ID and cannot assert authorship.
-fn eligible(store: &Store, room: &Room, record: &Queued) -> Result<Vec<String>> {
+pub(super) fn eligible(store: &Store, room: &Room, record: &Queued) -> Result<Vec<String>> {
     let event = if record.origin.starts_with("web-draft:") {
         // A confirmed local draft has a marker, not a Discord snowflake.
         // Its surface owner is still subject to the stored ordering check.

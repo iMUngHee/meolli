@@ -93,7 +93,9 @@ fn who(dir: &Path, json: bool) {
             };
             let root = fields.next().unwrap_or("/work/project");
             let id = fields.next().unwrap_or(name);
-            format!(r#"{{"name":{name:?},"tool":"claude","session":{id:?},"root":{root:?},"presence":{presence:?}}}"#)
+            let tool = fields.next().unwrap_or("claude");
+            let thread = fields.next().unwrap_or("unknown");
+            format!(r#"{{"name":{name:?},"tool":{tool:?},"thread":{thread:?},"session":{id:?},"root":{root:?},"presence":{presence:?}}}"#)
         }).collect();
         println!(r#"{{"sessions":[{}]}}"#, rows.join(","));
         return;
@@ -131,6 +133,11 @@ fn wait(dir: &Path, limit: &str) {
 }
 
 fn main() {
+    if env::args().skip(1).eq(["agents", "--json"]) {
+        let path = env::current_exe().unwrap();
+        println!("{}", load(path.parent().unwrap(), "activity"));
+        return;
+    }
     let db = env::var_os("PAGER_DB").expect("test DB must be passed to the child");
     let dir = Path::new(&db).parent().unwrap();
     if let Ok(delay) = load(dir, "delay").trim().parse() {

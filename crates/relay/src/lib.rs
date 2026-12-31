@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use process::{Execution, Exit, Input, ReadEnd};
 
-pub use roster::{Presence, Session};
+pub use roster::{Activity, Client, Presence, Session};
 pub use wire::{
     Header, IncomingRecord, Kind, Link, MAX_BATCH, MAX_BODY_BYTES, Metadata, Origin, Record,
     RelayResult, Status, StoreId, StorePair, Version,

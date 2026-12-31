@@ -12,6 +12,25 @@ pub enum Presence {
     Gone,
 }
 
+/// A client the local session controls can identify.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Client {
+    Claude,
+    Codex,
+    Unknown,
+}
+
+/// Whether pager saw an active turn on a loaded thread.
+#[derive(Debug, Default, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Activity {
+    Active,
+    Idle,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
 /// A session as pager lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
@@ -22,6 +41,8 @@ pub struct Session {
     /// The directory it works in.
     pub root: String,
     pub presence: Presence,
+    pub client: Client,
+    pub activity: Activity,
 }
 
 #[derive(Deserialize)]
@@ -35,6 +56,8 @@ struct Entry {
     session: String,
     root: String,
     tool: String,
+    #[serde(default)]
+    thread: Activity,
     presence: Presence,
 }
 
@@ -53,6 +76,12 @@ pub(crate) fn from_json(line: &[u8]) -> Result<Vec<Session>, ()> {
                 name: entry.name,
                 root: entry.root,
                 presence: entry.presence,
+                client: match entry.tool.as_str() {
+                    "codex" => Client::Codex,
+                    "claude" => Client::Claude,
+                    _ => Client::Unknown,
+                },
+                activity: entry.thread,
             })
         })
         .collect()
@@ -131,6 +160,8 @@ impl Table {
         };
         self.sessions.push(Session {
             id: None,
+            client: Client::Unknown,
+            activity: Activity::Unknown,
             name: cell(0, columns.tool)?,
             root: cell(columns.root, columns.host)?,
             presence,
@@ -174,6 +205,8 @@ peers: discord (last relay 24m ago, observed locally)
 ";
         let session = |name: &str, root: &str, presence| Session {
             id: None,
+            client: Client::Unknown,
+            activity: Activity::Unknown,
             name: name.into(),
             root: root.into(),
             presence,

@@ -3,6 +3,7 @@
 mod access;
 mod backoff;
 mod history;
+mod mobile;
 mod outbound;
 mod recipients;
 pub(crate) mod relay;
@@ -63,6 +64,7 @@ struct Endpoints {
     socket: GatewayConfig,
     state: PathBuf,
     pager: Pager,
+    clients: mobile::Clients,
     /// The Worker that shows web views, once it is set up.
     web: Option<LinkConfig>,
 }
@@ -104,6 +106,7 @@ pub(crate) fn serve(
         socket,
         state,
         pager: relay::installed(),
+        clients: mobile::Clients::installed(),
         web: crate::web_settings::read()?,
     };
     #[cfg(windows)]
@@ -139,7 +142,8 @@ fn run(
     let access = Arc::new(Access::default());
     let floors = history::Floors::settle(&discord, &store)?;
     let (nudge, nudges) = Nudge::channel();
-    let relay = relay::Bridge::open(&store, endpoints.pager)?.nudging(nudge.clone());
+    let relay =
+        relay::Bridge::open(&store, endpoints.pager)?.connected(nudge.clone(), endpoints.clients);
     if let Some(seed) = seed {
         surfaces.stage(&mut store, &seed.owner, seed.place, &seed.body, None)?;
     }

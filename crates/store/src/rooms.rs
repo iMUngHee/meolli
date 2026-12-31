@@ -68,6 +68,18 @@ impl Store {
             .optional()?)
     }
 
+    /// Returns the ID recorded for an eligible room member. Older rooms only stored the alias.
+    ///
+    /// # Errors
+    /// The alias is no longer a member or SQLite could not read the room.
+    pub fn member_session(&self, place: &str, alias: &str) -> Result<Option<String>, Error> {
+        Ok(self.connection.query_row(
+            "SELECT session_id FROM room_members WHERE place = ?1 AND alias = ?2",
+            params![place, alias],
+            |row| row.get(0),
+        )?)
+    }
+
     /// Lists sessions in joining order. For a queued message, exclude sessions that
     /// joined after it was written or recorded. Discord's time covers late history,
     /// while the ordinal also covers records queued before a clock adjustment.
