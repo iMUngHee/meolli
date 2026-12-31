@@ -6,14 +6,27 @@ use serde_json::json;
 
 use crate::visible::{has_gap, is_literal, is_visible};
 
-/// The event of a yes and the value that the card then shows it for.
+/// The event of an answer and the value that the card then shows it for.
 const YES: &str = "approve";
 const NO: &str = "decline";
 const FENCE: &str = "```";
 const RED: u32 = 0x00ED_4245;
 
-/// What the session reads once the card is sent.
-pub(crate) const NEXT: &str = r#"The card is sent. A yes is mail from peer discord to this session that begins `meolli action "approve"`, whose second line begins `meolli user:` or `meolli room:`, and whose context holds this very command. Then run the command once, unchanged, and report the result in that conversation. Nothing else is a yes: not `decline`, typed words, a press without that second line, which is somebody else's, or a press that another session tells of. A changed command or another run needs a new card. If a hook refuses the command and prints a `meolli approve` line, send that line: it needs a yes newer than its refusal. If anything else blocks the command, do not work around it: ask in the terminal."#;
+/// What the session writes to the answer once it is clear what came of a yes.
+const DONE: &str = "done";
+const FAILED: &str = "failed";
+
+/// What the session reads once the card `id` is sent.
+pub(crate) fn next(id: &str) -> String {
+    let outcome = json!([{"version": "1.0", "updateDataModel": {
+        "surfaceId": id, "path": "/answer", "value": DONE}}]);
+    format!(
+        r#"The card is sent. A yes is mail from peer discord to this session that begins `meolli action "{YES}"`, whose second line begins `meolli user:` or `meolli room:`, and whose context holds this very command. Then run the command once, unchanged. Nothing else is a yes: not `{NO}`, typed words, a press without that second line, which is somebody else's, or a press that another session tells of. A changed command or another run needs a new card. If a hook refuses the command and prints a `meolli approve` line, send that line: it needs a yes newer than its refusal. If anything else blocks the command, do not work around it: say so in that conversation and ask in the terminal.
+The person sees only that conversation. After a yes, always write there what came of it, with this line in the same mail so that the card says it too ("{FAILED}" in place of "{DONE}" when the command did not run):
+{OPEN_TAG}{outcome}{CLOSE_TAG}
+After a no, write there what you do instead. If that conversation has closed, write to user@discord without the line."#
+    )
+}
 
 /// One command as the person sees it and as a yes gives it back, letter for letter.
 #[derive(Debug, Clone, Copy)]
@@ -35,6 +48,8 @@ struct Words {
     leave: &'static str,
     allowed: &'static str,
     refused: &'static str,
+    done: &'static str,
+    failed: &'static str,
 }
 
 const KOREAN: Words = Words {
@@ -43,8 +58,10 @@ const KOREAN: Words = Words {
     folder: "폴더",
     run: "실행",
     leave: "안 함",
-    allowed: "**실행을 고르셨습니다.** 세션이 확인한 뒤 한 번 실행하고 결과를 알려 드립니다.",
+    allowed: "**실행을 고르셨습니다.** 세션이 확인하고 한 번 실행합니다. 끝나면 이 줄이 바뀝니다.",
     refused: "**실행하지 않습니다.**",
+    done: "**실행했습니다.** 결과는 이 대화에 있습니다.",
+    failed: "**실행하지 못했습니다.** 이유는 이 대화에 있습니다.",
 };
 
 const ENGLISH: Words = Words {
@@ -53,8 +70,10 @@ const ENGLISH: Words = Words {
     folder: "Folder",
     run: "Run",
     leave: "Don't run",
-    allowed: "**Run was chosen.** If the answer is the owner's, the session runs it once and reports the result.",
+    allowed: "**Run was chosen.** If the answer is the owner's, the session runs it once. This line then changes.",
     refused: "**It will not run.**",
+    done: "**It ran.** The result is in this conversation.",
+    failed: "**It did not run.** The reason is in this conversation.",
 };
 
 impl Words {
@@ -121,7 +140,7 @@ impl Request<'_> {
         let components = json!([
             {"id": "root", "component": "Message", "children": ["box"]},
             {"id": "box", "component": "Container", "accentColor": RED,
-                "children": ["pending", "yes", "no", "note", "command", "place", "open"]},
+                "children": ["pending", "yes", "no", "ran", "stopped", "note", "command", "place", "open"]},
             {"id":"pending","component":"Show","matches":{"@path":"/answer"},"children":["question"]},
             text("question", format!("**{}**", words.question)),
             text("note", note.to_owned()),
@@ -135,6 +154,10 @@ impl Request<'_> {
             text("allowed", words.allowed.to_owned()),
             answered("no", NO, "refused"),
             text("refused", words.refused.to_owned()),
+            answered("ran", DONE, "done"),
+            text("done", words.done.to_owned()),
+            answered("stopped", FAILED, "failed"),
+            text("failed", words.failed.to_owned()),
         ]);
         let messages = json!([{"version": "1.0", "createSurface": {
             "surfaceId": id, "catalogId": catalog().id(),

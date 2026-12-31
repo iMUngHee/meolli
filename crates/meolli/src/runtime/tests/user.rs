@@ -134,9 +134,17 @@ fn a_room_takes_a_question_and_its_result_from_outside() {
         })
     });
     harness.delivered(harness.mail(HELPER, &address, "It is done."));
-    assert!(harness.shows(room, "It is done."));
-    harness.world.say(room, "thanks");
-    received_by(&harness, "thanks", AGENT);
+    let result = harness.find(room, "It is done.").unwrap();
+    harness.world.say(room, "thanks, @helper");
+    received_by(&harness, "thanks, @helper", AGENT);
+    for (message, text) in [(card, "why this one?"), (result, "and the rest?")] {
+        harness.world.reply(room, message, text);
+        received_by(&harness, text, HELPER);
+    }
+    harness.roster("agent live\nhelper gone");
+    harness.world.reply(room, result, "still there?");
+    received_by(&harness, "still there?", AGENT);
+    harness.roster("agent live\nhelper live");
 
     harness.refused(harness.mail(HELPER, &format!("back-{address}"), "Bye."));
     harness.delivered(harness.mail(AGENT, &format!("back-{address}"), "Bye."));

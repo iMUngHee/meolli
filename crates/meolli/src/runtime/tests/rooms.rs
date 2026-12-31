@@ -201,7 +201,7 @@ fn a_click_for_an_ended_session_does_not_vanish() {
     let control = harness.control(message);
     harness.world.click(HOME, message, &control);
     harness.until("the person learns it", || {
-        harness.shows(HOME, "The session that made this screen is gone")
+        harness.shows(HOME, "agent 세션이 끝나 선택이 전달되지 않았습니다.")
     });
     assert!(!harness.received("meolli action"));
 }

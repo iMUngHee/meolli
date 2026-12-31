@@ -197,7 +197,8 @@ impl Bridge {
                     store.finish_relay_mail(result.link.seq, "sent", now_ms()?, None)?;
                 }
                 Status::Rejected => {
-                    reject(store, surfaces, &result)?;
+                    let lang = Language::owner(store, discord.dm_owner())?;
+                    reject(store, surfaces, lang, &result)?;
                 }
                 Status::Deferred => {
                     let asked = result.retry_after_ms.map(Duration::from_millis);
@@ -260,7 +261,8 @@ impl Bridge {
                     && self.ended(owner)?
                 {
                     surfaces.retire(store, &surface_key(owner, &queued.place, name))?;
-                    store.refuse_record(&queued.origin, &owner_gone(queued))?;
+                    let lang = Language::owner(store, discord.dm_owner())?;
+                    store.refuse_record(&queued.origin, &owner_gone(lang, owner, queued))?;
                     return Ok(());
                 }
                 (vec![owner.to_owned()], None)
@@ -289,12 +291,8 @@ impl Bridge {
         };
         if let Some(room) = room.as_ref().filter(|_| !diagnostic(queued)) {
             let members = eligible(store, room, queued)?;
-            // A press belongs to the card's session, which may have asked from outside.
-            let has_asked = |name: &str| {
-                !room.closed
-                    && queued.body["surface"].is_string()
-                    && surfaces.has_live(name, &room.place)
-            };
+            // A press and a reply belong to the card's session, which may have asked from outside.
+            let has_asked = |name: &str| !room.closed && surfaces.has_live(name, &room.place);
             if !receivers
                 .iter()
                 .all(|name| members.contains(name) || has_asked(name))
@@ -392,10 +390,14 @@ impl Bridge {
             Some(alias) => vec![alias.as_str()],
             None => mentions(queued.body["text"].as_str().unwrap_or_default(), &names),
         };
+        let is_guest = |name: &str| {
+            let runs = |s: &Session| s.name == name && s.presence != Presence::Gone;
+            surfaces.has_live(name, &room.place) && sessions.iter().any(runs)
+        };
         let (mut selected, missing): (Vec<_>, Vec<_>) = targets
             .into_iter()
             .map(str::to_owned)
-            .partition(|name| members.contains(name));
+            .partition(|name| members.contains(name) || (reply.is_some() && is_guest(name)));
         let broadcast = selected.is_empty();
         if !missing.is_empty() {
             let lang = Language::owner(store, discord.dm_owner())?;
@@ -764,7 +766,12 @@ fn deliver_one(
 }
 
 /// Settles mail that pager refused.
-fn reject(store: &mut Store, surfaces: &Surfaces, result: &RelayResult) -> Result<()> {
+fn reject(
+    store: &mut Store,
+    surfaces: &Surfaces,
+    lang: Language,
+    result: &RelayResult,
+) -> Result<()> {
     let sequence = result.link.seq;
     tracing::warn!(sequence, "pager refused delivery to the requested alias");
     if let Some(action) = store.relay_source(sequence)?
@@ -772,7 +779,7 @@ fn reject(store: &mut Store, surfaces: &Surfaces, result: &RelayResult) -> Resul
             (action.body["to"].as_str(), action.body["surface"].as_str())
     {
         surfaces.retire(store, &surface_key(owner, &action.place, name))?;
-        store.post_notice(&owner_gone(&action))?;
+        store.post_notice(&owner_gone(lang, owner, &action))?;
     }
     store.finish_relay_mail(sequence, "rejected", now_ms()?, result.reason.as_deref())?;
     Ok(())
@@ -787,11 +794,14 @@ fn surface_key(owner: &str, place: &str, name: &str) -> SurfaceKey {
 }
 
 /// Tells a person that their click or input has no receiver any more.
-fn owner_gone(action: &Queued) -> Notice {
+fn owner_gone(lang: Language, owner: &str, action: &Queued) -> Notice {
     Notice {
         origin: format!("owner-gone:{}", action.origin),
         place: action.place.clone(),
-        text: "The session that made this screen is gone, so your input did not arrive.".into(),
+        text: lang.pick(
+            format!("{owner} 세션이 끝나 선택이 전달되지 않았습니다."),
+            format!("{owner} has ended, so your choice did not arrive."),
+        ),
     }
 }
 

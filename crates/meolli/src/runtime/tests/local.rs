@@ -47,7 +47,13 @@ fn a_tab_changes_although_its_session_is_gone() {
     // Mail that was sent later has arrived, so nothing about the press is on its way.
     harness.settle();
     assert_eq!(harness.inbox().len(), before + 1);
-    assert!(!harness.shows(HOME, "is gone"));
+    assert!(!harness.shows(HOME, "전달되지 않았습니다"));
+}
+
+/// The first button in the last row of an approval card.
+fn run_button(card: &Value) -> String {
+    let row = card[0]["components"].as_array().unwrap().last().unwrap();
+    row["components"][0]["custom_id"].as_str().unwrap().into()
 }
 
 #[test]
@@ -64,11 +70,7 @@ fn an_approval_shows_its_answer_at_once_and_reaches_the_session_once() {
     let message = harness.find(HOME, command).unwrap();
     let posts = harness.world.posts(HOME);
     let (_, body) = posts.iter().find(|(id, _)| *id == message).unwrap();
-    let row = body[0]["components"].as_array().unwrap().last().unwrap();
-    let run = row["components"][0]["custom_id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let run = run_button(body);
     let click = harness.world.click(HOME, message, &run);
     let answered = answer(&harness, click);
     assert_eq!(answered["type"], 7);
@@ -115,6 +117,42 @@ fn an_approval_shows_its_answer_at_once_and_reaches_the_session_once() {
         event["action"]["context"],
         json!({"command": command, "target": "me/site", "folder": "/work/site"})
     );
+}
+
+#[test]
+fn an_approval_says_on_its_card_what_came_of_it() {
+    let harness = Harness::started();
+    for (id, outcome, shown) in [
+        ("approval_1", "done", "**It ran.**"),
+        ("approval_2", "failed", "**It did not run.**"),
+    ] {
+        let request = crate::approval::Request {
+            command: id,
+            target: "me/site",
+            folder: "/work/site",
+            note: "Three commits are lost.",
+        };
+        harness.delivered(harness.mail(AGENT, "home", &request.card(id).unwrap()));
+        let card = harness.find(HOME, "Run this command once?").unwrap();
+        let posts = harness.world.posts(HOME);
+        let (_, body) = posts.iter().find(|(id, _)| *id == card).unwrap();
+        harness.world.click(HOME, card, &run_button(body));
+        harness.until("the card shows the choice", || {
+            harness.find(HOME, "Run was chosen.") == Some(card)
+        });
+        let next = crate::approval::next(id);
+        let block = next.lines().find(|line| line.contains("<a2ui-json>"));
+        let block = block
+            .unwrap()
+            .replace("\"done\"", &format!("\"{outcome}\""));
+        let report = format!("What came of {id}.");
+        harness.delivered(harness.mail(AGENT, "home", &format!("{report}\n{block}")));
+        harness.until("the card shows the outcome", || {
+            harness.find(HOME, shown) == Some(card)
+        });
+        assert!(!harness.shows(HOME, "Run was chosen."));
+        assert!(harness.shows(HOME, &report));
+    }
 }
 
 #[test]

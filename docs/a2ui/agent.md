@@ -132,7 +132,7 @@ The skill is regenerated whenever the catalog changes, and its examples are vali
 - `meolli check` reads a message body from a file or standard input, splits it into text and `<a2ui-json>` parts (F-AGT-07), validates each block with the core in agent mode with strict validation and unknown surfaces assumed to exist (F-AGT-09, F-AGT-63), checks the Discord limits that need no surface state (slot rules, lengths, text parts within 5 messages), and prints any errors in the formats below. Exit status 0 means every part passed. Ownership and cross-message state are checked by the running meolli, which reports back through the same formats.
 - `meolli send <pager address> [body]` runs the same check and, only if it passes, hands the body to `pager send`. The skill tells the session to use it, so a malformed surface never leaves the session.
 
-- `meolli approve <pager address> --target <what it changes> --note <what is lost>` reads a command from standard input, builds the card that asks for it, sends it the same way and prints how to tell a yes ([relay-peer.md](../pager/relay-peer.md#approving-one-command)).
+- `meolli approve <pager address> --target <what it changes> --note <what is lost>` reads a command from standard input, builds the card that asks for it, sends it the same way and prints how to tell a yes and how to show on the card what came of it ([relay-peer.md](../pager/relay-peer.md#approving-one-command)).
 
 ## Text formats sent to the session
 

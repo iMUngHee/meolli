@@ -1012,7 +1012,9 @@ fn a_surface_whose_session_is_gone_is_disabled() {
     harness
         .world
         .click(HOME, message, &harness.control(message));
-    harness.until("the person is told", || harness.shows(HOME, "is gone"));
+    harness.until("the person is told", || {
+        harness.shows(HOME, "agent 세션이 끝나 선택이 전달되지 않았습니다.")
+    });
     harness.until("the controls are disabled", || {
         let posts = harness.world.posts(HOME);
         let (_, body) = posts.iter().find(|(id, _)| *id == message).unwrap();

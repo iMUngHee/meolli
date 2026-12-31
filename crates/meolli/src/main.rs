@@ -219,8 +219,9 @@ fn run(app: App) -> Result<(), Box<dyn Error>> {
                 folder: &folder,
                 note: &note,
             };
-            send(&address, &request.card(&approval::new_id()?)?)?;
-            println!("{}", approval::NEXT);
+            let id = approval::new_id()?;
+            send(&address, &request.card(&id)?)?;
+            println!("{}", approval::next(&id));
         }
         App::Skill {
             command: Skill::Install,

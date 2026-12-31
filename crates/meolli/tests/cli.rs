@@ -247,6 +247,10 @@ fn an_approval_card_shows_the_command_and_gives_the_same_letters_back() {
             .unwrap();
         let messages: Value = serde_json::from_str(body.lines().next().unwrap()).unwrap();
         let surface = &messages[0]["createSurface"];
+        let id = surface["surfaceId"].as_str().unwrap();
+        assert!(body.contains(&format!(
+            r#"{{"surfaceId":"{id}","path":"/answer","value":"done"}}"#
+        )));
         ids.push(surface["surfaceId"].clone());
         let component = |id: &str| {
             let all = surface["components"].as_array().unwrap();
