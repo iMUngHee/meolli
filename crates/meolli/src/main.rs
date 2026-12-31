@@ -48,6 +48,7 @@ enum App {
     /// The command comes from standard input. The card shows it letter for letter, and the press
     /// brings the session `meolli action "approve"` or `"decline"` with the same letters.
     Approve {
+        /// Where to ask. `user@discord` is the conversation where the owner last wrote.
         address: String,
         /// What the command changes, such as `owner/repository`.
         #[arg(long, allow_hyphen_values = true)]
@@ -202,7 +203,7 @@ fn run(app: App) -> Result<(), Box<dyn Error>> {
             note,
         } => {
             if address.strip_suffix("@discord").is_none_or(str::is_empty) {
-                return Err("a card needs a Discord address, such as home@discord".into());
+                return Err("a card needs a Discord address, such as user@discord".into());
             }
             let folder = match folder {
                 Some(folder) => folder,

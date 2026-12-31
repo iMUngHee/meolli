@@ -483,6 +483,13 @@ impl Surfaces {
         Ok(())
     }
 
+    /// Whether a session has a surface in a place that still takes presses.
+    pub(super) fn has_live(&self, owner: &str, place: &str) -> bool {
+        self.board().iter().any(|(scope, live)| {
+            scope.owner == owner && scope.place == place && live.saved.snapshot.is_some()
+        })
+    }
+
     /// Ends a departing member's surfaces, or every surface when the room closes.
     pub(super) fn end_place(
         &self,

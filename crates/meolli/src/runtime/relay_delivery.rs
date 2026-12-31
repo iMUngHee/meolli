@@ -2,8 +2,9 @@
 
 use meolli_a2ui::A2uiError;
 use meolli_agent::{RawPart, error_notice, local_error, mail_error, mail_refusal, unwrap};
-use meolli_discord::{DiscordClient, Error as DiscordError, Snowflake};
+use meolli_discord::{ChannelKind, DiscordClient, Error as DiscordError, Snowflake};
 use meolli_discord_render::{SendMarker, render_plain_text, split_plain_text};
+use meolli_relay::{Pager, Presence};
 use meolli_store::{DispatchCommit, IncomingPosition, Notice, Record, ReplyState, Store};
 use serde_json::{Value, json};
 
@@ -16,6 +17,7 @@ use super::{Result, now_ms, refused};
 const BATCH: u32 = 8;
 
 pub(super) struct Delivery<'a> {
+    pub pager: &'a Pager,
     pub position: &'a IncomingPosition,
     pub from: Option<&'a str>,
     pub place: Snowflake,
@@ -208,7 +210,9 @@ fn deliver_text(
     if let Some(from) = delivery.from.filter(|from| is_alias(from))
         && !chunks.is_empty()
     {
-        store.bind_thread(&delivery.place.to_string(), from)?;
+        if takes_part(discord, store, delivery, from)? {
+            store.bind_thread(&delivery.place.to_string(), from)?;
+        }
         if let Some(room) = store.room(&delivery.place.to_string())?
             && !room.closed
             && let Err(error) =
@@ -218,6 +222,36 @@ fn deliver_text(
         }
     }
     Ok(())
+}
+
+/// Whether later messages in a place go to a session that just wrote there. One that only came
+/// by, as with a card, leaves the thread to the session that the person talks with, as long as
+/// that one runs.
+fn takes_part(
+    discord: &DiscordClient,
+    store: &Store,
+    delivery: &Delivery<'_>,
+    session: &str,
+) -> Result<bool> {
+    let (place, address) = (delivery.place, format!("c{}", delivery.place));
+    let partner = match store.thread_receiver(&place.to_string())? {
+        Some(bound) => Some(bound),
+        None => store.last_receiver_in(&address)?,
+    };
+    let Some(partner) = partner.filter(|partner| partner != session) else {
+        return Ok(true);
+    };
+    if store.was_addressed(&address, session)?
+        || discord.verify_place(place)? == ChannelKind::DirectMessage
+    {
+        return Ok(true);
+    }
+    // A roster that cannot be read does not say that anyone has ended.
+    Ok(delivery.pager.sessions().is_ok_and(|sessions| {
+        !sessions
+            .iter()
+            .any(|one| one.name == partner && one.presence != Presence::Gone)
+    }))
 }
 
 /// Posts a text of meolli's own once per origin and returns its message, or None when Discord

@@ -144,6 +144,8 @@ struct Guild {
     channels: BTreeMap<u64, (u8, String)>,
     /// Channels of another server.
     foreign: BTreeSet<u64>,
+    /// Channels with the readers of the home channel. Everyone in the server reads the others.
+    like_home: BTreeSet<u64>,
     /// Each thread with its channel.
     threads: BTreeMap<u64, u64>,
     /// The threads that are private.
@@ -183,6 +185,7 @@ impl Default for Guild {
         Self {
             channels: BTreeMap::from([(ELSEWHERE, (0, "elsewhere".into()))]),
             foreign: BTreeSet::new(),
+            like_home: BTreeSet::new(),
             threads: BTreeMap::new(),
             private: BTreeSet::new(),
             archived: BTreeSet::new(),
@@ -321,6 +324,11 @@ impl World {
     /// Creates a channel of a Discord type without telling the service.
     pub fn add_channel(&self, id: u64, kind: u8, name: &str) {
         self.state().channels.insert(id, (kind, name.into()));
+    }
+
+    /// Gives a channel the readers of the home channel.
+    pub fn restrict_channel(&self, id: u64) {
+        self.state().like_home.insert(id);
     }
 
     /// Creates a channel in another server that the bot can see.
@@ -773,28 +781,37 @@ impl Guild {
             || self.channels.contains_key(&place)
     }
 
+    fn home_overwrites(&self) -> Vec<Value> {
+        let deny = if self.public { "0" } else { VIEW_CHANNEL };
+        let everyone = json!({"id":GUILD.to_string(),"type":0,"allow":"0","deny":deny});
+        let viewer = self.viewer.map(|(kind, viewer)| {
+            json!({"id":viewer.to_string(),"type":kind,"allow":VIEW_CHANNEL,"deny":"0"})
+        });
+        std::iter::once(everyone).chain(viewer).collect()
+    }
+
     fn channel(&self, id: u64) -> Option<Value> {
         if id == HOME {
-            let deny = if self.public { "0" } else { VIEW_CHANNEL };
-            let mut overwrites =
-                vec![json!({"id":GUILD.to_string(),"type":0,"allow":"0","deny":deny})];
-            if let Some((kind, viewer)) = self.viewer {
-                overwrites.push(
-                    json!({"id":viewer.to_string(),"type":kind,"allow":VIEW_CHANNEL,"deny":"0"}),
-                );
-            }
             Some(self.looks(
                 "channel",
                 json!({"id":id.to_string(),"guild_id":GUILD.to_string(),"type":0,
                     "name":"meolli","topic":format!("Managed by meolli for bot {BOT}"),
-                    "permission_overwrites":overwrites}),
+                    "permission_overwrites":self.home_overwrites()}),
             ))
         } else if let Some(user) = recipient(id) {
             Some(json!({"id":id.to_string(),"type":1,"recipients":[person(user)]}))
         } else if self.foreign.contains(&id) {
             Some(json!({"id":id.to_string(),"guild_id":"99","type":0,"name":"foreign"}))
         } else if let Some((kind, name)) = self.channels.get(&id) {
-            Some(json!({"id":id.to_string(),"guild_id":GUILD.to_string(),"type":kind,"name":name}))
+            let overwrites = if self.like_home.contains(&id) {
+                self.home_overwrites()
+            } else {
+                Vec::new()
+            };
+            Some(
+                json!({"id":id.to_string(),"guild_id":GUILD.to_string(),"type":kind,"name":name,
+                "permission_overwrites":overwrites}),
+            )
         } else {
             self.threads.contains_key(&id).then(|| self.thread(id))
         }

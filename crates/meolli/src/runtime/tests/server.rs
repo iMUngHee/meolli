@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use meolli_discord_fake::world::{ELSEWHERE, Fault, HOME, PERSON, direct};
 
-use super::{AGENT, HELPER, Harness};
+use super::{AGENT, HELPER, Harness, create};
 
 const FORUM: u64 = 31;
 const VOICE: u64 = 32;
@@ -185,6 +185,8 @@ fn a_room_closes_with_the_server_around_it() {
         });
     };
     let room = open(&harness);
+    harness.delivered(harness.mail(AGENT, &format!("c{room}"), &create("card")));
+    let card = harness.find(room, "card is open").unwrap();
     harness.stop();
     harness.whole = false;
     harness.start();
@@ -198,6 +200,10 @@ fn a_room_closes_with_the_server_around_it() {
     harness.whole = true;
     harness.start();
     rejected(&harness, &format!("c{room}"));
+    let control = harness.control_in(room, card);
+    harness.world.click(room, card, &control);
+    harness.settle();
+    assert!(!harness.received("meolli action"));
     open(&harness);
     harness.stop();
     harness.whole = false;

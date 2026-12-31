@@ -289,7 +289,16 @@ impl Bridge {
         };
         if let Some(room) = room.as_ref().filter(|_| !diagnostic(queued)) {
             let members = eligible(store, room, queued)?;
-            if !receivers.iter().all(|name| members.contains(name)) {
+            // A press belongs to the card's session, which may have asked from outside.
+            let has_asked = |name: &str| {
+                !room.closed
+                    && queued.body["surface"].is_string()
+                    && surfaces.has_live(name, &room.place)
+            };
+            if !receivers
+                .iter()
+                .all(|name| members.contains(name) || has_asked(name))
+            {
                 let lang = Language::owner(store, discord.dm_owner())?;
                 let left = lang.pick(
                     "이 세션은 방을 나갔습니다.",
@@ -685,7 +694,8 @@ fn deliver_one(
         record.to.as_str(),
         record.body.as_str(),
     );
-    let delivered = destination(pager, store, discord, position, addressed).and_then(|found| {
+    let found = destination(pager, store, discord, surfaces, position, addressed);
+    let delivered = found.and_then(|found| {
         let (place, closing) = match found {
             Destination::Place(place) => (place, false),
             Destination::Closing(place) => (place, true),
@@ -702,6 +712,7 @@ fn deliver_one(
             store,
             surfaces,
             &Delivery {
+                pager,
                 position,
                 from: record.from.as_deref(),
                 place,

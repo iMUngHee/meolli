@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use super::relay::{is_alias, project, thread_title, thread_under};
 use super::relay_delivery::{resolve_place, send_text};
+use super::surface::Surfaces;
 use super::words::Language;
 use super::{Result, now_ms};
 
@@ -34,6 +35,7 @@ pub(super) fn destination(
     pager: &Pager,
     store: &mut Store,
     discord: &DiscordClient,
+    surfaces: &Surfaces,
     position: &IncomingPosition,
     (from, to, body): (Option<&str>, &str, &str),
 ) -> Result<Destination> {
@@ -78,6 +80,9 @@ pub(super) fn destination(
         };
         return enter(session, store, discord, position, owner, channel);
     }
+    if to == "user" {
+        return Ok(Destination::Place(where_the_user_is(store, discord)?));
+    }
     let (closing, address) = to
         .strip_prefix("back-")
         .map_or((false, to), |address| (true, address));
@@ -86,7 +91,12 @@ pub(super) fn destination(
         && let Some(room) = store.room(&place.to_string())?
     {
         let members = store.room_members(&room.place, None)?;
-        if !members.iter().any(|name| Some(name.as_str()) == from) {
+        let is_member = members.iter().any(|name| Some(name.as_str()) == from);
+        // A session that asked the user something here may say what came of the answer.
+        let has_asked = !closing
+            && !room.closed
+            && from.is_some_and(|name| surfaces.has_live(name, &room.place));
+        if !is_member && !has_asked {
             return if closing && store.relay_part_done(position, 1)? {
                 Ok(Destination::Done)
             } else if room.closed {
@@ -115,6 +125,32 @@ pub(super) fn destination(
         return refused("unknown Discord destination".into());
     }
     Ok(Destination::Place(resolve_place(discord, to)?))
+}
+
+/// The conversation where the user last wrote, whichever session they wrote to. The home channel
+/// takes its place when meolli cannot reach it or when others can read along.
+fn where_the_user_is(store: &Store, discord: &DiscordClient) -> Result<Snowflake> {
+    let last = match discord.dm_owner() {
+        Some(user) => store.last_conversation(&user.to_string())?,
+        None => None,
+    };
+    let last = last.and_then(|address| address.strip_prefix('c')?.parse::<Snowflake>().ok());
+    if let Some(last) = last
+        && store
+            .room(&last.to_string())?
+            .is_none_or(|room| !room.closed)
+    {
+        match discord
+            .verify_again(last)
+            .and_then(|_| discord.is_private_as_home(last))
+        {
+            Ok(true) => return Ok(last),
+            Ok(false) => {}
+            Err(error) if error.is_refusal() => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    resolve_place(discord, "home")
 }
 
 /// Joins only an existing room. Ordinary mail to its thread never opts the sender in.
@@ -305,7 +341,7 @@ pub(super) fn prune(
     sessions: &[Session],
     store: &mut Store,
     discord: &DiscordClient,
-    surfaces: &super::surface::Surfaces,
+    surfaces: &Surfaces,
     room: &Room,
 ) -> Result<Option<String>> {
     let members = store.room_members(&room.place, None)?;
@@ -315,7 +351,9 @@ pub(super) fn prune(
             .iter()
             .any(|s| s.name == name && s.presence == meolli_relay::Presence::Gone)
         {
-            surfaces.end_place(store, discord, room.place.parse()?, Some(&name))?;
+            // The last one takes the cards of sessions outside the room along.
+            let ending = (remaining > 1).then_some(name.as_str());
+            surfaces.end_place(store, discord, room.place.parse()?, ending)?;
             if remaining == 1 {
                 close(store, discord, room)?;
                 return Ok(Some(name));

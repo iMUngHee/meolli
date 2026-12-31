@@ -67,9 +67,9 @@ const RULES: &str = r"## Sending and receiving
 
 - Before a command that needs your user's approval, such as a force push, send a card
   (`meolli approve --help`). One press allows it once. Never run it to see if a hook refuses.
-  If one has refused and printed a `meolli approve` line, send that, changing only address
-  and note. The press must be newer than that refusal.
-- The address is where they last wrote, or `home@discord`.
+  If one has refused and printed a `meolli approve` line, send that, changing only the note.
+  An older press does not count.
+- `user@discord` is where they last wrote. Other cards that ask go there too.
 ";
 
 const COMPOSING: &str = r#"

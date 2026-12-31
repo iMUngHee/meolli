@@ -14,7 +14,7 @@ const MARK: &str = "meolli room: your user ";
 
 impl Harness {
     /// Opens a session's room and returns its thread.
-    fn room(&self, session: &str, text: &str) -> u64 {
+    pub(super) fn room(&self, session: &str, text: &str) -> u64 {
         self.delivered(self.mail(session, "away", text));
         self.world
             .threads()
@@ -39,7 +39,7 @@ impl Harness {
         self.quoted(text)["body"].as_str().unwrap().contains(MARK)
     }
 
-    fn refused(&self, seq: usize) {
+    pub(super) fn refused(&self, seq: usize) {
         self.until(&format!("mail {seq} has a result"), || {
             self.status(seq).is_some()
         });

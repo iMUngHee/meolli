@@ -3,7 +3,7 @@
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{MutexGuard, PoisonError};
 
 use reqwest::Method;
@@ -232,6 +232,29 @@ impl DiscordClient {
     /// As [`verify_place`](Self::verify_place), when the place is not known yet.
     pub fn is_at_home(&self, id: Snowflake) -> Result<bool, Error> {
         Ok(self.known(id).map_or_else(|| self.serve(id), Ok)?.at_home)
+    }
+
+    /// Whether nobody can read a place who cannot read the home channel.
+    ///
+    /// # Errors
+    /// As [`verify_place`](Self::verify_place).
+    pub fn is_private_as_home(&self, id: Snowflake) -> Result<bool, Error> {
+        #[derive(Deserialize)]
+        struct Rules {
+            permission_overwrites: Vec<Overwrite>,
+        }
+        let served = self.serve(id)?;
+        if served.at_home {
+            return Ok(true);
+        }
+        let views = |channel: Snowflake| -> Result<BTreeSet<_>, Error> {
+            let rules: Rules = self.get(&format!("/channels/{channel}"))?;
+            let views = rules.permission_overwrites.iter().map(Overwrite::view);
+            Ok(views
+                .filter(|(_, allows, denies)| *allows || *denies)
+                .collect())
+        };
+        Ok(views(served.channel)? == views(self.home_channel())?)
     }
 
     /// Whether a message in this place gets a thread of its own.

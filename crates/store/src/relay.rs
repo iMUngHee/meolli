@@ -187,6 +187,57 @@ impl Store {
             .optional()?)
     }
 
+    /// The address of the conversation where a person last wrote to a session.
+    ///
+    /// # Errors
+    /// A SQLite read failure.
+    pub fn last_conversation(&self, person: &str) -> Result<Option<String>, Error> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT json_extract(o.packet, '$.from') FROM relay_outgoing o
+                 JOIN records r ON r.origin = o.origin
+                 WHERE json_type(r.body, '$.text') = 'text' AND json_extract(r.body, '$.author_id') = ?1
+                 ORDER BY o.sequence DESC LIMIT 1",
+                [person],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    /// The alias that a person's words went to last in one conversation.
+    ///
+    /// # Errors
+    /// A SQLite read failure.
+    pub fn last_receiver_in(&self, address: &str) -> Result<Option<String>, Error> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT json_extract(o.packet, '$.to') FROM relay_outgoing o
+                 JOIN records r ON r.origin = o.origin
+                 WHERE json_extract(o.packet, '$.from') = ?1 AND json_type(r.body, '$.text') = 'text'
+                 ORDER BY o.sequence DESC LIMIT 1",
+                [address],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Whether a person ever wrote to a session in a conversation. A press is no writing.
+    ///
+    /// # Errors
+    /// A SQLite read failure.
+    pub fn was_addressed(&self, address: &str, alias: &str) -> Result<bool, Error> {
+        Ok(self.connection.query_row(
+            "SELECT EXISTS (SELECT 1 FROM relay_outgoing o
+             WHERE json_extract(o.packet, '$.from') = ?1 AND json_extract(o.packet, '$.to') = ?2
+             AND EXISTS (SELECT 1 FROM records r WHERE json_type(r.body, '$.text') = 'text'
+                 AND (r.origin = o.origin OR o.origin LIKE 'copy:%:' || r.origin)))",
+            [address, alias],
+            |row| row.get(0),
+        )?)
+    }
+
     /// Finds the record an outgoing sequence was made from.
     ///
     /// # Errors

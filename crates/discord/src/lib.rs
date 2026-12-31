@@ -802,6 +802,14 @@ pub(crate) struct Overwrite {
     deny: Permissions,
 }
 
+impl Overwrite {
+    /// Whose sight of the channel it settles, and whether it allows or denies it.
+    pub(crate) fn view(&self) -> (Snowflake, bool, bool) {
+        let views = |permissions: &Permissions| permissions.0 & VIEW_CHANNEL != 0;
+        (self.id, views(&self.allow), views(&self.deny))
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(try_from = "String")]
 struct Permissions(u64);

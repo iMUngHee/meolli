@@ -165,6 +165,29 @@ fn a_private_thread_belongs_to_the_opened_server_and_not_to_the_home_channel() {
 }
 
 #[test]
+fn a_place_is_private_when_it_has_no_more_readers_than_the_home_channel() {
+    let world = World::start().unwrap();
+    world.add_thread(70);
+    world.add_channel(80, 0, "project");
+    world.restrict_channel(80);
+    world.add_thread_in(80, 81);
+    world.add_thread_in(ELSEWHERE, 82);
+    let discord = client(&world, true);
+    let places = [
+        (HOME, true),
+        (70, true),
+        (80, true),
+        (81, true),
+        (ELSEWHERE, false),
+        (82, false),
+    ];
+    for (place, private) in places {
+        let found = discord.is_private_as_home(id(place)).unwrap();
+        assert_eq!(found, private, "{place}");
+    }
+}
+
+#[test]
 fn names_match_as_discord_writes_them() {
     assert!(same_name("Big Project", "big-project"));
     assert!(same_name("big_project", "big-project"));

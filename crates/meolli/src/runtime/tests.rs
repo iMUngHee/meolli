@@ -27,6 +27,7 @@ mod restarts;
 mod rooms;
 mod server;
 mod speakers;
+mod user;
 mod web;
 
 const PAGER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
