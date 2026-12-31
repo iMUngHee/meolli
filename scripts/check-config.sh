@@ -13,6 +13,7 @@ tool_versions() {
 	cargo deny --version
 	shellcheck --version | sed -n 2p
 	python3 --version
+	gosanja --version
 	gosanja adapter describe rust | head -n 1
 	node --version
 }

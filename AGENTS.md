@@ -44,7 +44,8 @@ Run once per machine, then once per clone where noted.
 | python3 with PyYAML | 3.11 or later (for `tomllib`) | system package, or `pip install pyyaml` |
 | Node.js | 24 or later | runs the tests and the build in `web/`; `npm ci --ignore-scripts` there, once per clone and after `web/package-lock.json` changes |
 | uv | any | runs `docs/checks/catalog.py` with pinned jsonschema |
-| gosanja and its Rust adapter | v0.8.0 | `git clone --branch v0.8.0 https://github.com/iMUngHee/gosanja /tmp/gosanja && cargo install --locked --root ~/.local --path /tmp/gosanja/crates/cli && cargo install --locked --root ~/.local --path /tmp/gosanja/adapters/rust`, with `~/.local/bin` on PATH; `gosanja adapter describe rust` must list the adapter |
+| gosanja and its Rust adapter | v0.11.0 | `git clone --branch v0.11.0 https://github.com/iMUngHee/gosanja /tmp/gosanja && cargo install --locked --root ~/.local --path /tmp/gosanja/crates/cli && cargo install --locked --root ~/.local --path /tmp/gosanja/adapters/rust`, with `~/.local/bin` on PATH; `gosanja --version` and `gosanja adapter describe rust` must both report 0.11.0 |
+| Extra Rust target for the full tier | same toolchain as the workspace | From the checkout, run `rustup target add x86_64-pc-windows-gnu` on Linux or macOS, or `rustup target add x86_64-unknown-linux-gnu` on Windows. The check indexes source for both targets without linking the other platform's binaries. |
 | pinned sources | the commits in `docs/sources.yaml` | `python3 scripts/sources.py fetch` (network, about 1 GB in `~/.cache/meolli/sources`) |
 | pre-push hook, per clone | — | `git config core.hooksPath .githooks` |
 
@@ -52,7 +53,7 @@ On Windows, run the scripts in Git Bash:
 
 - Rust needs a linker: the MSVC Build Tools, or MSYS2's `mingw64` GCC with `RUSTUP_TOOLCHAIN=1.100.0-x86_64-pc-windows-gnu`. Put `mingw64/bin` at the end of PATH, because it can hold a `python` without PyYAML.
 - Where `python3` only opens the Microsoft Store, the gate uses `python`. Do the same in the commands of this file, with `PYTHONUTF8=1` set.
-- `crate structure`, in the full tier, does not run: gosanja v0.8.0 does not handle Windows paths. Run the full tier on Linux or macOS before merging a change to the crates or their dependencies.
+- Run the full tier here too. gosanja normalizes Windows drive paths and uses `/` in snapshot paths. The Linux target covers the Unix modules that the Windows build leaves out.
 
 The fast tier runs the conformance harness against the pinned A2UI checkout, so the source cache must exist (`python3 scripts/sources.py fetch a2ui discord-openapi`). To run the harness alone: `MEOLLI_A2UI=$(python3 scripts/sources.py path a2ui) cargo nextest run -p meolli-a2ui --test conformance`.
 

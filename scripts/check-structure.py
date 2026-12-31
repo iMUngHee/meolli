@@ -2,17 +2,10 @@
 
 Usage: python3 scripts/check-structure.py
 
-Needs gosanja v0.8.0 and its Rust adapter on PATH (AGENTS.md, "Setup"). Indexes the working
-tree into a fresh snapshot with the base and syntax layers, validates it, runs
-`gosanja structure check`, and fails on:
-- a violation (exit 1) or an indeterminate result (exit 4), whatever its cause;
-- a base or syntax layer that is not present, or a failed-layer gap;
-- a forbidden unresolved reference or an undeclared package;
-- a Rust source in the working tree (tracked or not) that lies outside every workspace
-  package, outside the policy scope, or that the snapshot does not contain, unless
-  scripts/check-data/unindexed.tsv lists it; that file may list only files under a
-  package's tests/ directory and the modules of ONE_PLATFORM, each with a reason. Such a
-  module may be missing only where it is not compiled.
+Index the host and the other platform with the gosanja release in AGENTS.md. Both
+snapshots must validate. Only the combined check can tell whether the other build
+covers a file or range skipped by a platform condition. Each snapshot still needs
+both layers and the extra package and coverage checks below.
 """
 import json
 import os
@@ -24,16 +17,15 @@ import tomllib
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 UNINDEXED = os.path.join(ROOT, 'scripts', 'check-data', 'unindexed.tsv')
 LAYERS = ('base', 'syntax')
-# File names of modules that one platform compiles, and whether this one leaves them out.
-ONE_PLATFORM = {'windows.rs': os.name != 'nt', 'systemd.rs': os.name == 'nt'}
+VERSION = '0.11.0'
+OTHER_TARGET = 'x86_64-unknown-linux-gnu' if os.name == 'nt' else 'x86_64-pc-windows-gnu'
 
 
 def run(*args, **kw):
     try:
         return subprocess.run(args, cwd=ROOT, capture_output=True, text=True, **kw)
     except FileNotFoundError:
-        sys.exit(f'check-structure: {args[0]} is not on PATH; install gosanja v0.8.0 and its Rust adapter '
-                 '(AGENTS.md, "Setup")')
+        sys.exit(f'check-structure: {args[0]} is not on PATH. See AGENTS.md, "Setup".')
 
 
 def in_scope(path, patterns):
@@ -46,58 +38,43 @@ def sources():
     return sorted(p for p in set(listed.split('\0')) - deleted if p.endswith('.rs'))
 
 
-def main():
-    errors = []
-    meta = json.loads(run('cargo', 'metadata', '--no-deps', '--locked', '--offline',
-                          '--format-version', '1', check=True).stdout)
-    packages = [os.path.relpath(os.path.dirname(p['manifest_path']), ROOT).replace(os.sep, '/') + '/'
-                for p in meta['packages']]
-    policy = tomllib.load(open(os.path.join(ROOT, 'gosanja.toml'), 'rb'))
-    include, exclude = policy['scope'].get('include', []), policy['scope'].get('exclude', [])
+def check_tools():
+    engine = run('gosanja', '--version')
+    adapter = run('gosanja', 'adapter', 'describe', 'rust')
+    if (engine.returncode or engine.stdout.strip() != f'gosanja {VERSION}' or
+            adapter.returncode or json.loads(adapter.stdout).get('version') != VERSION):
+        sys.exit(f'check-structure: install gosanja v{VERSION} and its matching Rust adapter '
+                 f'(AGENTS.md, "Setup")\n{engine.stdout}{engine.stderr}{adapter.stdout}{adapter.stderr}')
 
-    exceptions = {}
-    if os.path.exists(UNINDEXED):
-        for n, line in enumerate(open(UNINDEXED), 1):
-            if not line.strip() or line.startswith('#'):
-                continue
-            path, _, reason = line.rstrip('\n').partition('\t')
-            in_tests = any(path.startswith(pkg + 'tests/') for pkg in packages)
-            name = path.rsplit('/', 1)[-1]
-            if not reason.strip():
-                errors.append(f'{UNINDEXED}:{n}: give a reason after a tab')
-            elif not in_tests and name not in ONE_PLATFORM:
-                errors.append(f'{UNINDEXED}:{n}: {path} is neither under a package tests/ directory nor one of '
-                              f'{", ".join(ONE_PLATFORM)}; only test support files and modules of one platform '
-                              'may stay out of the snapshot')
-            elif in_tests or ONE_PLATFORM[name]:
-                exceptions[path] = reason
 
-    with tempfile.TemporaryDirectory() as tmp:
-        snap = os.path.join(tmp, 'snapshot')
-        r = run('gosanja', 'index', '--root', ROOT, '--out', snap, '--layers', ','.join(LAYERS),
-                '--without-sources', '--without-structure-report')
-        if r.returncode:
-            sys.exit(f'check-structure: gosanja index failed (exit {r.returncode}); is gosanja v0.8.0 with its '
-                     f'Rust adapter installed (AGENTS.md, "Setup")?\n{r.stdout[-2000:]}{r.stderr[-2000:]}')
-        r = run('gosanja', 'validate', snap, '--root', ROOT)
-        if r.returncode:
-            sys.exit(f'check-structure: the snapshot does not validate:\n{r.stdout}{r.stderr}')
-        r = run('gosanja', 'structure', 'check', snap, '--format', 'json')
-        if r.returncode not in (0, 1, 4):
-            sys.exit(f'check-structure: gosanja structure check failed (exit {r.returncode}):\n{r.stderr}')
-        report = json.loads(r.stdout)
-        indexed = {json.loads(l)['path'] for l in open(os.path.join(snap, 'files.jsonl')) if l.strip()}
-        gaps = [json.loads(l) for l in open(os.path.join(snap, 'gaps.jsonl')) if l.strip()]
+def snapshot(path, target=None):
+    options = ['--target', target] if target else []
+    r = run('gosanja', 'index', '--root', ROOT, '--out', path, '--layers', ','.join(LAYERS),
+            '--without-sources', '--without-structure-report', *options)
+    if r.returncode:
+        sys.exit(f'check-structure: index failed for {target or "host"} (exit {r.returncode}). '
+                 f'Check target setup in AGENTS.md.\n{r.stdout[-2000:]}{r.stderr[-2000:]}')
+    r = run('gosanja', 'validate', path, '--root', ROOT)
+    if r.returncode:
+        sys.exit(f'check-structure: the snapshot does not validate:\n{r.stdout}{r.stderr}')
 
+
+def inspect_snapshot(snap, errors):
+    # --also only emits text. The per-build JSON exposes stricter checks, but
+    # its holds (exit 4) are provisional until gosanja compares both builds.
+    r = run('gosanja', 'structure', 'check', snap, '--format', 'json')
+    if r.returncode not in (0, 1, 4):
+        sys.exit(f'check-structure: gosanja structure check failed (exit {r.returncode}):\n{r.stderr}')
     if r.returncode == 1:
-        errors.append('gosanja reports a violation (exit 1)')
-    if r.returncode == 4:
-        errors.append('gosanja holds a judgment for lack of evidence (exit 4); an indeterminate result fails here')
+        errors.append(f'gosanja reports a violation in {snap}')
+    report = json.loads(r.stdout)
+    with open(os.path.join(snap, 'gaps.jsonl'), encoding='utf-8') as stream:
+        gaps = (json.loads(line) for line in stream if line.strip())
+        errors += [f'failed layer: {json.dumps(g)}' for g in gaps if g.get('gap') == 'failed-layer']
     for scope in report['inputs']['current']['scopes']:
         for layer in LAYERS:
             if scope['layers'].get(layer) != 'present':
                 errors.append(f'layer {layer} is {scope["layers"].get(layer)!r} in the snapshot, not present')
-    errors += [f'failed layer: {json.dumps(g)}' for g in gaps if g.get('gap') == 'failed-layer']
     for rule in report['rules']:
         for v in rule.get('violations', []):
             site = (v.get('sites') or [{}])[0]
@@ -109,13 +86,53 @@ def main():
         for d in ws.get('unresolved-external', []):
             if d.get('forbidden'):
                 errors.append(f'forbidden unresolved reference {d["site"]["file"]}:{d["site"]["line"]} {d["from"]} -> {d["to"]}')
-        for h in ws.get('holds', []):
-            errors.append(f'held: {json.dumps(h)}')
         for u in ws.get('undeclared-packages', []):
             errors.append(f'undeclared package {u["site"]["file"]}:{u["site"]["line"]} {u["manager"]}:{u["name"]}')
         for note in rule['coverage'].get('notes', []):
             if note.get('reason') in ('unassigned-file', 'overlapping-groups', 'empty-group'):
                 errors.append(f'{note["reason"]}: {json.dumps(note)}')
+
+    with open(os.path.join(snap, 'files.jsonl'), encoding='utf-8') as stream:
+        return {json.loads(line)['path'] for line in stream if line.strip()}
+
+
+def check_builds(host, other, errors):
+    r = run('gosanja', 'structure', 'check', host, '--also', other)
+    if r.returncode:
+        errors.append(f'combined structure check failed (exit {r.returncode}):\n{r.stdout}{r.stderr}')
+    return inspect_snapshot(host, errors) | inspect_snapshot(other, errors)
+
+
+def main():
+    check_tools()
+    errors = []
+    meta = json.loads(run('cargo', 'metadata', '--no-deps', '--locked', '--offline',
+                          '--format-version', '1', check=True).stdout)
+    packages = [os.path.relpath(os.path.dirname(p['manifest_path']), ROOT).replace(os.sep, '/') + '/'
+                for p in meta['packages']]
+    policy = tomllib.load(open(os.path.join(ROOT, 'gosanja.toml'), 'rb'))
+    include, exclude = policy['scope'].get('include', []), policy['scope'].get('exclude', [])
+
+    exceptions = set()
+    if os.path.exists(UNINDEXED):
+        for n, line in enumerate(open(UNINDEXED), 1):
+            if not line.strip() or line.startswith('#'):
+                continue
+            path, _, reason = line.rstrip('\n').partition('\t')
+            in_tests = any(path.startswith(pkg + 'tests/') for pkg in packages)
+            if not reason.strip():
+                errors.append(f'{UNINDEXED}:{n}: give a reason after a tab')
+            elif not in_tests:
+                errors.append(f'{UNINDEXED}:{n}: {path} is outside a package tests/ directory')
+            else:
+                exceptions.add(path)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        host = os.path.join(tmp, 'host')
+        other = os.path.join(tmp, OTHER_TARGET)
+        snapshot(host)
+        snapshot(other, OTHER_TARGET)
+        indexed = check_builds(host, other, errors)
 
     for path in sources():
         if not any(path.startswith(pkg) for pkg in packages):
@@ -123,14 +140,13 @@ def main():
         elif not in_scope(path, include) or in_scope(path, exclude):
             errors.append(f'{path} is outside the gosanja.toml scope; keep [scope] covering every crate')
         elif path not in indexed and path not in exceptions:
-            errors.append(f'{path} is not in the snapshot; reach it through the module tree, or list a tests/ '
-                          'support file or a module another platform compiles in '
-                          'scripts/check-data/unindexed.tsv with its reason')
+            errors.append(f'{path} is absent from both snapshots; reach it through the module tree, or list a tests/ '
+                          'support file in scripts/check-data/unindexed.tsv with its reason')
     for e in errors:
         print(f'check-structure: {e}', file=sys.stderr)
     if errors:
         sys.exit(1)
-    print(f'check-structure: {len(indexed)} files indexed, no violation, nothing held')
+    print(f'check-structure: {len(indexed)} files indexed across two targets, no violation, nothing held')
 
 
 if __name__ == '__main__':
