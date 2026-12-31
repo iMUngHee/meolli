@@ -15,8 +15,8 @@ impl Harness {
     fn follow_work_in(&self, place: u64) -> u64 {
         self.plan(&work("1", &[("Launch", "ready")], &[]));
         self.world.say(place, "!board");
-        self.until("the card arrives", || self.shows(place, "## 할 일 1개"));
-        self.find(place, "## 할 일").unwrap()
+        self.until("the card arrives", || self.shows(place, "진행 0 · 대기 1"));
+        self.find(place, "## 질문").unwrap()
     }
 }
 
@@ -75,11 +75,11 @@ fn one_card_follows_the_work_also_through_a_restart() {
     ];
     harness.plan(&work("1", &first, &["Draw the logo", "Write the copy"]));
     harness.world.say(dm, "!board");
-    harness.until("the card arrives", || harness.shows(dm, "## 할 일 3개"));
-    let id = harness.find(dm, "## 할 일").unwrap();
+    harness.until("the card arrives", || harness.shows(dm, "## 질문"));
+    let id = harness.find(dm, "## 질문").unwrap();
     let card = harness.card(dm, id);
     let (title, rest) = card.split_once('\n').unwrap();
-    assert_eq!(title, "## 할 일 3개 · 진행 중 1개");
+    assert_eq!(title, "## 질문 1 · 멈춤 1 · 진행 1 · 대기 1");
     let (state, rest) = rest.split_once('\n').unwrap();
     assert!(state.starts_with("-# 마지막 변경 <t:"), "{state}");
     assert!(state.ends_with(":R> · 자동 갱신"), "{state}");
@@ -99,14 +99,16 @@ fn one_card_follows_the_work_also_through_a_restart() {
     let quiet = harness.quiet();
     harness.until("the change is read", || harness.quiet() > quiet + 1);
     harness.plan(&work("3", &first[..2], &["Launch"]));
-    harness.until("the card follows", || harness.shows(dm, "## 할 일 2개"));
+    harness.until("the card follows", || {
+        harness.shows(dm, "멈춤 1 · 진행 1 · 대기 0")
+    });
     assert_eq!(harness.edits(dm, id), 1);
 
     harness.stop();
     harness.plan(&work("4", &first[..1], &[]));
     harness.start();
     harness.until("the card is caught up", || {
-        harness.shows(dm, "## 할 일 1개")
+        harness.shows(dm, "멈춤 0 · 진행 1 · 대기 0")
     });
     assert_eq!(harness.world.posts(dm).len(), 1);
     assert_eq!(harness.edits(dm, id), 2);
@@ -119,18 +121,20 @@ fn the_card_moves_to_where_it_was_last_asked_for() {
     let dm = direct(PERSON);
     harness.plan(&work("1", &[("Launch", "ready")], &[]));
     harness.world.say(dm, "!board");
-    harness.until("the first card", || harness.shows(dm, "## 할 일 1개"));
-    let old = harness.find(dm, "## 할 일").unwrap();
+    harness.until("the first card", || harness.shows(dm, "진행 0 · 대기 1"));
+    let old = harness.find(dm, "## 질문").unwrap();
     let thread = harness.conversation("elsewhere");
     harness.world.say(thread, "!board");
-    harness.until("the second card", || harness.shows(thread, "## 할 일 1개"));
+    harness.until("the second card", || {
+        harness.shows(thread, "진행 0 · 대기 1")
+    });
     harness.until("the first card ends", || harness.shows(dm, "지난 현황판"));
-    let new = harness.find(thread, "## 할 일").unwrap();
+    let new = harness.find(thread, "## 질문").unwrap();
     let edits = harness.edits(dm, old);
 
     harness.plan(&work("2", &[], &["Launch"]));
     harness.until("the second card follows", || {
-        harness.shows(thread, "## 할 일 0개")
+        harness.shows(thread, "진행 0 · 대기 0")
     });
     assert_eq!(harness.edits(dm, old), edits);
 
@@ -164,16 +168,16 @@ fn a_missing_board_says_why_and_a_standing_one_says_so() {
     std::fs::remove_file(harness.path("old-gaebu")).unwrap();
     harness.plan(&work("1", &[("Launch", "ready")], &[]));
     harness.world.say(dm, "!board");
-    harness.until("the card", || harness.shows(dm, "## 할 일 1개"));
+    harness.until("the card", || harness.shows(dm, "진행 0 · 대기 1"));
     std::fs::write(harness.path("old-gaebu"), "").unwrap();
     harness.plan(&work("2", &[], &[]));
     harness.within(Duration::from_secs(40), "the card stands still", || {
         harness.shows(dm, "갱신이 멈췄습니다")
     });
-    assert!(harness.shows(dm, "## 할 일 1개"));
+    assert!(harness.shows(dm, "진행 0 · 대기 1"));
     std::fs::remove_file(harness.path("old-gaebu")).unwrap();
     harness.within(Duration::from_secs(40), "the card follows again", || {
-        harness.shows(dm, "## 할 일 0개")
+        harness.shows(dm, "진행 0 · 대기 0")
     });
     assert!(!harness.shows(dm, "갱신이 멈췄습니다"));
 }
@@ -190,7 +194,9 @@ fn a_refused_edit_is_tried_again() {
             .fault(Fault::refuse("PATCH", &route, status, code).times(1));
     }
     harness.plan(&work("2", &[], &["Launch"]));
-    harness.until("the card catches up", || harness.shows(dm, "## 할 일 0개"));
+    harness.until("the card catches up", || {
+        harness.shows(dm, "진행 0 · 대기 0")
+    });
     assert_eq!(harness.edits(dm, id), 3);
 }
 
@@ -237,7 +243,7 @@ fn an_old_card_that_cannot_be_ended_does_not_stop_the_new_one() {
     harness.until("the old card is tried", || harness.edits(dm, old) > 0);
     harness.plan(&work("2", &[], &["Launch"]));
     harness.until("the new card follows", || {
-        harness.shows(thread, "## 할 일 0개")
+        harness.shows(thread, "진행 0 · 대기 0")
     });
     assert_eq!(harness.edits(thread, new), 1);
     harness.world.heal();
@@ -260,7 +266,9 @@ fn a_card_in_an_archived_thread_follows_until_its_room_closes() {
     };
     archive();
     harness.plan(&work("2", &[], &["Launch"]));
-    harness.until("the card follows", || harness.shows(room, "## 할 일 0개"));
+    harness.until("the card follows", || {
+        harness.shows(room, "진행 0 · 대기 0")
+    });
 
     assert!(!harness.world.archived().contains(&room));
 

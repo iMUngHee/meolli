@@ -37,7 +37,9 @@ const MORE: usize = 20;
 const TITLE: usize = 80;
 /// Room for a whole question, because a person has to decide on it.
 const QUESTION: usize = 500;
-const FINISHED: usize = 25;
+/// The latest finished work. A phone shows the end of a message first, so a long list would push
+/// the open work out of sight.
+const FINISHED: usize = 5;
 /// Discord allows 40 components in a message.
 const SECTIONS: usize = 36;
 
@@ -393,13 +395,8 @@ fn render(board: &Board, l: Language, changed: i64, marker: SendMarker) -> Value
         .filter_map(|team| Some((team, team.schedule.as_ref()?)))
         .filter(|(_, work)| !work.items.is_empty() || !work.finished.is_empty())
         .collect();
-    let items = busy.iter().flat_map(|(_, work)| &work.items);
-    let total = items.clone().count();
-    let active = items.filter(|i| Group::of(i) == Group::Active).count();
-    let title = l.pick(
-        format!("## 할 일 {total}개 · 진행 중 {active}개"),
-        format!("## Work · {active} active of {total}"),
-    );
+    let unread = unread_rows(board, l);
+    let title = title(board, unread.len(), l);
 
     let mut sections = vec![];
     let asked = board.user_queue.iter().map(|q| row(q, QUESTION, "", ""));
@@ -412,26 +409,28 @@ fn render(board: &Board, l: Language, changed: i64, marker: SendMarker) -> Value
     sections.push(Section {
         heading: l.pick("읽지 못한 기록", "Records that could not be read"),
         team: None,
-        rows: unread_rows(board, l),
+        rows: unread,
         finished: false,
     });
+    let several = busy.len() > 1;
     for (index, (team, work)) in busy.iter().enumerate() {
-        let name = (busy.len() > 1).then_some((index, team.name.as_str()));
+        let name = several.then_some((index, team.name.as_str()));
         sections.extend(Group::ALL.map(|group| Section {
             heading: group.heading(l),
             team: name,
             rows: open_rows(team, &work.items, group, l),
             finished: false,
         }));
-        let mut finished: Vec<_> = work.finished.iter().collect();
-        finished.sort_by_key(|done| std::cmp::Reverse(done.at));
-        sections.push(Section {
-            heading: l.pick("지난 24시간에 끝난 일", "Finished in the last 24 hours"),
-            team: name,
-            rows: finished.into_iter().map(finished_row).collect(),
-            finished: true,
-        });
     }
+    let mut finished: Vec<_> = busy.iter().flat_map(|(_, work)| &work.finished).collect();
+    finished.sort_by_key(|done| std::cmp::Reverse(done.at));
+    sections.push(Section {
+        heading: l.pick("지난 24시간에 끝난 일", "Finished in the last 24 hours"),
+        // Without a name it would read as the work of the team above it.
+        team: several.then_some((busy.len(), l.pick("모든 팀", "All teams"))),
+        rows: finished.into_iter().map(finished_row).collect(),
+        finished: true,
+    });
     sections.retain(|section| !section.rows.is_empty());
 
     let mut body = render_plain_text(&header(&title, l, changed, false), marker);
@@ -443,6 +442,26 @@ fn render(board: &Board, l: Language, changed: i64, marker: SendMarker) -> Value
     }
     texts.extend(lay_out(&sections, l).iter().map(|part| text(part)));
     body
+}
+
+/// What a glance has to tell: whether something waits for the reader or is stuck. A zero stays,
+/// because a missing count says nothing.
+fn title(board: &Board, unread: usize, l: Language) -> String {
+    let asked = board.user_queue.len();
+    let teams = board.teams.iter().filter_map(|team| team.schedule.as_ref());
+    let groups: Vec<_> = teams.flat_map(|work| &work.items).map(Group::of).collect();
+    let [stuck, active, waiting] = Group::ALL.map(|g| groups.iter().filter(|of| **of == g).count());
+    let mut title = l.pick(
+        format!("## 질문 {asked} · 멈춤 {stuck} · 진행 {active} · 대기 {waiting}"),
+        format!("## Questions {asked} · Stuck {stuck} · Active {active} · Next {waiting}"),
+    );
+    if unread > 0 {
+        title.push_str(&l.pick(
+            format!(" · 읽지 못함 {unread}"),
+            format!(" · Unreadable {unread}"),
+        ));
+    }
+    title
 }
 
 /// Every section with its count, and as many rows as the message has room for.
@@ -705,8 +724,19 @@ mod tests {
         let all = texts(&board(2, 2, 100), None).join("\n");
         assert_eq!(all.matches("**멈춘 일 2개**\n- ").count(), 2);
         assert_eq!(all.matches(" · 막힘").count(), 4, "{all}");
+        assert_eq!(all.matches("-# 외 195개").count(), 1, "{all}");
         // Two teams of one name are still two teams.
-        assert_eq!(all.matches("### ").count(), 2);
+        assert_eq!(all.matches("### ").count(), 3);
+        assert!(all.rfind("**대기 중") < all.find("### 모든 팀\n**지난 24시간"));
+    }
+
+    #[test]
+    fn the_title_says_when_records_could_not_be_read() {
+        let schedule = json!({"error":{"code":"x"},"finished_error":{"code":"x"}});
+        let board = json!({"teams":[{"name":"shop","schedule":schedule}]});
+        let board: Board = serde_json::from_value(board).unwrap();
+        let title = "## 질문 0 · 멈춤 0 · 진행 0 · 대기 0 · 읽지 못함 2\n";
+        assert!(texts(&board, None)[0].starts_with(title));
     }
 
     #[test]

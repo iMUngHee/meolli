@@ -105,7 +105,7 @@ These commands grant no additional permission. Use `@name` followed by the task 
 - The card corrects itself. While there is one, a child `gaebu board --since <token> --wait 60` answers as soon as the board changes, and meolli edits the message only when its text differs. This needs gaebu 0.13.0 or later; without it `!board` says so.
 - There is one card at a time. Writing `!board` elsewhere moves it, and the earlier message says where the current one is. Deleting the message ends it. Closing its room ends it too, and the message then says so.
 - The card survives a restart of meolli, because the messages that follow the work are in the store. If `gaebu` fails for a few seconds, or hangs for more than a minute, the card says that it stands still, and follows again by itself. An edit that Discord does not take is tried again after one second, then ever more rarely up to once a minute.
-- Every section states its full count, and a team whose records Gaebu cannot read is named. Finished work takes only the room that open work leaves. When the rows pass the 4,000 characters of a message, or the finished ones pass 25, the section says how many it leaves out.
+- The title counts what waits for an answer, what is stuck, active and up next, zeros included, and any records that Gaebu cannot read. Every section states its full count, and a team whose records Gaebu cannot read is named. Finished work of all teams comes last and takes only the room that open work leaves. When the rows pass the 4,000 characters of a message, or there are more than 5 finished ones, the section says how many it leaves out.
 
 ## Surface ownership
 
