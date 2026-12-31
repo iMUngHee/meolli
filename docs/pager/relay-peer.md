@@ -72,6 +72,7 @@ A room is a thread where a user away from the terminal talks with one or more se
 
 A command that cannot be undone needs the owner's approval, and the owner may be away from the terminal. `meolli approve <address> --target <what it changes> --note <what is lost>` reads the command from standard input and mails a card that shows it in a code block, with the target, the folder and a button for yes and one for no. The language follows the note.
 
+- A hook that guards such commands can print the line to send when it refuses one, so that the card shows exactly what the hook will compare. A press from before the refusal does not count there. A session never runs a command only to see whether a hook refuses it: without a hook it would simply run.
 - Both buttons carry the command, the target and the folder in their context, letter for letter as shown. The session, or a hook that guards the command, compares them with what is about to run.
 - A press puts the answer in the place of the buttons at once, so nobody can answer a card twice.
 - A yes counts for the session that asked, for that command, once. Only a press with the owner's second line counts; typed text and presses that another session tells of do not. Another allowed person's press uses up the card without that line, and the session has to ask again.

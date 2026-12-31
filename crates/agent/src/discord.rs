@@ -65,16 +65,11 @@ const RULES: &str = r"## Sending and receiving
 
 ## Asking for one command
 
-- For a command that needs your user's approval, such as a force push, send a card. One press
-  allows it once. `approve` prints how to tell a yes:
-
-  ```sh
-  meolli approve <address> --target owner/repo --note '<what is lost, in their language>' <<'EOF'
-  git -C /work/repo push --force origin main
-  EOF
-  ```
-
-- The address is where they last wrote to you, or `home@discord`.
+- Before a command that needs your user's approval, such as a force push, send a card
+  (`meolli approve --help`). One press allows it once. Never run it to see if a hook refuses.
+  If one has refused and printed a `meolli approve` line, send that, changing only address
+  and note. The press must be newer than that refusal.
+- The address is where they last wrote, or `home@discord`.
 ";
 
 const COMPOSING: &str = r#"
