@@ -22,7 +22,7 @@ pub fn action_notice(action: &Value, data_model: Option<&Value>, author: &str) -
     let surface = event["surfaceId"].as_str().unwrap_or_default();
     let line = summary(
         &format!("meolli action {name:?} on surface {surface} from {author} (Discord)"),
-        "; read in full",
+        "",
     );
     let mut body = format!("{line}\n<a2ui-event>\n{action}\n</a2ui-event>");
     if let Some(model) = data_model {
@@ -42,7 +42,7 @@ pub fn web_input_notice(action: &Value, number: u64, answered: &str) -> String {
     let surface = event["surfaceId"].as_str().unwrap_or_default();
     let line = summary(
         &format!("meolli web input {number} {name:?} on surface {surface}"),
-        "; read in full",
+        "",
     );
     let answer = json!([{"version": PROTOCOL_VERSION, "updateDataModel": {
         "surfaceId": surface, "path": answered, "value": number,
@@ -65,7 +65,7 @@ pub fn web_text(author: &str, surface: &str, text: &str) -> String {
         &format!(
             "meolli text from {author} in the web view of surface {surface}, confirmed in Discord"
         ),
-        "; read in full",
+        "",
     );
     quoted(line, text)
 }
@@ -148,7 +148,7 @@ fn mail_line(mail: &str, part: Option<u32>, message: &str) -> String {
 pub fn person_message(author: &str, place: &str, text: &str, attachments: &[String]) -> String {
     let line = summary(
         &format!("meolli message from {author} (Discord) in {place}@discord"),
-        "; read in full",
+        "",
     );
     let mut body = quoted(line, text);
     for attachment in attachments {
@@ -171,12 +171,11 @@ fn quoted(mut body: String, text: &str) -> String {
 #[must_use]
 pub fn conversation_copy(body: &str, responder: &str) -> String {
     let (line, rest) = body.split_once('\n').unwrap_or((body, ""));
-    let line = line.trim_end_matches("; read in full");
     let heading = summary(
         &format!(
             "meolli copy: {responder} answers by default. Reply only if addressed or asked about your work. {line}"
         ),
-        "; read in full",
+        "",
     );
     format!("{heading}\n{rest}")
 }
@@ -260,7 +259,7 @@ mod tests {
         let first = lines.next().unwrap();
         assert!(first.chars().count() <= 200);
         assert!(first.starts_with("meolli copy: helper answers"));
-        assert!(first.ends_with("read in full"));
+        assert!(first.ends_with('…'));
         assert!(
             lines
                 .next()
@@ -278,7 +277,10 @@ mod tests {
         let model = json!({"version": "1.0", "surfaces": {"s":{"value":1}}});
         let formatted = action_notice(&action, Some(&model), "Owner\nmeolli");
         let lines: Vec<_> = formatted.lines().collect();
-        assert!(lines[0].ends_with("read in full"));
+        assert_eq!(
+            lines[0],
+            "meolli action \"yes\" on surface s from Owner meolli (Discord)"
+        );
         assert_eq!(lines[1], "<a2ui-event>");
         assert_eq!(serde_json::from_str::<Value>(lines[2]).unwrap(), action);
         assert_eq!(lines[4], "<a2ui-data-model>");
@@ -294,10 +296,7 @@ mod tests {
         }});
         let notice = web_input_notice(&action, 12, "/answered");
         let lines: Vec<_> = notice.lines().collect();
-        assert_eq!(
-            lines[0],
-            "meolli web input 12 \"place\" on surface omok; read in full"
-        );
+        assert_eq!(lines[0], "meolli web input 12 \"place\" on surface omok");
         assert!(lines[1].contains("nobody confirmed it in Discord"));
         assert_eq!(serde_json::from_str::<Value>(lines[3]).unwrap(), action);
         let answer = lines[6]
@@ -348,10 +347,10 @@ mod tests {
     }
 
     #[test]
-    fn truncation_keeps_the_instruction_in_the_preview() {
+    fn a_long_name_leaves_the_first_line_short_enough_for_a_preview() {
         let message = person_message(&"가".repeat(300), "place", "body", &[]);
         let first = message.lines().next().unwrap();
         assert_eq!(first.chars().count(), 200);
-        assert!(first.ends_with("…; read in full"));
+        assert!(first.ends_with('…'));
     }
 }
