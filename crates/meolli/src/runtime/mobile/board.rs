@@ -276,10 +276,10 @@ impl Boards {
         let body = match &self.news {
             News::Changed(board) => {
                 let body = render(board, l, changed, marker);
-                if work(&body) == work(&old) {
-                    body
-                } else {
+                if has_news(&body, &old) {
                     render(board, l, now, marker)
+                } else {
+                    body
                 }
             }
             _ => stopped(old.clone(), l, changed),
@@ -344,14 +344,21 @@ fn is_missing(error: &(dyn std::error::Error + 'static)) -> bool {
         .is_some_and(meolli_discord::Error::is_missing)
 }
 
-/// What a card says about the work: everything but the line under its title.
+/// Whether a card tells more than that lines have left an older one. Finished work that grows
+/// too old only leaves, and nobody did anything then.
+fn has_news(card: &Value, older: &Value) -> bool {
+    let mut known = work(older).into_iter();
+    !work(card).iter().all(|line| known.any(|old| old == *line))
+}
+
+/// The title, the teams and the rows of a card, without the lines that only count.
 fn work(body: &Value) -> Vec<&str> {
     let texts = body["components"].as_array().into_iter().flatten();
-    let mut texts: Vec<_> = texts.filter_map(|text| text["content"].as_str()).collect();
-    if let Some(first) = texts.first_mut() {
-        *first = first.lines().next().unwrap_or_default();
-    }
     texts
+        .filter_map(|text| text["content"].as_str())
+        .flat_map(str::lines)
+        .filter(|line| line.starts_with('#') || line.starts_with("- "))
+        .collect()
 }
 
 /// When the work last changed, as the card says it.
@@ -746,8 +753,33 @@ mod tests {
         let body = render(&board(1, 1, 1), l, 1_800_000_000, marker);
         let standing = stopped(body.clone(), l, stamp(&body).unwrap());
         assert_ne!(standing, body);
-        assert_eq!(work(&standing), work(&body));
+        assert!(!has_news(&standing, &body) && !has_news(&body, &standing));
         assert_eq!(stamp(&standing), Some(1_800_000_000));
+    }
+
+    #[test]
+    fn finished_work_that_grows_too_old_is_no_news() {
+        let marker = SendMarker::new(1).unwrap();
+        let card = |open, finished| {
+            let board = board(1, open, finished);
+            render(&board, Language::of(None), 1_800_000_000, marker)
+        };
+        for (before, after) in [(9, 8), (2, 1), (1, 0)] {
+            assert_ne!(card(1, after), card(1, before));
+            assert!(!has_news(&card(1, after), &card(1, before)));
+            assert!(!has_news(&card(0, after), &card(0, before)));
+        }
+        assert!(has_news(&card(1, 1), &card(1, 0)));
+        assert!(has_news(&card(1, 0), &card(2, 0)));
+
+        // The order of the work is part of it.
+        let queue = |titles: [&str; 2]| {
+            let items = titles.map(|title| json!({"title":title,"stage":"ready"}));
+            let board = json!({"teams":[{"name":"shop","schedule":{"items":items}}]});
+            let board = serde_json::from_value(board).unwrap();
+            render(&board, Language::of(None), 1_800_000_000, marker)
+        };
+        assert!(has_news(&queue(["one", "two"]), &queue(["two", "one"])));
     }
 
     #[test]
