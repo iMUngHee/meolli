@@ -18,7 +18,7 @@ import tomllib
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 UNINDEXED = os.path.join(ROOT, 'scripts', 'check-data', 'unindexed.tsv')
 LAYERS = ('base', 'syntax')
-SERIES = '0.11'
+SERIES = '0.13'
 OTHER_TARGET = 'x86_64-unknown-linux-gnu' if os.name == 'nt' else 'x86_64-pc-windows-gnu'
 
 
